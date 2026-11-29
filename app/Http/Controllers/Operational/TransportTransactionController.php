@@ -274,11 +274,11 @@ class TransportTransactionController extends Controller
             'iml_number' => [
                 ...$this->imlNumberFormatRules(),
                 function (string $attribute, mixed $value, Closure $fail) use ($transaction): void {
-                    if ($transaction !== null && $value === $transaction->iml_number) {
+                    if (! \is_string($value) || preg_match('/\A[0-9]{8}\z/', $value) !== 1) {
                         return;
                     }
 
-                    if (! \is_string($value) || $value === '') {
+                    if ($transaction !== null && $value === $transaction->iml_number) {
                         return;
                     }
 
@@ -398,7 +398,7 @@ class TransportTransactionController extends Controller
     public function formOptions(?TransportTransaction $transaction = null): array
     {
         return [
-            'vendors' => Vendor::where('is_active', true)
+            'vendorOptions' => Vendor::where('is_active', true)
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->vendor_id))
                 ->orderBy('name')
                 ->get(),

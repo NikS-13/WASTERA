@@ -158,6 +158,30 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame('44189763', app(\App\Services\ImlNumberRegistry::class)->nextSuggestion());
     }
 
+    public function test_transport_index_keeps_vendor_filter_values_separate_from_form_options(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        DB::table('vendors')
+            ->where('id', $transaction->vendor_id)
+            ->update(['xendit_account_number' => 'invalid-encrypted-value']);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.index'))
+            ->assertOk()
+            ->assertSee('value="'.$transaction->vendor_id.'"', false)
+            ->assertSee('>Vendor Uji</option>', false);
+
+        $this->get(route('transactions.create'))
+            ->assertOk()
+            ->assertSee('Vendor Uji')
+            ->assertSee('name="vendor_id"', false);
+
+        $this->get(route('transactions.edit', $transaction))
+            ->assertOk()
+            ->assertSee('Vendor Uji')
+            ->assertSee('name="vendor_id"', false);
+    }
+
     public function test_iml_suggestion_and_duplicate_checks_include_legacy_schedule_numbers(): void
     {
         [$operator, , , $transaction] = $this->createWorkflowFixture();
