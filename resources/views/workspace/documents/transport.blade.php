@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <style>
+        @page { margin: 36px; }
+        body { color: #23392b; font-family: DejaVu Sans, sans-serif; font-size: 11px; }
+        h1 { margin: 0 0 5px; color: #183c29; font-size: 22px; }
+        h2 { margin: 24px 0 10px; color: #1a402b; font-size: 13px; }
+        .notice { margin: 8px 0 20px; color: #805c16; font-size: 9px; }
+        .header { border-bottom: 2px solid #287348; padding-bottom: 13px; }
+        .code { color: #58705c; font-size: 12px; }
+        .grid { width: 100%; border-collapse: collapse; }
+        .grid th, .grid td { border: 1px solid #dce6d9; padding: 8px; text-align: left; vertical-align: top; }
+        .grid th { width: 32%; color: #526a56; background: #f3f7f1; }
+        .qr { margin-top: 20px; text-align: center; }
+        .qr img { width: 150px; height: 150px; }
+        .qr p { color: #68796b; font-size: 9px; }
+        .footer { margin-top: 24px; color: #68796b; font-size: 9px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>{{ $documentType }}</h1>
+        <div class="code">{{ $transaction->transaction_number }} · IML {{ $transaction->iml_number ?: '-' }}</div>
+    </div>
+    <p class="notice">Dokumen internal berdasarkan data WASTERA. Dokumen ini tidak memuat tanda tangan dan tidak menggantikan dokumen resmi DCO yang diwajibkan.</p>
+
+    <h2>Informasi pengangkutan</h2>
+    <table class="grid">
+        <tbody>
+            <tr><th>Jadwal pengangkutan</th><td>{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d F Y, H:i') }} WIB</td></tr>
+            <tr><th>Vendor</th><td>{{ $transaction->vendor->name }}</td></tr>
+            <tr><th>Kendaraan</th><td>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</td></tr>
+            <tr><th>Jenis limbah</th><td>{{ $transaction->wasteType->name }} ({{ $transaction->wasteType->category }})</td></tr>
+            <tr><th>Lokasi asal</th><td>{{ $transaction->origin->name }}{{ $transaction->origin->address ? ' · '.$transaction->origin->address : '' }}</td></tr>
+            <tr><th>Lokasi tujuan</th><td>{{ $transaction->destination->name }}{{ $transaction->destination->address ? ' · '.$transaction->destination->address : '' }}</td></tr>
+            <tr><th>Status pengangkutan</th><td>{{ $transaction->status->label() }}</td></tr>
+        </tbody>
+    </table>
+
+    <div class="qr">
+        <img src="{{ $qrCodeDataUri }}" alt="QR Code transaksi pengangkutan">
+        <p>Gunakan QR Code ini untuk membuka transaksi yang sama pada pemindaian kedatangan dan penimbangan.</p>
+    </div>
+
+    <div class="footer">Dibuat dari data transaksi WASTERA · {{ now('Asia/Jakarta')->format('d F Y, H:i') }} WIB</div>
+</body>
+</html>

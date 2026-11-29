@@ -1,0 +1,360 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Enums\Role;
+use App\Http\Controllers\Controller;
+use App\Models\Location;
+use App\Models\Vendor;
+use App\Models\VendorRate;
+use App\Models\Vehicle;
+use App\Models\WasteType;
+use App\Services\AuditTrail;
+use App\Support\AdminPermissionModules;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class MasterDataController extends Controller
+{
+    public function index(Request $request, string $resource): View
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+        $model = $definition['model'];
+        $query = $model::query();
+
+        if ($definition['relations'] !== []) {
+            $query->with($definition['relations']);
+        }
+
+        $query
+            ->when($request->filled('q'), function ($query) use ($request, $definition): void {
+                $term = '%'.trim($request->string('q')->toString()).'%';
+                $query->where(function ($query) use ($term, $definition): void {
+                    foreach ($definition['search'] as $index => $column) {
+                        $method = $index === 0 ? 'where' : 'orWhere';
+                        $query->{$method}($column, 'like', $term);
+                    }
+                });
+            })
+            ->when(in_array($request->query('status'), ['active', 'inactive'], true), function ($query) use ($request): void {
+                $query->where('is_active', $request->query('status') === 'active');
+            });
+
+        return view('workspace.master-data.index', [
+            'resource' => $resource,
+            'definition' => $definition,
+            'routePrefix' => $this->routePrefix(),
+            'createRecord' => new $model,
+            'records' => $query->orderBy($definition['sort'])->paginate(15)->withQueryString(),
+        ]);
+    }
+
+    public function create(string $resource): View
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+
+        return view('workspace.master-data.form', [
+            'resource' => $resource,
+            'definition' => $definition,
+            'routePrefix' => $this->routePrefix(),
+            'record' => new $definition['model'],
+        ]);
+    }
+
+    public function store(Request $request, string $resource, AuditTrail $auditTrail): RedirectResponse
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+        $data = $request->validate($this->rules($definition));
+
+        $auditValues = $this->auditValues($resource, $data);
+        $model = $definition['model'];
+        DB::transaction(function () use ($model, $data, $resource, $auditTrail, $auditValues): void {
+            $record = new $model;
+            $record->fill($data + ['is_active' => true]);
+            $record->save();
+            $auditTrail->record('master_data.created', $record, [
+                'resource' => $resource,
+                'values' => $auditValues,
+            ]);
+        });
+
+        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $definition['label'].' berhasil ditambahkan.');
+    }
+
+    public function edit(string $resource, int $record): View
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+        $model = $definition['model'];
+
+        return view('workspace.master-data.form', [
+            'resource' => $resource,
+            'definition' => $definition,
+            'routePrefix' => $this->routePrefix(),
+            'record' => $model::findOrFail($record),
+        ]);
+    }
+
+    public function update(Request $request, string $resource, int $record, AuditTrail $auditTrail): RedirectResponse
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+        $model = $definition['model'];
+        $item = $model::findOrFail($record);
+        $data = $request->validate($this->rules($definition, $item));
+
+        $auditValues = $this->auditValues($resource, $data);
+
+        DB::transaction(function () use ($model, $record, $data, $resource, $auditTrail, $auditValues): void {
+            $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
+            $before = Arr::except(Arr::only($item->getAttributes(), array_keys($data)), ['xendit_account_number']);
+            $item->update($data);
+            $auditTrail->record('master_data.updated', $item, [
+                'resource' => $resource,
+                'before' => $before,
+                'after' => $auditValues,
+            ]);
+        });
+
+        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $definition['label'].' berhasil diperbarui.');
+    }
+
+    public function toggleStatus(string $resource, int $record, AuditTrail $auditTrail): RedirectResponse
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+        $model = $definition['model'];
+        DB::transaction(function () use ($model, $record, $resource, $auditTrail): void {
+            $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
+            $item->update(['is_active' => ! $item->is_active]);
+            $auditTrail->record('master_data.status_changed', $item, [
+                'resource' => $resource,
+                'is_active' => $item->is_active,
+            ]);
+        });
+
+        return back()->with('status', 'Status '.$definition['label'].' berhasil diperbarui.');
+    }
+
+    public function destroy(string $resource, int $record, AuditTrail $auditTrail): RedirectResponse
+    {
+        $definition = $this->definition($resource);
+        $this->authorizeAdministrator($resource);
+        $model = $definition['model'];
+
+        $deleted = DB::transaction(function () use ($model, $record, $resource, $auditTrail): bool {
+            $item = $model::query()->whereKey($record)->lockForUpdate()->firstOrFail();
+
+            if ($this->hasOperationalReferences($resource, $record)) {
+                return false;
+            }
+
+            $auditTrail->record('master_data.deleted', $item, [
+                'resource' => $resource,
+                'values' => $item->getAttributes(),
+            ]);
+            $item->delete();
+
+            return true;
+        });
+
+        if (! $deleted) {
+            return back()->withErrors([
+                'master_data' => 'Data ini sudah digunakan dalam proses operasional. Arsipkan data agar riwayat tetap utuh.',
+            ]);
+        }
+
+        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $definition['label'].' berhasil dihapus.');
+    }
+
+    private function hasOperationalReferences(string $resource, int $record): bool
+    {
+        return match ($resource) {
+            'vendors' => DB::table('vehicles')->where('vendor_id', $record)->exists()
+                || DB::table('vendor_rates')->where('vendor_id', $record)->exists()
+                || DB::table('transport_transactions')->where('vendor_id', $record)->exists(),
+            'waste-types' => DB::table('vendor_rates')->where('waste_type_id', $record)->exists()
+                || DB::table('transport_transactions')->where('waste_type_id', $record)->exists(),
+            'vehicles' => DB::table('transport_transactions')->where('vehicle_id', $record)->exists(),
+            'locations' => DB::table('transport_transactions')
+                ->where(fn ($query) => $query
+                    ->where('origin_location_id', $record)
+                    ->orWhere('destination_location_id', $record))
+                ->exists(),
+            'vendor-rates' => false,
+            default => true,
+        };
+    }
+
+    /**
+     * @return array{
+     *     label:string,
+     *     model:class-string<Model>,
+     *     sort:string,
+     *     columns:array<string, string>,
+     *     search:list<string>,
+     *     relations:list<string>,
+     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, help?:string}>
+     * }
+     */
+    private function definition(string $resource): array
+    {
+        $definitions = [
+            'vendors' => [
+                'label' => 'Vendor',
+                'model' => Vendor::class,
+                'sort' => 'name',
+                'columns' => ['name' => 'Nama vendor', 'contact_name' => 'Kontak', 'email' => 'Email'],
+                'search' => ['name', 'contact_name', 'email'],
+                'relations' => [],
+                'fields' => [
+                    'name' => ['label' => 'Nama vendor', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
+                    'contact_name' => ['label' => 'Nama kontak', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255']],
+                    'email' => ['label' => 'Email', 'type' => 'email', 'rules' => ['nullable', 'email', 'max:255']],
+                    'phone' => ['label' => 'Nomor telepon', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:40']],
+                    'address' => ['label' => 'Kota/kabupaten/desa penerima', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255']],
+                    'street_line_1' => [
+                        'label' => 'Alamat jalan penerima (baris 1)',
+                        'type' => 'text',
+                        'rules' => ['nullable', 'string', 'max:255'],
+                        'help' => 'Isi alamat jalan terverifikasi untuk pembayaran. Jangan ulangi kota/kabupaten di field ini.',
+                    ],
+                ],
+            ],
+            'waste-types' => [
+                'label' => 'Jenis limbah',
+                'model' => WasteType::class,
+                'sort' => 'name',
+                'columns' => ['name' => 'Nama jenis', 'category' => 'Kategori', 'code' => 'Kode'],
+                'search' => ['name', 'category', 'code'],
+                'relations' => [],
+                'fields' => [
+                    'name' => ['label' => 'Nama jenis limbah', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true],
+                    'code' => ['label' => 'Kode (opsional)', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255'], 'unique' => true],
+                    'category' => ['label' => 'Kategori', 'type' => 'select', 'rules' => ['required', Rule::in(['B3', 'Non-B3'])], 'options' => ['B3' => 'B3', 'Non-B3' => 'Non-B3']],
+                    'description' => ['label' => 'Keterangan', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
+                ],
+            ],
+            'vehicles' => [
+                'label' => 'Kendaraan',
+                'model' => Vehicle::class,
+                'sort' => 'plate_number',
+                'columns' => ['plate_number' => 'Nomor kendaraan', 'vehicle_type' => 'Jenis kendaraan', 'vendor.name' => 'Vendor'],
+                'search' => ['plate_number', 'vehicle_type'],
+                'relations' => ['vendor'],
+                'fields' => [
+                    'plate_number' => ['label' => 'Nomor kendaraan', 'type' => 'text', 'rules' => ['required', 'string', 'max:32'], 'unique' => true],
+                    'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:100']],
+                    'capacity' => ['label' => 'Kapasitas (satuan belum ditetapkan)', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'min:0', 'max:999999999']],
+                    'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['nullable', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                ],
+            ],
+            'locations' => [
+                'label' => 'Lokasi',
+                'model' => Location::class,
+                'sort' => 'name',
+                'columns' => ['name' => 'Nama lokasi', 'location_type' => 'Peran lokasi', 'address' => 'Alamat'],
+                'search' => ['name', 'location_type'],
+                'relations' => [],
+                'fields' => [
+                    'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
+                    'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
+                    'address' => ['label' => 'Alamat', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
+                    'latitude' => ['label' => 'Latitude', 'type' => 'hidden', 'rules' => ['nullable', 'required_with:longitude', 'numeric', 'between:-90,90']],
+                    'longitude' => ['label' => 'Longitude', 'type' => 'hidden', 'rules' => ['nullable', 'required_with:latitude', 'numeric', 'between:-180,180']],
+                ],
+            ],
+            'vendor-rates' => [
+                'label' => 'Tarif vendor',
+                'model' => VendorRate::class,
+                'sort' => 'effective_from',
+                'columns' => ['vendor.name' => 'Vendor', 'wasteType.name' => 'Jenis limbah', 'rate' => 'Tarif (mata uang belum ditentukan)', 'effective_from' => 'Berlaku sejak'],
+                'search' => ['rate'],
+                'relations' => ['vendor', 'wasteType'],
+                'fields' => [
+                    'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'waste_type_id' => ['label' => 'Jenis limbah', 'type' => 'select', 'rules' => ['required', Rule::exists('waste_types', 'id')], 'options' => WasteType::orderBy('name')->pluck('name', 'id')->all()],
+                    'rate' => ['label' => 'Tarif (mata uang belum ditentukan)', 'type' => 'number', 'rules' => ['required', 'numeric', 'min:0', 'max:9999999999999.99']],
+                    'effective_from' => ['label' => 'Berlaku sejak', 'type' => 'date', 'rules' => ['required', 'date']],
+                    'effective_to' => ['label' => 'Berlaku sampai (opsional)', 'type' => 'date', 'rules' => ['nullable', 'date', 'after_or_equal:effective_from']],
+                ],
+            ],
+        ];
+
+        abort_unless(isset($definitions[$resource]), 404);
+
+        return $definitions[$resource];
+    }
+
+    /**
+     * @param array<string, mixed> $definition
+     * @return array<string, array<int, mixed>>
+     */
+    private function rules(array $definition, ?Model $record = null): array
+    {
+        $rules = [];
+
+        foreach ($definition['fields'] as $field => $metadata) {
+            $rules[$field] = $metadata['rules'];
+
+            if ($metadata['unique'] ?? false) {
+                $unique = Rule::unique($record?->getTable() ?? (new $definition['model'])->getTable(), $field);
+
+                if ($record !== null) {
+                    $unique->ignore($record->getKey());
+                }
+
+                $rules[$field][] = $unique;
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function auditValues(string $resource, array $data): array
+    {
+        if ($resource === 'vendors' && array_key_exists('xendit_account_number', $data)) {
+            $accountNumberUpdated = filled($data['xendit_account_number']);
+            unset($data['xendit_account_number']);
+
+            if ($accountNumberUpdated) {
+                $data['xendit_account_number_updated'] = true;
+            }
+        }
+
+        return $data;
+    }
+
+    private function routePrefix(): string
+    {
+        return request()->routeIs('operasional.*')
+            ? 'operasional.master-data'
+            : 'admin.master-data';
+    }
+
+    private function authorizeAdministrator(string $resource): void
+    {
+        $user = request()->user();
+        $permission = AdminPermissionModules::permissionForMasterDataResource($resource);
+
+        abort_unless(
+            $user !== null
+            && $user->role === Role::Admin
+            && $permission !== null
+            && $user->hasPermission($permission),
+            403,
+        );
+    }
+}

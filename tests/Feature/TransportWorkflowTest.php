@@ -1,0 +1,1524 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\ApprovalDecision;
+use App\Enums\Role;
+use App\Enums\TransactionStatus;
+use App\Enums\WeighingRecordStatus;
+use App\Models\AccessPermission;
+use App\Models\AuditLog;
+use App\Models\Location;
+use App\Models\TransportDocument;
+use App\Models\TransportTransaction;
+use App\Models\User;
+use App\Models\Vendor;
+use App\Models\VendorInvoice;
+use App\Models\VendorInvoicePayment;
+use App\Models\VendorBankAccount;
+use App\Models\VendorRate;
+use App\Models\Vehicle;
+use App\Models\WasteType;
+use App\Services\OperationalTonnageSummary;
+use App\Services\TransportWorkflow;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\TestCase;
+
+class TransportWorkflowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_transport_schedule_has_a_stable_qr_and_internal_pdf_documents(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $qrToken = $transaction->qr_token;
+        $anotherTransaction = app(TransportWorkflow::class)->createTransaction([
+            'scheduled_at' => now()->addHours(2),
+            'iml_number' => '44189762',
+            'vendor_id' => $transaction->vendor_id,
+            'vehicle_id' => $transaction->vehicle_id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'origin_location_id' => $transaction->origin_location_id,
+            'destination_location_id' => $transaction->destination_location_id,
+            'document_tonnage' => '900.000',
+            'notes' => null,
+        ], $operator);
+
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $qrToken);
+        $this->assertNotSame($qrToken, $anotherTransaction->qr_token);
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.qr.image', $transaction))
+            ->assertOk()
+            ->assertHeader('content-type', 'image/svg+xml')
+            ->assertSee('<svg', false);
+
+        $this->get(route('transactions.documents.generated', [$transaction, 'iml']))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertSee('%PDF', false);
+
+        $this->get(route('transactions.documents.generated', [$transaction, 'surat-jalan']))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertSee('%PDF', false);
+
+        $imlPdfView = view('workspace.documents.transport', [
+            'transaction' => $transaction,
+            'documentType' => 'IML',
+            'qrCodeDataUri' => 'data:image/svg+xml;base64,',
+        ])->render();
+        $this->assertStringNotContainsString('Tonase', $imlPdfView);
+
+        $waybillPdfView = view('workspace.documents.transport', [
+            'transaction' => $transaction,
+            'documentType' => 'Surat Jalan',
+            'qrCodeDataUri' => 'data:image/svg+xml;base64,',
+        ])->render();
+        $this->assertStringNotContainsString('Tonase', $waybillPdfView);
+
+        $transaction->update(['scheduled_at' => now()->addDays(2)]);
+
+        $this->assertSame($qrToken, $transaction->fresh()->qr_token);
+    }
+
+    public function test_iml_number_requires_eight_ascii_digits_and_is_unique_and_never_reused(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $payload = [
+            'iml_number' => '',
+            'scheduled_at' => now('Asia/Jakarta')->addDays(2)->format('Y-m-d\TH:i'),
+            'vendor_id' => $transaction->vendor_id,
+            'vehicle_id' => $transaction->vehicle_id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'origin_location_id' => $transaction->origin_location_id,
+            'destination_location_id' => $transaction->destination_location_id,
+        ];
+
+        foreach ([
+            '' => 'Nomor IML wajib diisi.',
+            '4418976' => 'Nomor IML harus tepat 8 digit.',
+            '441897610' => 'Nomor IML harus tepat 8 digit.',
+            '44189ABC' => 'Nomor IML hanya boleh berisi angka 0-9.',
+            '４４１８９７６１' => 'Nomor IML hanya boleh berisi angka 0-9.',
+        ] as $number => $message) {
+            $this->actingAs($operator, 'web')
+                ->post(route('transactions.store'), [...$payload, 'iml_number' => (string) $number])
+                ->assertSessionHasErrors(['iml_number' => $message]);
+        }
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.store'), [...$payload, 'iml_number' => $transaction->iml_number])
+            ->assertSessionHasErrors(['iml_number' => 'Nomor IML sudah digunakan.']);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.create'))
+            ->assertOk()
+            ->assertSee('Saran nomor berikutnya yang belum digunakan:')
+            ->assertSee('<strong data-iml-suggestion>44189762</strong>', false);
+
+        $this->get(route('transactions.iml-availability', ['number' => $transaction->iml_number]))
+            ->assertOk()
+            ->assertJsonPath('available', false)
+            ->assertJsonPath('message', 'Nomor IML sudah digunakan.');
+        $this->get(route('transactions.iml-availability', ['number' => '44189762']))
+            ->assertOk()
+            ->assertJsonPath('available', true);
+
+        $created = app(TransportWorkflow::class)->createTransaction([
+            ...$payload,
+            'iml_number' => '44189762',
+        ], $operator);
+        $this->assertDatabaseHas('iml_number_reservations', [
+            'iml_number' => '44189762',
+            'first_transaction_id' => $created->id,
+        ]);
+
+        try {
+            app(TransportWorkflow::class)->createTransaction([
+                ...$payload,
+                'iml_number' => '44189762',
+            ], $operator);
+            $this->fail('A reserved IML number must not be assigned to another transaction.');
+        } catch (ValidationException $exception) {
+            $this->assertSame(
+                'Nomor IML sudah digunakan.',
+                $exception->errors()['iml_number'][0],
+            );
+        }
+
+        $created->update(['status' => TransactionStatus::Cancelled]);
+        $created->delete();
+
+        $this->assertTrue(app(\App\Services\ImlNumberRegistry::class)->isReserved('44189762'));
+        $this->assertSame('44189763', app(\App\Services\ImlNumberRegistry::class)->nextSuggestion());
+    }
+
+    public function test_iml_suggestion_and_duplicate_checks_include_legacy_schedule_numbers(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $legacyNumber = '44189769';
+
+        TransportTransaction::create([
+            'transaction_number' => 'TRX-LEGACY-IML',
+            'scheduled_at' => now(),
+            'vendor_id' => $transaction->vendor_id,
+            'vehicle_id' => $transaction->vehicle_id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'origin_location_id' => $transaction->origin_location_id,
+            'destination_location_id' => $transaction->destination_location_id,
+            'iml_number' => $legacyNumber,
+            'status' => TransactionStatus::Cancelled,
+            'created_by' => $operator->id,
+        ]);
+
+        $registry = app(\App\Services\ImlNumberRegistry::class);
+        $this->assertTrue($registry->isReserved($legacyNumber));
+        $this->assertSame('44189770', $registry->nextSuggestion());
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.iml-suggestion'))
+            ->assertOk()
+            ->assertJsonPath('suggestion', '44189770');
+
+        $this->get(route('transactions.iml-availability', ['number' => $legacyNumber]))
+            ->assertOk()
+            ->assertJsonPath('available', false)
+            ->assertJsonPath('message', 'Nomor IML sudah digunakan.');
+
+        $this->actingAs($operator, 'web')
+            ->postJson(route('transactions.store'), [
+                'iml_number' => $legacyNumber,
+                'scheduled_at' => now('Asia/Jakarta')->addDays(2)->format('Y-m-d\TH:i'),
+                'vendor_id' => $transaction->vendor_id,
+                'vehicle_id' => $transaction->vehicle_id,
+                'waste_type_id' => $transaction->waste_type_id,
+                'origin_location_id' => $transaction->origin_location_id,
+                'destination_location_id' => $transaction->destination_location_id,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['iml_number']);
+
+        try {
+            app(TransportWorkflow::class)->createTransaction([
+                'iml_number' => $legacyNumber,
+                'scheduled_at' => now()->addDays(2),
+                'vendor_id' => $transaction->vendor_id,
+                'vehicle_id' => $transaction->vehicle_id,
+                'waste_type_id' => $transaction->waste_type_id,
+                'origin_location_id' => $transaction->origin_location_id,
+                'destination_location_id' => $transaction->destination_location_id,
+            ], $operator);
+
+            $this->fail('A legacy schedule IML number must not be assigned again.');
+        } catch (ValidationException $exception) {
+            $this->assertSame(
+                'Nomor IML sudah digunakan.',
+                $exception->errors()['iml_number'][0],
+            );
+        }
+    }
+
+    public function test_transport_form_keeps_vehicle_choices_visible_until_vendor_is_selected(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.create'))
+            ->assertOk()
+            ->assertSee('id="vehicle-id"', false)
+            ->assertSee('value="'.$transaction->vehicle_id.'" data-vendor="'.$transaction->vendor_id.'"', false)
+            ->assertSee('Kendaraan aktif ditampilkan sebelum vendor dipilih');
+    }
+
+    public function test_schedule_forms_hide_document_tonnage_and_edit_preserves_existing_value(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.create'))
+            ->assertOk()
+            ->assertDontSee('name="document_tonnage"', false);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.edit', $transaction))
+            ->assertOk()
+            ->assertDontSee('name="document_tonnage"', false);
+
+        $this->actingAs($operator, 'web')
+            ->put(route('transactions.update', $transaction), [
+                'iml_number' => $transaction->iml_number,
+                'scheduled_at' => $transaction->scheduled_at->timezone('Asia/Jakarta')->format('Y-m-d\TH:i:s'),
+                'vendor_id' => $transaction->vendor_id,
+                'vehicle_id' => $transaction->vehicle_id,
+                'waste_type_id' => $transaction->waste_type_id,
+                'origin_location_id' => $transaction->origin_location_id,
+                'destination_location_id' => $transaction->destination_location_id,
+                'notes' => '',
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $this->assertSame('900.000', $transaction->fresh()->document_tonnage);
+    }
+
+    public function test_qr_and_manual_iml_scans_resolve_the_same_transaction_and_log_activity(): void
+    {
+        [, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $transaction->update(['status' => TransactionStatus::AwaitingWeighing]);
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('qr-scan.index'))
+            ->assertOk()
+            ->assertSee('Nyalakan kamera')
+            ->assertSee('Masukkan nomor IML')
+            ->assertSee('id="qr-reader"', false);
+
+        $this->actingAs($weigher, 'web')
+            ->postJson(route('qr-scan.resolve'), [
+                'code' => 'WASTERA:1:'.$transaction->qr_token,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.transaction_number', $transaction->transaction_number)
+            ->assertJsonPath('data.iml_number', $transaction->iml_number)
+            ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
+
+        $this->postJson(route('qr-scan.resolve'), [
+            'code' => $transaction->iml_number,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.transaction_number', $transaction->transaction_number);
+
+        $this->assertSame(2, AuditLog::where('subject_type', $transaction->getMorphClass())
+            ->where('subject_id', $transaction->id)
+            ->where('event', 'transport.qr_scanned')
+            ->count());
+    }
+
+    public function test_unknown_and_cancelled_transport_qr_codes_are_rejected(): void
+    {
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->postJson(route('qr-scan.resolve'), [
+                'code' => 'WASTERA:1:'.str_repeat('0', 64),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('code');
+
+        $transaction->update(['status' => TransactionStatus::Cancelled]);
+
+        $this->postJson(route('qr-scan.resolve'), [
+            'code' => 'WASTERA:1:'.$transaction->qr_token,
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('code');
+        $this->assertSame(2, AuditLog::where('event', 'transport.qr_scan_rejected')->count());
+
+        $transaction->update(['status' => TransactionStatus::Completed]);
+
+        $this->actingAs($weigher, 'web')
+            ->postJson(route('qr-scan.resolve'), [
+                'code' => 'WASTERA:1:'.$transaction->qr_token,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.weighing_url', null);
+
+        $this->get(route('weighing.create', $transaction))->assertForbidden();
+    }
+
+    public function test_arrival_scan_records_actor_and_allows_schedule_date_mismatch(): void
+    {
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $transaction->update(['scheduled_at' => now('Asia/Jakarta')->subDay()]);
+        $this->markInTransitWithWaybill(app(TransportWorkflow::class), $transaction, $operator);
+
+        $this->actingAs($weigher, 'web')
+            ->postJson(route('qr-scan.arrival'), [
+                'code' => 'WASTERA:1:'.$transaction->qr_token,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($operator, 'web')
+            ->postJson(route('qr-scan.arrival'), [
+                'code' => 'WASTERA:1:'.$transaction->qr_token,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.schedule_date_mismatch', true)
+            ->assertJsonPath('data.status', TransactionStatus::AwaitingWeighing->label());
+
+        $this->assertSame(TransactionStatus::AwaitingWeighing, $transaction->fresh()->status);
+        $this->assertSame($operator->id, $transaction->fresh()->arrived_by);
+        $this->assertDatabaseHas('audit_logs', [
+            'subject_type' => $transaction->getMorphClass(),
+            'subject_id' => $transaction->id,
+            'event' => 'transport.qr_arrival_scanned',
+            'user_id' => $operator->id,
+        ]);
+
+        $this->postJson(route('qr-scan.arrival'), [
+            'code' => 'WASTERA:1:'.$transaction->qr_token,
+        ])->assertUnprocessable();
+    }
+
+    public function test_operational_staff_can_edit_from_the_transport_list_while_supervisor_is_read_only(): void
+    {
+        [$operator, , $supervisor, $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.index'))
+            ->assertOk()
+            ->assertSee('href="'.route('transactions.edit', $transaction).'"', false)
+            ->assertSee('href="'.route('transactions.show', $transaction).'"', false);
+
+        $transaction->update(['status' => TransactionStatus::AwaitingGrossWeighing]);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.index'))
+            ->assertOk()
+            ->assertDontSee('href="'.route('transactions.edit', $transaction).'"', false)
+            ->assertSee('Edit hanya tersedia untuk status Terjadwal atau Memerlukan revisi.', false)
+            ->assertSee('href="'.route('transactions.show', $transaction).'"', false);
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.index'))
+            ->assertOk()
+            ->assertDontSee('href="'.route('transactions.edit', $transaction).'"', false)
+            ->assertSee('href="'.route('transactions.show', $transaction).'"', false);
+    }
+
+    public function test_surat_jalan_is_required_before_departure_and_the_action_is_explained(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Tandai dalam perjalanan', false)
+            ->assertSee('disabled', false)
+            ->assertSee('Langkah 1: unggah Surat Jalan');
+
+        $this->patch(route('transactions.in-transit', $transaction))
+            ->assertSessionHasErrors('document');
+
+        $this->assertSame(TransactionStatus::Scheduled, $transaction->fresh()->status);
+
+        $this->post(route('transactions.documents.store', $transaction), [
+            'document_type' => 'Surat Jalan',
+            'document' => UploadedFile::fake()->createWithContent('surat-jalan.pdf', 'waybill proof'),
+        ])->assertRedirect(route('transactions.show', $transaction));
+
+        $this->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Tandai dalam perjalanan', false);
+
+        $this->patch(route('transactions.in-transit', $transaction))
+            ->assertRedirect();
+        $this->assertSame(TransactionStatus::InTransit, $transaction->fresh()->status);
+    }
+
+    public function test_approval_decisions_require_the_matching_action_permission(): void
+    {
+        [, , $supervisor, $transaction] = $this->createWorkflowFixture();
+        $overrides = [];
+
+        foreach (AccessPermission::where('is_administrator_only', false)->get(['id', 'key']) as $permission) {
+            $overrides[$permission->id] = [
+                'is_granted' => $permission->key === 'verification.reject',
+            ];
+        }
+
+        $supervisor->permissionOverrides()->sync($overrides);
+        $supervisor->clearPermissionCache();
+
+        $this->actingAs($supervisor, 'web')
+            ->post(route('supervisor.approvals.decide', $transaction), [
+                'decision' => 'approved',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(TransactionStatus::Scheduled, $transaction->fresh()->status);
+        $this->assertSame(0, $transaction->approvals()->count());
+    }
+
+    public function test_operational_staff_cannot_decide_approval_even_with_an_explicit_permission_override(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-ROLE-BOUNDARY',
+        ]);
+
+        $permission = AccessPermission::where('key', 'verification.approve')->firstOrFail();
+        $operator->permissionOverrides()->sync([
+            $permission->id => ['is_granted' => true],
+        ]);
+        $operator->clearPermissionCache();
+
+        try {
+            $workflow->decideApproval(
+                $transaction->fresh(),
+                ApprovalDecision::Approved,
+                null,
+                $operator,
+            );
+            $this->fail('Operational staff must not decide approval through the workflow service.');
+        } catch (HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+
+        $this->actingAs($operator, 'web')
+            ->post(route('supervisor.approvals.decide', $transaction), [
+                'decision' => 'approved',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame(TransactionStatus::Completed, $transaction->fresh()->status);
+        $this->assertSame(0, $transaction->approvals()->count());
+    }
+
+    public function test_tare_and_gross_are_recorded_in_separate_steps_for_the_same_transaction(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $tareAt = now()->subMinutes(3);
+        $tareRecord = $workflow->recordTare($transaction, [
+            'tare_weight' => '8000.000',
+            'tare_weighed_at' => $tareAt,
+            'tare_ticket_reference' => 'TICKET-1001-TARA',
+            'evidence_path' => '1/tare-proof.pdf',
+        ], $weigher);
+
+        $this->assertSame(TransactionStatus::AwaitingLoading, $transaction->fresh()->status);
+        $this->assertSame('8000.000', $tareRecord->tare_weight);
+        $this->assertNull($tareRecord->gross_weight);
+        $this->assertNull($tareRecord->net_weight);
+        $this->assertSame(1, $transaction->weighingRecords()->count());
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+        $this->assertSame(TransactionStatus::AwaitingGrossWeighing, $transaction->fresh()->status);
+
+        $grossWeigher = User::factory()->create(['role' => Role::Weighing, 'is_active' => true]);
+        $grossAt = now()->subMinute();
+        $record = $workflow->recordGross($transaction->fresh(), [
+            'gross_weight' => '18000.000',
+            'gross_weighed_at' => $grossAt,
+            'gross_ticket_reference' => 'TICKET-1001-BRUTO',
+            'evidence_path' => '1/gross-proof.pdf',
+        ], $grossWeigher);
+
+        $this->assertSame($tareRecord->id, $record->id);
+        $this->assertSame('10000.000', $record->net_weight);
+        $this->assertSame($tareAt->format('Y-m-d H:i:s'), $record->tare_weighed_at->format('Y-m-d H:i:s'));
+        $this->assertSame($grossAt->format('Y-m-d H:i:s'), $record->gross_weighed_at->format('Y-m-d H:i:s'));
+        $this->assertSame('1/tare-proof.pdf', $record->tare_evidence_path);
+        $this->assertSame('1/gross-proof.pdf', $record->gross_evidence_path);
+        $this->assertSame($transaction->vehicle_id, $record->weighed_vehicle_id);
+        $this->assertSame($weigher->id, $record->tare_weighed_by);
+        $this->assertSame($grossWeigher->id, $record->gross_weighed_by);
+        $this->assertSame($grossWeigher->id, $record->weighed_by);
+        $this->assertSame(TransactionStatus::Completed, $transaction->fresh()->status);
+        $this->assertSame(1, $transaction->weighingRecords()->count());
+        $this->assertSame(2, AuditLog::whereIn('event', ['weighing.tare_recorded', 'weighing.gross_recorded'])
+            ->whereIn('user_id', [$weigher->id, $grossWeigher->id])
+            ->count());
+
+        $transaction->update(['status' => TransactionStatus::AwaitingApproval]);
+        $approval = $workflow->decideApproval(
+            $transaction->fresh(),
+            ApprovalDecision::Approved,
+            null,
+            $supervisor,
+        );
+
+        $this->assertSame('10000.000', $approval->actual_tonnage);
+        $this->assertSame('900.000', $approval->document_tonnage);
+        $this->assertSame('9100.000', $approval->tonnage_difference);
+        $this->assertSame(TransactionStatus::Approved, $transaction->fresh()->status);
+    }
+
+    public function test_a_tare_greater_than_gross_is_rejected_without_recording_a_weight(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $workflow->recordTare($transaction, [
+            'tare_weight' => '101.000',
+            'tare_weighed_at' => now()->subMinutes(2),
+            'tare_ticket_reference' => null,
+            'evidence_path' => '1/tare-proof.pdf',
+        ], $weigher);
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+
+        try {
+            $workflow->recordGross($transaction, [
+                'gross_weight' => '100.000',
+                'gross_weighed_at' => now()->subMinute(),
+                'gross_ticket_reference' => null,
+                'evidence_path' => '1/gross-proof.pdf',
+            ], $weigher);
+
+            $this->fail('An invalid tare/gross pair should be rejected.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('gross_weight', $exception->errors());
+        }
+
+        $this->assertSame(1, $transaction->weighingRecords()->count());
+        $this->assertNull($transaction->currentWeighing()->first()->gross_weight);
+        $this->assertSame(TransactionStatus::AwaitingGrossWeighing, $transaction->fresh()->status);
+    }
+
+    public function test_arrival_is_recorded_and_vendor_report_uses_actual_delay_and_recorded_costs(): void
+    {
+        [$operator, , $supervisor, $transaction] = $this->createWorkflowFixture();
+        $scheduledAt = now()->subHours(3)->startOfMinute();
+        $transaction->update(['scheduled_at' => $scheduledAt]);
+
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+
+        $this->assertNull($transaction->fresh()->arrived_at);
+
+        $this->actingAs($operator, 'web')
+            ->patch(route('transactions.send-to-weighing', $transaction), [
+                'arrived_at' => now('Asia/Jakarta')->format('Y-m-d\TH:i'),
+            ])
+            ->assertRedirect();
+
+        $transaction->refresh();
+        $this->assertSame(TransactionStatus::AwaitingWeighing, $transaction->status);
+        $this->assertSame($operator->id, $transaction->arrived_by);
+        $this->assertSame(180, $transaction->arrival_delay_minutes);
+        $this->assertNotNull($transaction->arrived_at);
+
+        $transaction->invoices()->create([
+            'service_cost' => '123.45',
+            'recorded_by' => $operator->id,
+        ]);
+
+        $this->assertTrue($supervisor->hasPermission('invoices.reports'));
+        $this->assertFalse($supervisor->hasPermission('invoices.manage'));
+        $this->actingAs($supervisor, 'web')
+            ->get(route('reports.index'))
+            ->assertOk()
+            ->assertSee('PERFORMA VENDOR')
+            ->assertSee('180')
+            ->assertSee('123,45')
+            ->assertSee('Kedatangan terlambat');
+    }
+
+    public function test_tonnage_report_can_be_filtered_to_transactions_with_document_difference(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-DIFFERENCE-FILTER',
+        ]);
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('reports.index', ['tonnage_difference' => 'different']))
+            ->assertOk()
+            ->assertSee($transaction->transaction_number)
+            ->assertSee('Hanya ada selisih');
+    }
+
+    public function test_gross_must_be_recorded_after_tare_and_cannot_be_recorded_first(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+
+        try {
+            $workflow->recordGross($transaction, [
+                'gross_weight' => '18000.000',
+                'gross_weighed_at' => now()->subMinute(),
+                'gross_ticket_reference' => null,
+                'evidence_path' => '1/gross-proof.pdf',
+            ], $weigher);
+
+            $this->fail('Gross weight must not be recorded before tare.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('transaction', $exception->errors());
+        }
+
+        $tareAt = now()->subMinute();
+        $workflow->recordTare($transaction, [
+            'tare_weight' => '8000.000',
+            'tare_weighed_at' => $tareAt,
+            'tare_ticket_reference' => null,
+            'evidence_path' => '1/tare-proof.pdf',
+        ], $weigher);
+        $this->assertSame(TransactionStatus::AwaitingLoading, $transaction->fresh()->status);
+
+        try {
+            $workflow->recordGross($transaction->fresh(), [
+                'gross_weight' => '18000.000',
+                'gross_weighed_at' => now()->addSeconds(2),
+                'gross_ticket_reference' => null,
+                'evidence_path' => '1/gross-proof-too-early.pdf',
+            ], $weigher);
+            $this->fail('Gross weight must wait until loading is marked complete.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('transaction', $exception->errors());
+        }
+
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+
+        try {
+            $workflow->recordGross($transaction->fresh(), [
+                'gross_weight' => '18000.000',
+                'gross_weighed_at' => $tareAt,
+                'gross_ticket_reference' => null,
+                'evidence_path' => '1/gross-proof.pdf',
+            ], $weigher);
+
+            $this->fail('Gross timestamp must be later than tare timestamp.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('gross_weighed_at', $exception->errors());
+        }
+
+        $this->assertSame(TransactionStatus::AwaitingGrossWeighing, $transaction->fresh()->status);
+        $this->assertNull($transaction->currentWeighing()->first()->gross_weight);
+    }
+
+    public function test_supervisor_can_monitor_a_completed_transaction_without_manual_signal_or_approval(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator, keepActiveWaybill: true);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-MONITORING',
+        ]);
+        $this->assertSame(TransactionStatus::Completed, $transaction->fresh()->status);
+        $this->assertSame(0, $transaction->approvals()->count());
+        $this->assertDatabaseMissing('audit_logs', [
+            'subject_type' => $transaction->getMorphClass(),
+            'subject_id' => $transaction->id,
+            'event' => 'transport.submitted_for_monitoring',
+        ]);
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Tonase Netto tersedia di rekapitulasi.');
+    }
+
+    public function test_weight_correction_is_separate_from_normal_transport_progress(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+
+        $record = $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-CORRECTION',
+        ]);
+
+        try {
+            $workflow->requestWeighingCorrection(
+                $transaction->fresh(),
+                $record,
+                'Pemeriksaan koreksi untuk pengujian.',
+                $weigher,
+            );
+            $this->fail('A correction request must not be required for ordinary weighing progress.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('transaction', $exception->errors());
+        }
+
+        $this->assertSame(TransactionStatus::Completed, $transaction->fresh()->status);
+        $this->assertSame(0, $transaction->correctionRequests()->count());
+        $this->assertSame(WeighingRecordStatus::Current, $record->fresh()->status);
+    }
+
+    public function test_only_latest_document_versions_must_be_verified_before_approval(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-DOCUMENT',
+        ]);
+
+        $oldDocument = $transaction->documents()->create([
+            'document_type' => 'manifest',
+            'original_name' => 'manifest-old.pdf',
+            'storage_path' => '1/manifest-old.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 100,
+            'uploaded_by' => $operator->id,
+            'verification_status' => 'pending',
+        ]);
+        $latestDocument = $transaction->documents()->create([
+            'document_type' => 'manifest',
+            'original_name' => 'manifest-new.pdf',
+            'storage_path' => '1/manifest-new.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 100,
+            'uploaded_by' => $operator->id,
+            'verification_status' => 'pending',
+        ]);
+        $transaction->update(['status' => TransactionStatus::AwaitingApproval]);
+
+        try {
+            $workflow->verifyDocument($oldDocument, true, null, $supervisor);
+            $this->fail('A superseded document version should not be verifiable.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('document', $exception->errors());
+        }
+
+        try {
+            $workflow->decideApproval($transaction->fresh(), ApprovalDecision::Approved, null, $supervisor);
+            $this->fail('Approval should wait for verification of the latest document version.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('documents', $exception->errors());
+        }
+
+        $workflow->verifyDocument($latestDocument, true, null, $supervisor);
+        $approval = $workflow->decideApproval($transaction->fresh(), ApprovalDecision::Approved, null, $supervisor);
+
+        $this->assertSame(ApprovalDecision::Approved, $approval->decision);
+        $this->assertSame(1, $transaction->latestDocuments()->where('document_type', 'manifest')->count());
+    }
+
+    public function test_transactions_are_immutable_after_approval(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-IMMUTABLE',
+        ]);
+        $transaction->update(['status' => TransactionStatus::AwaitingApproval]);
+        $workflow->decideApproval($transaction, ApprovalDecision::Approved, null, $supervisor);
+
+        $this->expectException(ValidationException::class);
+
+        $workflow->updateTransaction($transaction->fresh(), [
+            'document_tonnage' => '999.000',
+        ], $operator);
+    }
+
+    public function test_vehicle_cannot_be_changed_after_weighing_has_started(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-VEHICLE-LOCK',
+        ]);
+        $transaction->update(['status' => TransactionStatus::AwaitingApproval]);
+        $workflow->decideApproval(
+            $transaction->fresh(),
+            ApprovalDecision::RevisionRequired,
+            'Periksa kembali kendaraan yang tercatat.',
+            $supervisor,
+        );
+
+        $replacementVendor = Vendor::create(['name' => 'Vendor Pengganti Uji', 'is_active' => true]);
+        $replacementVehicle = Vehicle::create([
+            'vendor_id' => $replacementVendor->id,
+            'plate_number' => 'TEST-002',
+            'is_active' => true,
+        ]);
+
+        try {
+            $workflow->updateTransaction($transaction->fresh(), [
+                'vendor_id' => $replacementVendor->id,
+                'vehicle_id' => $replacementVehicle->id,
+            ], $operator);
+
+            $this->fail('A weighed transaction must remain bound to its recorded vehicle.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('vehicle_id', $exception->errors());
+        }
+
+        $this->assertSame($transaction->vehicle_id, $transaction->fresh()->vehicle_id);
+        $this->assertSame($transaction->vehicle_id, $transaction->currentWeighing()->first()->weighed_vehicle_id);
+    }
+
+    public function test_tonnage_summary_excludes_approved_transactions_without_completed_weighing(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-REPORT-COMPLETE',
+        ]);
+        $transaction->update(['status' => TransactionStatus::AwaitingApproval]);
+        $approval = $workflow->decideApproval(
+            $transaction->fresh(),
+            ApprovalDecision::Approved,
+            null,
+            $supervisor,
+        );
+        $this->assertSame('-500.000', $approval->tonnage_difference);
+
+        $incomplete = TransportTransaction::create([
+            'transaction_number' => 'TRX-APPROVED-WITHOUT-WEIGHING',
+            'scheduled_at' => now(),
+            'vendor_id' => $transaction->vendor_id,
+            'vehicle_id' => $transaction->vehicle_id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'origin_location_id' => $transaction->origin_location_id,
+            'destination_location_id' => $transaction->destination_location_id,
+            'document_tonnage' => '7000.000',
+            'status' => TransactionStatus::Approved,
+            'created_by' => $operator->id,
+        ]);
+
+        $summary = app(OperationalTonnageSummary::class)->byWasteCategory();
+
+        $this->assertSame(400.0, $summary['B3']['actual']);
+        $this->assertSame(900.0, $summary['B3']['document']);
+        $this->assertSame(-500.0, $summary['B3']['difference']);
+        $this->assertSame(TransactionStatus::Approved, $incomplete->fresh()->status);
+    }
+
+    public function test_waybill_completes_new_workflow_without_supervisor_approval_and_timeline_uses_saved_activities(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.documents.store', $transaction), [
+                'document_type' => 'Surat Jalan',
+                'document' => UploadedFile::fake()->create('surat-jalan.pdf', 20, 'application/pdf'),
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+        $workflow->markInTransit($transaction->fresh(), $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-COMPLETION',
+        ]);
+
+        $completed = $transaction->fresh();
+        $this->assertSame(TransactionStatus::Completed, $completed->status);
+        $this->assertNotNull($completed->completed_at);
+        $this->assertSame($weigher->id, $completed->completed_by);
+        $this->assertDatabaseMissing('audit_logs', [
+            'subject_type' => $transaction->getMorphClass(),
+            'subject_id' => $transaction->id,
+            'event' => 'transport.submitted_for_monitoring',
+        ]);
+        $this->assertSame(400.0, app(OperationalTonnageSummary::class)->byWasteCategory()['B3']['actual']);
+        $waybill = $transaction->documents()->firstOrFail();
+
+        $this->actingAs($operator, 'web')
+            ->delete(route('transactions.documents.archive', [$transaction, $waybill]))
+            ->assertSessionHasErrors('document');
+        $this->assertNull($waybill->fresh()->archived_at);
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Progress Pengangkutan')
+            ->assertSee('Nomor IML: 44189761')
+            ->assertSee('Pemuatan ditandai selesai.')
+            ->assertSee('Dilakukan oleh: Petugas Timbang sebelum limbah dimuat.')
+            ->assertSee('Dilakukan oleh: Petugas Operasional setelah kendaraan ditimbang')
+            ->assertSee('Invoice belum dicatat')
+            ->assertSee('vendor mengirim invoice atau surat tagihan')
+            ->assertSee('Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.')
+            ->assertSee('Tonase Netto tersedia di rekapitulasi.');
+    }
+
+    public function test_documents_can_be_previewed_replaced_and_archived_without_losing_history(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , $supervisor, $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.documents.store', $transaction), [
+                'document_type' => 'Surat Jalan',
+                'document' => UploadedFile::fake()->createWithContent('surat-jalan.pdf', 'old document proof'),
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $firstDocument = $transaction->documents()->firstOrFail();
+        Storage::disk('transport_documents')->assertExists($firstDocument->storage_path);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.documents.preview', [$transaction, $firstDocument]))
+            ->assertOk()
+            ->assertHeader('Content-Disposition', 'inline; filename="surat-jalan.pdf"');
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.documents.replace', [$transaction, $firstDocument]), [
+                'document' => UploadedFile::fake()->createWithContent('surat-jalan-terbaru.pdf', 'replacement proof'),
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $replacement = $transaction->documents()->latest('id')->firstOrFail();
+        $this->assertNotSame($firstDocument->id, $replacement->id);
+        $this->assertSame(2, $transaction->documents()->count());
+        Storage::disk('transport_documents')->assertExists($firstDocument->storage_path);
+        Storage::disk('transport_documents')->assertExists($replacement->storage_path);
+
+        $this->actingAs($supervisor, 'web')
+            ->delete(route('transactions.documents.archive', [$transaction, $replacement]))
+            ->assertForbidden();
+
+        $this->actingAs($operator, 'web')
+            ->delete(route('transactions.documents.archive', [$transaction, $replacement]))
+            ->assertRedirect();
+
+        $this->assertNotNull($replacement->fresh()->archived_at);
+        $this->assertSame($firstDocument->id, $transaction->fresh()->latestDocuments()->firstOrFail()->id);
+        Storage::disk('transport_documents')->assertExists($replacement->storage_path);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.documents.download', [$transaction, $replacement]))
+            ->assertDownload('surat-jalan-terbaru.pdf');
+    }
+
+    public function test_weighing_evidence_replacement_is_versioned_and_does_not_change_weight_values(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $record = $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-EVIDENCE-VERSION',
+        ]);
+        Storage::disk('transport_documents')->put($record->tare_evidence_path, 'original tare proof');
+
+        $this->actingAs($weigher, 'web')
+            ->post(route('weighing.evidence.replace', [$transaction, $record]), [
+                'stage' => 'tare',
+                'evidence' => UploadedFile::fake()->createWithContent('tare-replacement.pdf', 'replacement tare proof'),
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $evidence = $record->fresh()->evidenceVersions()->firstOrFail();
+        $this->assertSame('tare', $evidence->stage);
+        $this->assertSame(1, $evidence->version);
+        $this->assertSame('400.000', $record->fresh()->net_weight);
+        Storage::disk('transport_documents')->assertExists($record->tare_evidence_path);
+        Storage::disk('transport_documents')->assertExists($evidence->storage_path);
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('weighing.evidence.version', [
+                'transaction' => $transaction,
+                'record' => $record,
+                'evidence' => $evidence,
+                'preview' => 1,
+            ]))
+            ->assertOk()
+            ->assertHeader('Content-Disposition', 'inline; filename="tare-replacement.pdf"');
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('weighing.evidence.version', [$transaction, $record, $evidence]))
+            ->assertDownload('tare-replacement.pdf');
+    }
+
+    public function test_operational_staff_can_see_weighing_results_and_evidence_from_transaction_detail(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $record = $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-OPERATIONAL-VIEW',
+        ]);
+        Storage::disk('transport_documents')->put($record->tare_evidence_path, 'tare proof');
+        Storage::disk('transport_documents')->put($record->gross_evidence_path, 'gross proof');
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Riwayat penimbangan')
+            ->assertSee('100,000')
+            ->assertSee('500,000')
+            ->assertSee('400,000')
+            ->assertSee('Lihat bukti Tara awal')
+            ->assertSee('Lihat bukti Bruto awal')
+            ->assertDontSee('>v1<', false);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('weighing.evidence', [
+                'transaction' => $transaction,
+                'record' => $record,
+                'stage' => 'tare',
+                'preview' => 1,
+            ]))
+            ->assertOk();
+    }
+
+    public function test_schedule_dates_cannot_be_in_the_past_in_jakarta_time_and_allow_today(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $today = now('Asia/Jakarta')->startOfDay();
+        $payload = [
+            'iml_number' => $transaction->iml_number,
+            'vendor_id' => $transaction->vendor_id,
+            'vehicle_id' => $transaction->vehicle_id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'origin_location_id' => $transaction->origin_location_id,
+            'destination_location_id' => $transaction->destination_location_id,
+            'document_tonnage' => $transaction->document_tonnage,
+            'notes' => $transaction->notes,
+        ];
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.create'))
+            ->assertOk()
+            ->assertSee('min="'.$today->format('Y-m-d').'T00:00"', false);
+
+        $this->actingAs($operator, 'web')
+            ->put(route('transactions.update', $transaction), [
+                ...$payload,
+                'scheduled_at' => $today->copy()->subDay()->setTime(8, 0)->format('Y-m-d\TH:i'),
+                'schedule_change_reason' => 'Penyesuaian jadwal pengangkutan.',
+            ])
+            ->assertSessionHasErrors('scheduled_at');
+
+        $this->actingAs($operator, 'web')
+            ->put(route('transactions.update', $transaction), [
+                ...$payload,
+                'scheduled_at' => $today->copy()->setTime(12, 0)->format('Y-m-d\TH:i'),
+                'schedule_change_reason' => 'Penyesuaian jadwal pengangkutan.',
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $this->assertSame(
+            $today->copy()->setTime(12, 0)->utc()->format('Y-m-d H:i:s'),
+            $transaction->fresh()->scheduled_at->format('Y-m-d H:i:s'),
+        );
+    }
+
+    public function test_dashboard_displays_schedule_creation_time_in_jakarta_time(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $createdAt = $transaction->created_at
+            ->timezone('Asia/Jakarta')
+            ->locale('id')
+            ->translatedFormat('j F Y, H:i').' WIB';
+
+        $this->actingAs($operator, 'web')
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Dibuat')
+            ->assertSee($createdAt);
+    }
+
+    public function test_schedule_changes_require_a_reason_are_audited_and_render_in_jakarta_time(): void
+    {
+        [, , $supervisor, $transaction] = $this->createWorkflowFixture();
+        $earlySchedule = now('Asia/Jakarta')->addDays(2)->setTime(8, 0);
+        $lateSchedule = now('Asia/Jakarta')->addDays(3)->setTime(11, 0);
+        $payload = [
+            'iml_number' => $transaction->iml_number,
+            'vendor_id' => $transaction->vendor_id,
+            'vehicle_id' => $transaction->vehicle_id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'origin_location_id' => $transaction->origin_location_id,
+            'destination_location_id' => $transaction->destination_location_id,
+            'document_tonnage' => $transaction->document_tonnage,
+            'notes' => $transaction->notes,
+        ];
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.edit', $transaction))
+            ->assertForbidden();
+
+        $this->assertDatabaseMissing('audit_logs', [
+            'subject_type' => $transaction->getMorphClass(),
+            'subject_id' => $transaction->id,
+            'event' => 'transport.updated',
+        ]);
+
+        $operator = User::findOrFail($transaction->created_by);
+        $this->actingAs($operator, 'web')
+            ->put(route('transactions.update', $transaction), [
+                ...$payload,
+                'scheduled_at' => $earlySchedule->format('Y-m-d\TH:i'),
+            ])
+            ->assertSessionHasErrors('schedule_change_reason');
+
+        $this->actingAs($operator, 'web')
+            ->put(route('transactions.update', $transaction), [
+                ...$payload,
+                'scheduled_at' => $earlySchedule->format('Y-m-d\TH:i'),
+                'schedule_change_reason' => 'Vendor meminta datang lebih awal.',
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $this->assertSame($earlySchedule->utc()->format('Y-m-d H:i:s'), $transaction->fresh()->scheduled_at->format('Y-m-d H:i:s'));
+
+        $this->actingAs($operator, 'web')
+            ->put(route('transactions.update', $transaction), [
+                ...$payload,
+                'scheduled_at' => $lateSchedule->format('Y-m-d\TH:i'),
+                'schedule_change_reason' => 'Ketersediaan kendaraan berubah.',
+            ])
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $history = AuditLog::query()
+            ->where('subject_type', $transaction->getMorphClass())
+            ->where('subject_id', $transaction->id)
+            ->where('event', 'transport.updated')
+            ->latest('id')
+            ->get();
+
+        $this->assertCount(2, $history);
+        $this->assertSame('Ketersediaan kendaraan berubah.', $history->first()->reason);
+        $this->assertSame('Vendor meminta datang lebih awal.', $history->last()->reason);
+        $this->assertSame($operator->id, $history->first()->user_id);
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Perubahan waktu rencana')
+            ->assertSee('Vendor meminta datang lebih awal.')
+            ->assertSee('Ketersediaan kendaraan berubah.')
+            ->assertSee('WIB')
+            ->assertSee('11:00');
+    }
+
+    public function test_schedule_date_filters_use_jakarta_day_boundaries(): void
+    {
+        [$operator, , $supervisor, $transaction] = $this->createWorkflowFixture();
+        $localStart = now('Asia/Jakarta')->addDays(2)->startOfDay()->addMinutes(30);
+        $transaction->update(['scheduled_at' => $localStart->copy()->utc()]);
+
+        $outsideTransaction = $transaction->replicate();
+        $outsideTransaction->transaction_number = 'TRX-OUTSIDE-JAKARTA-DATE';
+        $outsideTransaction->scheduled_at = $localStart->copy()->addDay()->utc();
+        $outsideTransaction->save();
+        $filters = [
+            'from' => $localStart->format('Y-m-d'),
+            'to' => $localStart->format('Y-m-d'),
+        ];
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.index', $filters))
+            ->assertOk()
+            ->assertSee($transaction->transaction_number)
+            ->assertDontSee($outsideTransaction->transaction_number);
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('reports.index', $filters))
+            ->assertOk()
+            ->assertSee($transaction->transaction_number)
+            ->assertDontSee($outsideTransaction->transaction_number);
+    }
+
+    public function test_weighing_form_interprets_entered_timestamps_as_jakarta_time(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $tareAt = now('Asia/Jakarta')->subMinutes(20);
+
+        $this->actingAs($weigher, 'web')
+            ->post(route('weighing.store', $transaction), [
+                'tare_weight' => '100.000',
+                'tare_weighed_at' => $tareAt->format('Y-m-d\TH:i:s'),
+                'tare_ticket_reference' => 'TICKET-TIMEZONE-TARA',
+                'evidence' => UploadedFile::fake()->createWithContent('tare.pdf', 'tare proof'),
+            ])
+            ->assertRedirect(route('weighing.index'));
+
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+        $grossAt = $tareAt->copy()->addMinutes(10);
+
+        $this->actingAs($weigher, 'web')
+            ->post(route('weighing.store', $transaction), [
+                'gross_weight' => '500.000',
+                'gross_weighed_at' => $grossAt->format('Y-m-d\TH:i:s'),
+                'gross_ticket_reference' => 'TICKET-TIMEZONE-BRUTO',
+                'evidence' => UploadedFile::fake()->createWithContent('gross.pdf', 'gross proof'),
+            ])
+            ->assertRedirect(route('weighing.index'));
+
+        $record = $transaction->fresh()->currentWeighing;
+        $this->assertSame($tareAt->utc()->format('Y-m-d H:i:s'), $record->tare_weighed_at->format('Y-m-d H:i:s'));
+        $this->assertSame($grossAt->utc()->format('Y-m-d H:i:s'), $record->gross_weighed_at->format('Y-m-d H:i:s'));
+        $this->assertSame('400.000', $record->net_weight);
+        $this->assertDatabaseHas('weighing_evidence_versions', [
+            'weighing_record_id' => $record->id,
+            'stage' => 'tare',
+            'version' => 1,
+            'original_name' => 'tare.pdf',
+            'uploaded_by' => $weigher->id,
+        ]);
+        $this->assertDatabaseHas('weighing_evidence_versions', [
+            'weighing_record_id' => $record->id,
+            'stage' => 'gross',
+            'version' => 1,
+            'original_name' => 'gross.pdf',
+            'uploaded_by' => $weigher->id,
+        ]);
+        Storage::disk('transport_documents')->assertExists($record->tare_evidence_path);
+        Storage::disk('transport_documents')->assertExists($record->gross_evidence_path);
+    }
+
+    /**
+     * @return array{User, User, User, TransportTransaction}
+     */
+    public function test_vendor_invoice_is_prepared_automatically_from_verified_weight_and_active_tariff(): void
+    {
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $vendor = $transaction->vendor;
+
+        VendorRate::create([
+            'vendor_id' => $vendor->id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'rate' => '1000.00',
+            'effective_from' => now('Asia/Jakarta')->toDateString(),
+            'effective_to' => null,
+            'is_active' => true,
+        ]);
+
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator, true);
+        $waybill = $transaction->latestDocuments()
+            ->whereRaw('LOWER(TRIM(document_type)) = ?', ['surat jalan'])
+            ->firstOrFail();
+        $waybill->update([
+            'verification_status' => 'verified',
+            'verified_by' => $operator->id,
+            'verified_at' => now(),
+        ]);
+
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->recordWeighingPair($workflow, $transaction, $weigher, [
+            'tare_weight' => '100.000',
+            'gross_weight' => '500.000',
+            'ticket_prefix' => 'TICKET-AUTO-INVOICE',
+        ]);
+
+        $invoice = $transaction->fresh()->vendorInvoices()->first();
+
+        $this->assertNotNull($invoice);
+        $this->assertSame('automatic', $invoice->source);
+        $this->assertSame('pending', $invoice->vendor_confirmation_status);
+        $this->assertSame('400000.00', (string) $invoice->total_amount);
+        $this->assertSame(1, $invoice->transactions()->count());
+
+        $line = DB::table('vendor_invoice_transactions')
+            ->where('vendor_invoice_id', $invoice->id)
+            ->where('transport_transaction_id', $transaction->id)
+            ->first();
+
+        $this->assertSame(1000.0, (float) $line->tariff_rate);
+        $this->assertSame(400.0, (float) $line->net_weight);
+        $this->assertSame(400000.0, (float) $line->billed_amount);
+    }
+
+    public function test_xendit_webhook_duplicate_status_is_not_applied_twice(): void
+    {
+        Storage::fake('transport_documents');
+        config([
+            'services.xendit.webhook_token' => 'test-webhook-token',
+        ]);
+
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $transaction->vendor_id,
+            'invoice_number' => 'INV-DUPLICATE-TEST',
+            'invoice_date' => today()->toDateString(),
+            'total_amount' => '100000.00',
+            'status' => 'awaiting_payment',
+            'recorded_by' => $operator->id,
+        ]);
+        $bankAccount = VendorBankAccount::create([
+            'vendor_id' => $transaction->vendor_id,
+            'account_holder_name' => 'Vendor Uji',
+            'account_number' => '1234567890',
+            'bank_code' => 'CENAIDJA',
+            'is_active' => true,
+        ]);
+        $payment = VendorInvoicePayment::create([
+            'vendor_invoice_id' => $invoice->id,
+            'vendor_bank_account_id' => $bankAccount->id,
+            'amount' => '100000.00',
+            'status' => 'processing',
+            'payment_reference' => 'WST-DUPLICATE-TEST',
+            'payment_provider' => 'xendit',
+            'provider_reference' => 'payout-duplicate-test',
+            'provider_status' => 'ACCEPTED',
+            'approval_status' => 'approved',
+            'recorded_by' => $operator->id,
+        ]);
+
+        $payload = [
+            'event' => 'payout.updated',
+            'data' => [
+                'payout_id' => 'payout-duplicate-test',
+                'reference_id' => 'WST-DUPLICATE-TEST',
+                'status' => 'SUCCEEDED',
+            ],
+        ];
+
+        $this->postJson(route('webhooks.xendit.payouts'), $payload, [
+            'x-callback-token' => 'test-webhook-token',
+        ])
+            ->assertOk();
+        $this->postJson(route('webhooks.xendit.payouts'), $payload, [
+            'x-callback-token' => 'test-webhook-token',
+        ])
+            ->assertOk();
+
+        $payment->refresh();
+        $this->assertSame('paid', $payment->status);
+        $this->assertSame('SUCCEEDED', $payment->provider_status);
+        $this->assertSame(1, AuditLog::where('subject_type', $payment->getMorphClass())
+            ->where('subject_id', $payment->id)
+            ->where('event', 'vendor_invoice.xendit_payout_status_updated')
+            ->count());
+    }
+
+    private function createWorkflowFixture(): array
+    {
+        $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
+        $weigher = User::factory()->create(['role' => Role::Weighing, 'is_active' => true]);
+        $supervisor = User::factory()->create(['role' => Role::Supervisor, 'is_active' => true]);
+        $vendor = Vendor::create(['name' => 'Vendor Uji', 'is_active' => true]);
+        $vehicle = Vehicle::create([
+            'vendor_id' => $vendor->id,
+            'plate_number' => 'TEST-001',
+            'is_active' => true,
+        ]);
+        $wasteType = WasteType::create([
+            'name' => 'Jenis Uji',
+            'code' => 'TEST',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $origin = Location::create([
+            'name' => 'Lokasi Asal Uji',
+            'location_type' => 'asal',
+            'is_active' => true,
+        ]);
+        $destination = Location::create([
+            'name' => 'Lokasi Tujuan Uji',
+            'location_type' => 'tujuan',
+            'is_active' => true,
+        ]);
+        $transaction = app(TransportWorkflow::class)->createTransaction([
+            'scheduled_at' => now()->addHour(),
+            'iml_number' => '44189761',
+            'vendor_id' => $vendor->id,
+            'vehicle_id' => $vehicle->id,
+            'waste_type_id' => $wasteType->id,
+            'origin_location_id' => $origin->id,
+            'destination_location_id' => $destination->id,
+            'document_tonnage' => '900.000',
+            'notes' => null,
+        ], $operator);
+
+        return [$operator, $weigher, $supervisor, $transaction];
+    }
+
+    private function markInTransitWithWaybill(
+        TransportWorkflow $workflow,
+        TransportTransaction $transaction,
+        User $actor,
+        bool $keepActiveWaybill = false,
+    ): void {
+        $waybill = $transaction->documents()->create([
+            'document_type' => 'Surat Jalan',
+            'original_name' => 'surat-jalan.pdf',
+            'storage_path' => $transaction->id.'/surat-jalan.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size' => 100,
+            'uploaded_by' => $actor->id,
+            'verification_status' => 'pending',
+        ]);
+
+        $workflow->markInTransit($transaction->fresh(), $actor);
+
+        if (! $keepActiveWaybill) {
+            $waybill->update([
+                'verification_status' => 'verified',
+                'verified_by' => $actor->id,
+                'verified_at' => now(),
+                'archived_at' => now(),
+                'archived_by' => $actor->id,
+            ]);
+        }
+    }
+
+    /**
+     * @param array{tare_weight: string, gross_weight: string, ticket_prefix: string} $weights
+     */
+    private function recordWeighingPair(
+        TransportWorkflow $workflow,
+        TransportTransaction $transaction,
+        User $weigher,
+        array $weights,
+    ): \App\Models\WeighingRecord {
+        $tareAt = now()->subMinutes(2);
+
+        $record = $workflow->recordTare($transaction, [
+            'tare_weight' => $weights['tare_weight'],
+            'tare_weighed_at' => $tareAt,
+            'tare_ticket_reference' => $weights['ticket_prefix'].'-TARA',
+            'evidence_path' => $transaction->id.'/tare-'.$weights['ticket_prefix'].'.pdf',
+        ], $weigher);
+
+        $workflow->markLoadingComplete($transaction->fresh(), User::findOrFail($transaction->created_by));
+
+        return $workflow->recordGross($transaction->fresh(), [
+            'gross_weight' => $weights['gross_weight'],
+            'gross_weighed_at' => now()->subMinute(),
+            'gross_ticket_reference' => $weights['ticket_prefix'].'-BRUTO',
+            'evidence_path' => $transaction->id.'/gross-'.$weights['ticket_prefix'].'.pdf',
+        ], $weigher);
+    }
+}
