@@ -23,6 +23,7 @@ use App\Http\Controllers\Internal\UserGuideController;
 use App\Http\Controllers\Internal\WorkspaceDashboardController;
 use App\Http\Controllers\PublicSite\GuestContentController;
 use App\Http\Controllers\PublicSite\PublicContactMessageController;
+use App\Http\Controllers\PublicSite\SitemapController;
 use App\Http\Controllers\Operational\MasterDataProposalController as OperationalMasterDataProposalController;
 use App\Http\Controllers\Operational\QrScanController;
 use App\Http\Controllers\Operational\TransportDocumentController;
@@ -36,6 +37,9 @@ use App\Http\Controllers\Reports\InvoiceReportController;
 use App\Http\Controllers\Supervisor\ApprovalController;
 use App\Http\Controllers\Weighing\WeighingController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/sitemap.xml', [SitemapController::class, '__invoke'])
+    ->name('sitemap.xml');
 
 Route::post('/webhooks/xendit/payouts', [XenditPayoutController::class, 'webhook'])
     ->name('webhooks.xendit.payouts');
