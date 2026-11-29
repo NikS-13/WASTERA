@@ -39,7 +39,20 @@
                     @forelse ($records as $record)
                         <tr>
                             @foreach ($definition['columns'] as $column => $label)
-                                <td data-label="{{ $label }}">{{ data_get($record, $column) ?: '—' }}</td>
+                                    <td data-label="{{ $label }}">
+                                        @if ($resource === 'vendors' && $column === 'xendit_account_number')
+                                            @php($legacyAccountNumber = $record->xenditAccountNumberData())
+                                            @if ($legacyAccountNumber['status'] === 'unreadable')
+                                                <span class="internal-status-pill is-failed">Tidak dapat dibaca · perlu diperbarui</span>
+                                            @elseif ($legacyAccountNumber['value'] !== null)
+                                                •••• {{ substr($legacyAccountNumber['value'], -4) }}
+                                            @else
+                                                Belum tercatat
+                                            @endif
+                                        @else
+                                            {{ data_get($record, $column) ?: '—' }}
+                                        @endif
+                                    </td>
                             @endforeach
                             <td data-label="Status"><span @class(['internal-status-pill', 'is-active' => $record->is_active, 'is-inactive' => ! $record->is_active])>{{ $record->is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
                             <td data-label="Tindakan">

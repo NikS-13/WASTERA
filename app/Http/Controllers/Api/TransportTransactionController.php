@@ -66,7 +66,7 @@ class TransportTransactionController extends Controller
 
         return response()->json([
             'data' => [
-                'vendors' => $options['vendors']->map(static fn (Vendor $vendor): array => [
+                'vendors' => $options['vendorOptions']->map(static fn (Vendor $vendor): array => [
                     'id' => $vendor->id,
                     'name' => $vendor->name,
                 ])->values(),

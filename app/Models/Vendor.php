@@ -2,11 +2,18 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\ReadsEncryptedAccountNumbers;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Vendor extends Model
 {
+    use ReadsEncryptedAccountNumbers;
+
+    protected $hidden = [
+        'xendit_account_number',
+    ];
+
     protected $fillable = [
         'name',
         'contact_name',
@@ -27,6 +34,14 @@ class Vendor extends Model
             'is_active' => 'boolean',
             'xendit_account_number' => 'encrypted',
         ];
+    }
+
+    /**
+     * @return array{value: ?string, status: 'readable'|'missing'|'unreadable'}
+     */
+    public function xenditAccountNumberData(): array
+    {
+        return $this->encryptedAccountNumberData('xendit_account_number');
     }
 
     public function vehicles(): HasMany

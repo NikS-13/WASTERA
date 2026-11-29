@@ -1,6 +1,7 @@
 @php($xenditProcessingPayment = $invoice->payments->first(fn ($payment) => $payment->payment_provider === 'xendit' && $payment->status === 'processing'))
 @php($xenditMaximumAmount = $invoice->outstanding_amount !== null ? (int) floor((float) $invoice->outstanding_amount) : 0)
-@php($availableVendorBankAccounts = $invoice->vendor->bankAccounts->where('is_active', true)->filter(fn ($account) => isset($vendorBankOptions[$account->bank_code]) && filled($account->account_holder_name) && filled($account->account_number)))
+@php($availableVendorBankAccounts = $invoice->vendor->bankAccounts->filter(fn ($account) => $account->is_active && isset($vendorBankOptions[$account->bank_code]) && filled($account->account_holder_name) && $account->accountNumberData()['status'] === 'readable'))
+@php($unreadableVendorBankAccounts = $invoice->vendor->bankAccounts->filter(fn ($account) => $account->accountNumberData()['status'] === 'unreadable'))
 
 <section class="internal-panel internal-form-panel internal-section-gap" id="bank-transfer">
     <div class="internal-panel-heading">
@@ -12,6 +13,9 @@
     <p class="internal-field-help">Invoice {{ $invoice->invoice_number ?: '#'.$invoice->id }} · {{ $invoice->vendor->name }}. Periksa rekening tujuan, nama pemilik, dan nominal sebelum mengirim.</p>
     <p class="internal-field-help">Status invoice akan diperbarui setelah pembayaran berhasil dikonfirmasi. Transfer yang masih diproses tidak dapat dikirim ulang agar tidak terjadi pembayaran ganda.</p>
     <p class="internal-field-help">{{ $xenditProductionMode ? 'Transfer akan menggunakan saldo akun pembayaran perusahaan; biaya layanan bank dapat berlaku.' : 'Mode uji coba aktif. Jika payout berhasil, saldo uji coba Xendit berkurang; tidak ada uang sungguhan yang berpindah.' }}</p>
+    @if ($unreadableVendorBankAccounts->isNotEmpty())
+        <p class="internal-field-error">Ada rekening vendor yang tidak dapat dibaca. Rekening tersebut tidak ditampilkan sebagai opsi transfer; minta Administrator memperbaruinya di Administrasi Vendor.</p>
+    @endif
 
     @if ($invoice->status === 'cancelled')
         <p class="internal-field-error">Invoice ini dibatalkan dan tidak dapat dibayarkan.</p>
@@ -38,7 +42,7 @@
                     <select id="vendor-bank-account" name="bank_account_id" required>
                         <option value="">Pilih rekening vendor</option>
                         @foreach ($availableVendorBankAccounts as $bankAccount)
-                            @php($accountNumber = $bankAccount->account_number)
+                            @php($accountNumber = $bankAccount->accountNumberData()['value'])
                             <option value="{{ $bankAccount->id }}" @selected((string) old('bank_account_id') === (string) $bankAccount->id)>
                                 {{ $vendorBankOptions[$bankAccount->bank_code] }} · {{ $bankAccount->account_holder_name }} · •••• {{ substr($accountNumber, -4) }}
                             </option>

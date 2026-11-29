@@ -388,12 +388,25 @@
                         <thead><tr><th>Bank tujuan</th><th>Pemilik rekening</th><th>Nomor rekening</th><th>Status</th>@if (auth()->user()->hasPermission('invoices.manage'))<th>Tindakan</th>@endif</tr></thead>
                         <tbody>
                             @foreach ($transaction->vendor->bankAccounts as $bankAccount)
-                                @php($bankAccountNumber = $bankAccount->account_number)
+                                @php($bankAccountNumber = $bankAccount->accountNumberData())
                                 <tr>
                                     <td data-label="Bank tujuan">{{ $vendorBankOptions[$bankAccount->bank_code] ?? 'Bank belum tersedia untuk transfer' }}</td>
                                     <td data-label="Pemilik rekening">{{ $bankAccount->account_holder_name }}</td>
-                                    <td data-label="Nomor rekening">{{ filled($bankAccountNumber) ? '•••• '.substr($bankAccountNumber, -4) : 'Belum tercatat' }}</td>
-                                    <td data-label="Status"><span @class(['internal-status-pill', 'is-paid' => $bankAccount->is_active, 'is-failed' => ! $bankAccount->is_active])>{{ $bankAccount->is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
+                                    <td data-label="Nomor rekening">
+                                        @if ($bankAccountNumber['status'] === 'unreadable')
+                                            Tidak dapat dibaca · perlu diperbarui
+                                        @elseif ($bankAccountNumber['value'] !== null)
+                                            •••• {{ substr($bankAccountNumber['value'], -4) }}
+                                        @else
+                                            Belum tercatat
+                                        @endif
+                                    </td>
+                                    <td data-label="Status">
+                                        <span @class(['internal-status-pill', 'is-paid' => $bankAccount->is_active, 'is-failed' => ! $bankAccount->is_active])>{{ $bankAccount->is_active ? 'Aktif' : 'Nonaktif' }}</span>
+                                        @if ($bankAccountNumber['status'] === 'unreadable')
+                                            <br><small class="internal-field-error">Rekening tidak dapat dibaca dan tidak tersedia untuk transfer.</small>
+                                        @endif
+                                    </td>
                                     @if (auth()->user()->hasPermission('invoices.manage'))
                                         <td data-label="Tindakan">
                                             <div class="internal-action-group">
@@ -420,8 +433,12 @@
                                     <div><span class="internal-eyebrow">ADMINISTRASI VENDOR</span><h2 id="vendor-bank-account-edit-title-{{ $bankAccount->id }}">Edit rekening vendor</h2></div>
                                     <button class="internal-modal-close" type="button" aria-label="Tutup modal" data-close-dialog>&times;</button>
                                 </div>
-                                @php($editAccountNumber = $bankAccount->account_number)
-                                <p class="internal-modal-description">Rekening tersimpan berakhiran {{ filled($editAccountNumber) ? substr($editAccountNumber, -4) : '—' }}. Nomor rekening yang sudah tersimpan tetap digunakan jika kolom nomor baru dikosongkan.</p>
+                                @php($editAccountNumber = $bankAccount->accountNumberData())
+                                @if ($editAccountNumber['status'] === 'unreadable')
+                                    <p class="internal-modal-description internal-field-error">Nomor rekening tersimpan tidak dapat dibaca. Masukkan nomor rekening baru untuk memperbaikinya.</p>
+                                @else
+                                    <p class="internal-modal-description">Rekening tersimpan {{ $editAccountNumber['value'] !== null ? 'berakhiran •••• '.substr($editAccountNumber['value'], -4) : 'belum tercatat' }}. Nomor rekening yang sudah tersimpan tetap digunakan jika kolom nomor baru dikosongkan.</p>
+                                @endif
                                 <form method="POST" action="{{ route('transactions.vendor-bank-accounts.update', [$transaction, $bankAccount]) }}" data-async-internal-action="1">
                                     @csrf
                                     @method('PUT')
@@ -450,9 +467,9 @@
                                             @endif
                                         </div>
                                         <div class="internal-field">
-                                            <label for="vendor-bank-account-number-{{ $bankAccount->id }}">Nomor rekening baru (opsional)</label>
-                                            <input id="vendor-bank-account-number-{{ $bankAccount->id }}" name="account_number" type="password" inputmode="numeric" autocomplete="new-password" maxlength="34">
-                                            <small class="internal-field-help">Kosongkan untuk tetap memakai nomor rekening yang sekarang. Nomor baru disimpan terenkripsi dan tidak ditampilkan kembali.</small>
+                                            <label for="vendor-bank-account-number-{{ $bankAccount->id }}">Nomor rekening baru{{ $editAccountNumber['status'] === 'unreadable' ? ' (wajib untuk perbaikan)' : ' (opsional)' }}</label>
+                                            <input id="vendor-bank-account-number-{{ $bankAccount->id }}" name="account_number" type="password" inputmode="numeric" autocomplete="new-password" maxlength="34" @required($editAccountNumber['status'] === 'unreadable')>
+                                            <small class="internal-field-help">{{ $editAccountNumber['status'] === 'unreadable' ? 'Rekening rusak tidak dapat dipertahankan. Masukkan nomor rekening baru; nomor akan disimpan terenkripsi.' : 'Kosongkan untuk tetap memakai nomor rekening yang sekarang. Nomor baru disimpan terenkripsi dan tidak ditampilkan kembali.' }}</small>
                                             @if ($restoreBankAccountInput)
                                                 @error('account_number')<small class="internal-field-error">{{ $message }}</small>@enderror
                                             @endif
@@ -545,7 +562,16 @@
                                     <a class="internal-table-link" href="{{ route('vendor-invoices.payments.evidence.preview', [$invoice, $payment]) }}" target="_blank" rel="noopener">Lihat bukti</a>
                                 @endif
                                 @if ($payment->vendorBankAccount)
-                                    <br><small>Rekening: {{ $vendorBankOptions[$payment->vendorBankAccount->bank_code] ?? 'Bank tujuan lama' }} · •••• {{ filled($payment->vendorBankAccount->account_number) ? substr($payment->vendorBankAccount->account_number, -4) : '—' }}</small>
+                                    @php($paymentAccountNumber = $payment->vendorBankAccount->accountNumberData())
+                                    <br><small>Rekening: {{ $vendorBankOptions[$payment->vendorBankAccount->bank_code] ?? 'Bank tujuan lama' }} ·
+                                        @if ($paymentAccountNumber['status'] === 'unreadable')
+                                            tidak dapat dibaca · perlu diperbarui
+                                        @elseif ($paymentAccountNumber['value'] !== null)
+                                            •••• {{ substr($paymentAccountNumber['value'], -4) }}
+                                        @else
+                                            —
+                                        @endif
+                                    </small>
                                 @endif
                             @endforeach
                         </td>

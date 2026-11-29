@@ -31,7 +31,19 @@
             <tr><th>Referensi payout Xendit</th><td>{{ $payment->provider_reference ?: 'Tidak tersedia' }}</td></tr>
             <tr><th>Referensi pembayaran WASTERA</th><td>{{ $payment->payment_reference ?: 'Tidak tersedia' }}</td></tr>
             <tr><th>Bank tujuan</th><td>{{ $bankAccount ? ($bankOptions[$bankAccount->bank_code] ?? 'Bank tujuan lama') : 'Tidak tersedia' }}</td></tr>
-            <tr><th>Rekening tujuan</th><td>{{ $bankAccount && filled($bankAccount->account_number) ? '•••• '.substr($bankAccount->account_number, -4) : 'Tidak tersedia' }}</td></tr>
+            @php($accountNumberData = $bankAccount?->accountNumberData() ?? ['value' => null, 'status' => 'missing'])
+            <tr>
+                <th>Rekening tujuan</th>
+                <td>
+                    @if ($accountNumberData['status'] === 'unreadable')
+                        Tidak dapat dibaca · perlu diperbarui
+                    @elseif ($accountNumberData['value'] !== null)
+                        •••• {{ substr($accountNumberData['value'], -4) }}
+                    @else
+                        Tidak tersedia
+                    @endif
+                </td>
+            </tr>
             <tr><th>Tanggal pembayaran</th><td>{{ $payment->paid_at?->timezone('Asia/Jakarta')->format('d M Y') ?: 'Tidak tersedia' }} WIB</td></tr>
             <tr><th>Bukti dibuat</th><td>{{ $generatedAt->format('d M Y, H:i') }} WIB</td></tr>
         </tbody>

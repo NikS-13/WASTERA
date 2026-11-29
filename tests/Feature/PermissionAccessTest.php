@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Enums\Role;
 use App\Enums\Permission;
+use App\Enums\Role;
 use App\Models\AccessPermission;
 use App\Models\AccessRole;
 use App\Models\AdminAccessChangeRequest;
@@ -125,6 +125,96 @@ class PermissionAccessTest extends TestCase
         $vendor->refresh();
         $this->assertSame('Karawang Barat', $vendor->address);
         $this->assertSame('Jalan vendor terverifikasi', $vendor->street_line_1);
+    }
+
+    public function test_admin_can_replace_an_unreadable_legacy_vendor_account_without_reading_or_auditing_it(): void
+    {
+        $administrator = User::factory()->create([
+            'role' => Role::Admin,
+            'is_active' => true,
+            'is_super_admin' => true,
+            'is_primary_admin' => true,
+        ]);
+        $vendor = Vendor::create([
+            'name' => 'Vendor Rekening Legacy Rusak',
+            'is_active' => true,
+        ]);
+        DB::table('vendors')
+            ->where('id', $vendor->id)
+            ->update(['xendit_account_number' => 'invalid-vendor-account-ciphertext']);
+
+        $this->actingAs($administrator, 'admin')
+            ->get(route('admin.master-data.index', 'vendors'))
+            ->assertOk()
+            ->assertSee('Rekening Xendit legacy')
+            ->assertSee('Tidak dapat dibaca · perlu diperbarui')
+            ->assertDontSee('invalid-vendor-account-ciphertext');
+
+        $this->get(route('admin.master-data.edit', ['vendors', $vendor->id]))
+            ->assertOk()
+            ->assertSee('name="xendit_account_number"', false)
+            ->assertSee('Nomor rekening legacy tersimpan tidak dapat dibaca')
+            ->assertDontSee('invalid-vendor-account-ciphertext');
+
+        $this->put(route('admin.master-data.update', ['vendors', $vendor->id]), [
+            'name' => 'Vendor Rekening Legacy Rusak',
+            'xendit_account_number' => '001234567890',
+        ])->assertRedirect(route('admin.master-data.index', 'vendors'));
+
+        $updatedVendor = $vendor->fresh();
+        $this->assertSame('readable', $updatedVendor->xenditAccountNumberData()['status']);
+        $this->assertSame('001234567890', $updatedVendor->xenditAccountNumberData()['value']);
+        $this->assertNotSame(
+            '001234567890',
+            DB::table('vendors')->where('id', $vendor->id)->value('xendit_account_number'),
+        );
+        $this->assertArrayNotHasKey('xendit_account_number', $updatedVendor->toArray());
+
+        $audit = AuditLog::query()
+            ->where('event', 'master_data.updated')
+            ->where('subject_id', $vendor->id)
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertTrue($audit->properties['after']['xendit_account_number_updated']);
+        $this->assertStringNotContainsString('001234567890', json_encode($audit->properties));
+        $this->assertStringNotContainsString('invalid-vendor-account-ciphertext', json_encode($audit->properties));
+    }
+
+    public function test_deleting_vendor_does_not_store_account_number_or_ciphertext_in_audit_log(): void
+    {
+        $administrator = User::factory()->create([
+            'role' => Role::Admin,
+            'is_active' => true,
+            'is_super_admin' => true,
+            'is_primary_admin' => true,
+        ]);
+        $vendor = Vendor::create([
+            'name' => 'Vendor Audit Hapus',
+            'is_active' => true,
+            'xendit_account_number' => '001234567890',
+        ]);
+        $ciphertext = DB::table('vendors')
+            ->where('id', $vendor->id)
+            ->value('xendit_account_number');
+
+        $this->assertNotSame('001234567890', $ciphertext);
+
+        $this->actingAs($administrator, 'admin')
+            ->delete(route('admin.master-data.destroy', ['vendors', $vendor->id]))
+            ->assertRedirect(route('admin.master-data.index', 'vendors'));
+
+        $this->assertDatabaseMissing('vendors', ['id' => $vendor->id]);
+        $audit = AuditLog::query()
+            ->where('event', 'master_data.deleted')
+            ->where('subject_id', $vendor->id)
+            ->latest('id')
+            ->firstOrFail();
+        $properties = json_encode($audit->properties);
+
+        $this->assertSame('vendors', $audit->properties['resource']);
+        $this->assertArrayNotHasKey('xendit_account_number', $audit->properties['values']);
+        $this->assertStringNotContainsString('001234567890', $properties);
+        $this->assertStringNotContainsString((string) $ciphertext, $properties);
     }
 
     public function test_admin_and_operational_accounts_can_be_logged_in_in_separate_tabs(): void
@@ -1165,7 +1255,7 @@ class PermissionAccessTest extends TestCase
             ->assertOk()
             ->assertSee('PANEL ADMINISTRATOR');
 
-        $vendor = \App\Models\Vendor::create([
+        $vendor = Vendor::create([
             'name' => 'Vendor Form Langsung',
             'is_active' => true,
         ]);
@@ -1861,7 +1951,7 @@ class PermissionAccessTest extends TestCase
     }
 
     /**
-     * @param list<string> $permissionKeys
+     * @param  list<string>  $permissionKeys
      */
     private function applyCustomPermissions(User $user, array $permissionKeys): void
     {

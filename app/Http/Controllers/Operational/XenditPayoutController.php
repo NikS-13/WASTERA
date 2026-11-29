@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Operational;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
+use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
 use App\Models\VendorInvoicePayment;
 use App\Services\AuditTrail;
@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class XenditPayoutController extends Controller
 {
@@ -82,16 +83,57 @@ class XenditPayoutController extends Controller
             return back()->withErrors(['xendit' => 'Fitur transfer belum siap. Konfigurasi Xendit tidak lengkap.']);
         }
 
-        if (
-            $payment->approval_status !== 'awaiting_approval'
-            || $payment->status !== 'processing'
-            || $payment->provider_status !== 'AWAITING_APPROVAL'
-        ) {
-            return back()->withErrors(['xendit' => 'Permintaan ini sudah diproses atau tidak menunggu persetujuan pembayaran.']);
-        }
-
-        DB::transaction(function () use ($payment, $request, $auditTrail): void {
+        $approval = DB::transaction(function () use ($invoice, $payment, $request, $auditTrail): array {
             $lockedPayment = VendorInvoicePayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
+            abort_unless($lockedPayment->vendor_invoice_id === $invoice->id, 404);
+            abort_unless($lockedPayment->payment_provider === 'xendit', 404);
+
+            if (
+                $lockedPayment->approval_status !== 'awaiting_approval'
+                || $lockedPayment->status !== 'processing'
+                || $lockedPayment->provider_status !== 'AWAITING_APPROVAL'
+            ) {
+                throw ValidationException::withMessages([
+                    'xendit' => 'Permintaan ini sudah diproses atau tidak menunggu persetujuan pembayaran.',
+                ]);
+            }
+
+            $lockedInvoice = VendorInvoice::query()
+                ->whereKey($lockedPayment->vendor_invoice_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $bankAccount = VendorBankAccount::query()
+                ->whereKey($lockedPayment->vendor_bank_account_id)
+                ->where('vendor_id', $lockedInvoice->vendor_id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($bankAccount === null) {
+                throw ValidationException::withMessages([
+                    'xendit' => 'Rekening tujuan tidak tersedia atau bukan milik vendor invoice. Persetujuan tidak diproses.',
+                ]);
+            }
+
+            if (! $bankAccount->is_active) {
+                throw ValidationException::withMessages([
+                    'xendit' => 'Rekening tujuan sudah tidak aktif. Persetujuan tidak diproses.',
+                ]);
+            }
+
+            $accountNumberData = $bankAccount->accountNumberData();
+
+            if ($accountNumberData['status'] === 'unreadable') {
+                throw ValidationException::withMessages([
+                    'xendit' => 'Nomor rekening vendor tidak dapat dibaca. Administrator harus memperbarui rekening sebelum transfer disetujui.',
+                ]);
+            }
+
+            if ($accountNumberData['status'] !== 'readable') {
+                throw ValidationException::withMessages([
+                    'xendit' => 'Nomor rekening vendor belum tersedia. Persetujuan tidak diproses.',
+                ]);
+            }
+
             $lockedPayment->update([
                 'approval_status' => 'approved',
                 'approved_at' => now(),
@@ -102,17 +144,17 @@ class XenditPayoutController extends Controller
                 'approved_by' => $request->user()->id,
                 'provider_status' => 'REQUESTING',
             ], null, $request->user());
+
+            return [
+                'payment' => $lockedPayment,
+                'invoice' => $lockedInvoice,
+                'bank_account' => $bankAccount,
+            ];
         });
 
-        $invoice->loadMissing(['vendor', 'transactions']);
-        $bankAccount = $invoice->vendor->bankAccounts()
-            ->whereKey($payment->vendor_bank_account_id)
-            ->where('is_active', true)
-            ->first();
-
-        if ($bankAccount === null) {
-            return back()->withErrors(['xendit' => 'Rekening tujuan sudah tidak aktif. Persetujuan dibatalkan sebelum instruksi dikirim.']);
-        }
+        $payment = $approval['payment'];
+        $invoice = $approval['invoice']->loadMissing('vendor', 'transactions');
+        $bankAccount = $approval['bank_account'];
 
         try {
             $response = $xendit->createPayout(

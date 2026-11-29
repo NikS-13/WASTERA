@@ -316,11 +316,20 @@
                                     ])>{{ ['processing' => 'Diproses', 'paid' => 'Dibayar', 'failed' => 'Gagal/tertunda'][$payment->status] }}</span>
                                     @if ($payment->payment_provider === 'xendit')
                                         <br><small>Transfer melalui sistem · {{ $payment->provider_status ?: 'status belum tersedia' }}</small>
-                                        @if ($payment->vendorBankAccount)
-                                            <br><small>{{ $vendorBankOptions[$payment->vendorBankAccount->bank_code] ?? 'Bank tujuan lama' }} · •••• {{ filled($payment->vendorBankAccount->account_number) ? substr($payment->vendorBankAccount->account_number, -4) : '—' }}</small>
-                                        @endif
                                     @else
                                         <br><small>Transfer manual</small>
+                                    @endif
+                                    @if ($payment->vendorBankAccount)
+                                        @php($paymentAccountNumber = $payment->vendorBankAccount->accountNumberData())
+                                        <br><small>{{ $vendorBankOptions[$payment->vendorBankAccount->bank_code] ?? 'Bank tujuan lama' }} ·
+                                            @if ($paymentAccountNumber['status'] === 'unreadable')
+                                                tidak dapat dibaca · perlu diperbarui
+                                            @elseif ($paymentAccountNumber['value'] !== null)
+                                                •••• {{ substr($paymentAccountNumber['value'], -4) }}
+                                            @else
+                                                —
+                                            @endif
+                                        </small>
                                     @endif
                                     @if ($payment->payment_provider === 'xendit'
                                         && $payment->approval_status === 'awaiting_approval'

@@ -2,12 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
 use App\Models\VendorInvoicePayment;
-use App\Models\VendorBankAccount;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class XenditPayoutGateway
 {
@@ -169,11 +170,25 @@ class XenditPayoutGateway
         string $purposeCode,
     ): Response {
         $vendor = $invoice->vendor;
+        $accountNumberData = $bankAccount->accountNumberData();
+
+        if ($accountNumberData['status'] === 'unreadable') {
+            throw ValidationException::withMessages([
+                'bank_account_id' => 'Nomor rekening vendor tidak dapat dibaca. Administrator harus memperbarui rekening sebelum transfer.',
+            ]);
+        }
+
+        if ($accountNumberData['status'] !== 'readable' || ! is_string($accountNumberData['value'])) {
+            throw ValidationException::withMessages([
+                'bank_account_id' => 'Nomor rekening vendor belum tersedia untuk transfer.',
+            ]);
+        }
+
         $accountDetails = [
             'currency' => 'IDR',
             'account_country' => 'ID',
             'account_holder_name' => $bankAccount->account_holder_name,
-            'account_number' => $bankAccount->account_number,
+            'account_number' => $accountNumberData['value'],
             'routing_type_1' => 'SWIFT',
             'routing_value_1' => $bankAccount->bank_code,
         ];
@@ -326,7 +341,7 @@ class XenditPayoutGateway
     }
 
     /**
-     * @param array<string, mixed> $responseData
+     * @param  array<string, mixed>  $responseData
      * @return array{response_keys: list<string>, errors: array<string, mixed>}
      */
     public function validationResponseShape(array $responseData): array

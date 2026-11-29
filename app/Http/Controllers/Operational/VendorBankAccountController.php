@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class VendorBankAccountController extends Controller
 {
@@ -101,7 +102,9 @@ class VendorBankAccountController extends Controller
 
         $data = $validator->validated();
 
-        if (blank($data['account_number'] ?? null)) {
+        $hasNewAccountNumber = filled($data['account_number'] ?? null);
+
+        if (! $hasNewAccountNumber) {
             unset($data['account_number']);
         } else {
             $accountLengthError = $payoutGateway->validateIndonesianAccountNumber(
@@ -116,29 +119,55 @@ class VendorBankAccountController extends Controller
             }
         }
 
-        DB::transaction(function () use ($data, $request, $bankAccount, $auditTrail, $payoutGateway): void {
-            $lockedAccount = VendorBankAccount::query()
-                ->whereKey($bankAccount->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-            $beforeAccountNumber = $lockedAccount->account_number;
-            $before = [
-                'account_holder_name' => $lockedAccount->account_holder_name,
-                'bank' => $payoutGateway->indonesiaBankOptions()[$lockedAccount->bank_code] ?? 'Bank belum tersedia',
-                'account_number_last_four' => filled($beforeAccountNumber) ? substr($beforeAccountNumber, -4) : null,
-            ];
-            $lockedAccount->update($data);
-            $afterAccountNumber = $lockedAccount->account_number;
+        try {
+            DB::transaction(function () use ($data, $request, $bankAccount, $auditTrail, $payoutGateway, $hasNewAccountNumber): void {
+                $lockedAccount = VendorBankAccount::query()
+                    ->whereKey($bankAccount->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                $beforeAccountNumber = $lockedAccount->accountNumberData();
 
-            $auditTrail->record('vendor_bank_account.updated', $lockedAccount, [
-                'before' => $before,
-                'after' => [
+                if ($beforeAccountNumber['status'] === 'unreadable' && ! $hasNewAccountNumber) {
+                    throw ValidationException::withMessages([
+                        'account_number' => 'Nomor rekening tersimpan tidak dapat dibaca. Masukkan nomor rekening baru untuk memperbaikinya.',
+                    ]);
+                }
+
+                $before = [
                     'account_holder_name' => $lockedAccount->account_holder_name,
-                    'bank' => $payoutGateway->indonesiaBankOptions()[$lockedAccount->bank_code],
-                    'account_number_last_four' => filled($afterAccountNumber) ? substr($afterAccountNumber, -4) : null,
-                ],
-            ], null, $request->user());
-        });
+                    'bank' => $payoutGateway->indonesiaBankOptions()[$lockedAccount->bank_code] ?? 'Bank belum tersedia',
+                    'account_number_status' => $beforeAccountNumber['status'],
+                    'account_number_last_four' => $beforeAccountNumber['value'] !== null
+                        ? substr($beforeAccountNumber['value'], -4)
+                        : null,
+                ];
+
+                if ($beforeAccountNumber['status'] === 'unreadable') {
+                    $attributes = $lockedAccount->getAttributes();
+                    unset($attributes['account_number']);
+                    $lockedAccount->setRawAttributes($attributes, true);
+                }
+
+                $lockedAccount->update($data);
+                $afterAccountNumber = $lockedAccount->accountNumberData();
+
+                $auditTrail->record('vendor_bank_account.updated', $lockedAccount, [
+                    'before' => $before,
+                    'after' => [
+                        'account_holder_name' => $lockedAccount->account_holder_name,
+                        'bank' => $payoutGateway->indonesiaBankOptions()[$lockedAccount->bank_code] ?? 'Bank belum tersedia',
+                        'account_number_status' => $afterAccountNumber['status'],
+                        'account_number_last_four' => $afterAccountNumber['value'] !== null
+                            ? substr($afterAccountNumber['value'], -4)
+                            : null,
+                    ],
+                ], null, $request->user());
+            });
+        } catch (ValidationException $exception) {
+            return back()
+                ->withErrors($exception->errors())
+                ->withInput($request->except('account_number'));
+        }
 
         return redirect()->route('transactions.show', $transaction)
             ->with('status', 'Rekening vendor berhasil diperbarui.');

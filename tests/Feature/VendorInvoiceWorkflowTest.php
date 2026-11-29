@@ -7,15 +7,15 @@ use App\Enums\TransactionStatus;
 use App\Models\AccessPermission;
 use App\Models\AuditLog;
 use App\Models\Location;
+use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
-use App\Models\Vehicle;
-use App\Models\TransportDocument;
-use App\Models\WeighingRecord;
 use App\Models\WasteType;
+use App\Models\WeighingRecord;
 use App\Services\XenditPayoutGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
@@ -81,7 +81,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         $this->get(route('transactions.show', $transaction))
             ->assertOk()
             ->assertSee(
-            'href="'.route('transactions.invoices.edit', [$transaction, $invoice]).'"',
+                'href="'.route('transactions.invoices.edit', [$transaction, $invoice]).'"',
                 false,
             )
             ->assertSee('>Kelola</a>', false)
@@ -325,53 +325,53 @@ class VendorInvoiceWorkflowTest extends TestCase
 
     public function test_manual_payment_requires_evidence_and_offers_internal_downloadable_summary(): void
     {
-            Storage::fake('transport_documents');
-            [$operator, , , $transaction] = $this->createFixture();
-            $invoice = VendorInvoice::create([
-                'vendor_id' => $transaction->vendor_id,
-                'invoice_number' => 'INV-BUKTI-001',
-                'invoice_date' => today()->toDateString(),
-                'total_amount' => '100.00',
-                'status' => 'received',
-                'recorded_by' => $operator->id,
-            ]);
-            $invoice->transactions()->attach($transaction->id, [
-                'billed_amount' => '100.00',
-                'service_cost' => '10.00',
-            ]);
+        Storage::fake('transport_documents');
+        [$operator, , , $transaction] = $this->createFixture();
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $transaction->vendor_id,
+            'invoice_number' => 'INV-BUKTI-001',
+            'invoice_date' => today()->toDateString(),
+            'total_amount' => '100.00',
+            'status' => 'received',
+            'recorded_by' => $operator->id,
+        ]);
+        $invoice->transactions()->attach($transaction->id, [
+            'billed_amount' => '100.00',
+            'service_cost' => '10.00',
+        ]);
 
-            $this->actingAs($operator, 'web')
-                ->post(route('vendor-invoices.payments.store', $invoice), [
-                    'amount' => '25.00',
-                    'status' => 'paid',
-                    'paid_at' => today()->toDateString(),
-                ])
-                ->assertSessionHasErrors('evidence');
-
-            $this->post(route('vendor-invoices.payments.store', $invoice), [
+        $this->actingAs($operator, 'web')
+            ->post(route('vendor-invoices.payments.store', $invoice), [
                 'amount' => '25.00',
                 'status' => 'paid',
                 'paid_at' => today()->toDateString(),
-                'evidence' => UploadedFile::fake()->create('bukti-pembayaran.pdf', 20, 'application/pdf'),
-            ])->assertRedirect()->assertSessionHasNoErrors();
+            ])
+            ->assertSessionHasErrors('evidence');
 
-            $payment = $invoice->payments()->firstOrFail();
-            Storage::disk('transport_documents')->assertExists($payment->evidence_path);
-            $this->assertSame(1, $payment->evidence_version);
-            $this->assertSame(
-                hash('sha256', Storage::disk('transport_documents')->get($payment->evidence_path)),
-                $payment->evidence_sha256,
-            );
+        $this->post(route('vendor-invoices.payments.store', $invoice), [
+            'amount' => '25.00',
+            'status' => 'paid',
+            'paid_at' => today()->toDateString(),
+            'evidence' => UploadedFile::fake()->create('bukti-pembayaran.pdf', 20, 'application/pdf'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
-            $preview = $this->get(route('vendor-invoices.payments.evidence.preview', [$invoice, $payment]))
-                ->assertOk();
-            $this->assertStringContainsString('inline', (string) $preview->headers->get('Content-Disposition'));
+        $payment = $invoice->payments()->firstOrFail();
+        Storage::disk('transport_documents')->assertExists($payment->evidence_path);
+        $this->assertSame(1, $payment->evidence_version);
+        $this->assertSame(
+            hash('sha256', Storage::disk('transport_documents')->get($payment->evidence_path)),
+            $payment->evidence_sha256,
+        );
 
-            $summary = $this->get(route('vendor-invoices.summary.download', $invoice))
-                ->assertOk()
-                ->assertHeader('content-type', 'application/pdf')
-                ->assertHeader('content-disposition', 'attachment; filename=rekap-tagihan-inv-bukti-001.pdf');
-            $this->assertStringStartsWith('%PDF-', $summary->getContent());
+        $preview = $this->get(route('vendor-invoices.payments.evidence.preview', [$invoice, $payment]))
+            ->assertOk();
+        $this->assertStringContainsString('inline', (string) $preview->headers->get('Content-Disposition'));
+
+        $summary = $this->get(route('vendor-invoices.summary.download', $invoice))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('content-disposition', 'attachment; filename=rekap-tagihan-inv-bukti-001.pdf');
+        $this->assertStringStartsWith('%PDF-', $summary->getContent());
     }
 
     public function test_processing_payment_accepts_rupiah_amount_and_ignores_payment_date(): void
@@ -863,6 +863,260 @@ class VendorInvoiceWorkflowTest extends TestCase
         $this->patch(route('transactions.vendor-bank-accounts.status', [$transaction, $firstAccount]))
             ->assertRedirect();
         $this->assertFalse($firstAccount->fresh()->is_active);
+    }
+
+    public function test_unreadable_vendor_bank_account_is_not_rendered_or_used_and_can_be_repaired_without_losing_history(): void
+    {
+        config([
+            'services.xendit.secret_key' => 'xnd_development_test-key',
+            'services.xendit.webhook_token' => 'test-webhook-token',
+            'services.xendit.is_production' => false,
+            'services.xendit.payout_defaults.source_of_fund' => 'BUSINESS_REVENUE',
+            'services.xendit.payout_defaults.purpose_code' => 'SHIPMENT',
+        ]);
+        Http::fake();
+
+        [$operator, , $vendor, $transaction] = $this->createFixture();
+        $vendor->update([
+            'address' => 'Karawang Barat',
+            'street_line_1' => 'Jalan vendor untuk pengujian',
+        ]);
+        $damagedAccount = $this->createVendorBankAccount($vendor, 'Pemilik Rekening Rusak', '1234567890');
+        $validAccount = $this->createVendorBankAccount($vendor, 'Pemilik Rekening Valid', '0987654321');
+        DB::table('vendor_bank_accounts')
+            ->where('id', $damagedAccount->id)
+            ->update(['account_number' => 'invalid-bank-account-ciphertext']);
+        DB::table('vendors')
+            ->where('id', $vendor->id)
+            ->update(['xendit_account_number' => 'invalid-vendor-account-ciphertext']);
+
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $vendor->id,
+            'invoice_number' => 'INV-DAMAGED-ACCOUNT',
+            'invoice_date' => today()->toDateString(),
+            'total_amount' => '1200.00',
+            'status' => 'received',
+            'source' => 'manual',
+            'vendor_confirmation_status' => 'confirmed',
+            'recorded_by' => $operator->id,
+        ]);
+        $invoice->transactions()->attach($transaction->id, [
+            'service_cost' => '1200.00',
+            'billed_amount' => '1200.00',
+        ]);
+
+        for ($paymentIndex = 1; $paymentIndex <= 12; $paymentIndex++) {
+            $status = $paymentIndex === 1 ? 'paid' : 'failed';
+            $invoice->payments()->create([
+                'vendor_bank_account_id' => $damagedAccount->id,
+                'amount' => '1.00',
+                'status' => $status,
+                'payment_reference' => 'HISTORY-'.str_pad((string) $paymentIndex, 2, '0', STR_PAD_LEFT),
+                'paid_at' => $status === 'paid' ? today()->toDateString() : null,
+                'payment_provider' => 'manual',
+                'recorded_by' => $operator->id,
+            ]);
+        }
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Tidak dapat dibaca · perlu diperbarui')
+            ->assertSee('Nomor rekening baru (wajib untuk perbaikan)')
+            ->assertDontSee('invalid-bank-account-ciphertext')
+            ->assertDontSee('invalid-vendor-account-ciphertext');
+
+        $this->get(route('transactions.invoices.edit', [$transaction, $invoice]))
+            ->assertOk()
+            ->assertSee('RIWAYAT PEMBAYARAN')
+            ->assertSee('HISTORY-12')
+            ->assertSee('tidak dapat dibaca · perlu diperbarui');
+
+        $this->get(route('vendor-invoices.xendit-payouts.create', $invoice))
+            ->assertOk()
+            ->assertSee('<option value="'.$validAccount->id.'"', false)
+            ->assertDontSee('<option value="'.$damagedAccount->id.'"', false)
+            ->assertSee('Ada rekening vendor yang tidak dapat dibaca');
+
+        $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
+            'amount' => '25',
+            'bank_account_id' => $damagedAccount->id,
+            'confirm' => '1',
+        ])->assertSessionHasErrors([
+            'bank_account_id' => 'Nomor rekening vendor tidak dapat dibaca. Administrator harus memperbarui rekening sebelum transfer.',
+        ]);
+        Http::assertNothingSent();
+        $this->assertSame(12, $invoice->payments()->count());
+
+        $this->put(route('transactions.vendor-bank-accounts.update', [$transaction, $damagedAccount]), [
+            'account_holder_name' => 'Pemilik Rekening Rusak',
+            'account_number' => '',
+            'bank_code' => 'CENAIDJA',
+            '_modal_context' => 'vendor-bank-account-edit-'.$damagedAccount->id,
+        ])->assertSessionHasErrors([
+            'account_number' => 'Nomor rekening tersimpan tidak dapat dibaca. Masukkan nomor rekening baru untuk memperbaikinya.',
+        ]);
+        $this->assertSame(
+            'invalid-bank-account-ciphertext',
+            DB::table('vendor_bank_accounts')->where('id', $damagedAccount->id)->value('account_number'),
+        );
+
+        $this->put(route('transactions.vendor-bank-accounts.update', [$transaction, $damagedAccount]), [
+            'account_holder_name' => 'Pemilik Rekening Diperbaiki',
+            'account_number' => '0987654321',
+            'bank_code' => 'CENAIDJA',
+            '_modal_context' => 'vendor-bank-account-edit-'.$damagedAccount->id,
+        ])->assertRedirect(route('transactions.show', $transaction));
+
+        $repairedAccount = $damagedAccount->fresh();
+        $this->assertSame('readable', $repairedAccount->accountNumberData()['status']);
+        $this->assertSame('0987654321', $repairedAccount->accountNumberData()['value']);
+        $this->assertNotSame(
+            '0987654321',
+            DB::table('vendor_bank_accounts')->where('id', $damagedAccount->id)->value('account_number'),
+        );
+        $this->assertArrayNotHasKey('account_number', $repairedAccount->toArray());
+        $this->assertSame(12, $invoice->payments()->count());
+        $this->assertSame(1, $invoice->payments()->where('status', 'paid')->count());
+        $this->assertSame(
+            $damagedAccount->id,
+            $invoice->payments()->where('payment_reference', 'HISTORY-01')->value('vendor_bank_account_id'),
+        );
+
+        $updateAudit = AuditLog::query()
+            ->where('event', 'vendor_bank_account.updated')
+            ->where('subject_id', $damagedAccount->id)
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame('unreadable', $updateAudit->properties['before']['account_number_status']);
+        $this->assertSame('4321', $updateAudit->properties['after']['account_number_last_four']);
+        $this->assertStringNotContainsString('0987654321', json_encode($updateAudit->properties));
+        $this->assertStringNotContainsString('invalid-bank-account-ciphertext', json_encode($updateAudit->properties));
+    }
+
+    public function test_supervisor_cannot_approve_payout_with_an_unreadable_vendor_bank_account(): void
+    {
+        config([
+            'services.xendit.secret_key' => 'xnd_development_test-key',
+            'services.xendit.webhook_token' => 'test-webhook-token',
+            'services.xendit.is_production' => false,
+        ]);
+        Http::fake();
+
+        [$operator, $supervisor, $vendor, $transaction] = $this->createFixture();
+        $bankAccount = $this->createVendorBankAccount($vendor, 'Pemilik Rekening Rusak', '1234567890');
+        DB::table('vendor_bank_accounts')
+            ->where('id', $bankAccount->id)
+            ->update(['account_number' => 'invalid-bank-account-ciphertext']);
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $vendor->id,
+            'invoice_number' => 'INV-APPROVAL-DAMAGED-ACCOUNT',
+            'invoice_date' => today()->toDateString(),
+            'total_amount' => '100.00',
+            'status' => 'received',
+            'source' => 'manual',
+            'vendor_confirmation_status' => 'confirmed',
+            'recorded_by' => $operator->id,
+        ]);
+        $invoice->transactions()->attach($transaction->id, [
+            'service_cost' => '100.00',
+            'billed_amount' => '100.00',
+        ]);
+        $payment = $invoice->payments()->create([
+            'vendor_bank_account_id' => $bankAccount->id,
+            'amount' => '25.00',
+            'status' => 'processing',
+            'payment_reference' => 'REF-DAMAGED-ACCOUNT',
+            'payment_provider' => 'xendit',
+            'provider_idempotency_key' => 'IDEMPOTENCY-DAMAGED-ACCOUNT',
+            'provider_status' => 'AWAITING_APPROVAL',
+            'provider_source_of_fund' => 'BUSINESS_REVENUE',
+            'provider_purpose_code' => 'SHIPMENT',
+            'approval_status' => 'awaiting_approval',
+            'recorded_by' => $operator->id,
+        ]);
+
+        $this->actingAs($supervisor, 'web')
+            ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]))
+            ->assertSessionHasErrors([
+                'xendit' => 'Nomor rekening vendor tidak dapat dibaca. Administrator harus memperbarui rekening sebelum transfer disetujui.',
+            ]);
+
+        Http::assertNothingSent();
+        $payment->refresh();
+        $this->assertSame('processing', $payment->status);
+        $this->assertSame('awaiting_approval', $payment->approval_status);
+        $this->assertSame('AWAITING_APPROVAL', $payment->provider_status);
+    }
+
+    public function test_supervisor_cannot_approve_payout_with_inactive_missing_or_foreign_bank_account(): void
+    {
+        config([
+            'services.xendit.secret_key' => 'xnd_development_test-key',
+            'services.xendit.webhook_token' => 'test-webhook-token',
+            'services.xendit.is_production' => false,
+        ]);
+        Http::fake();
+
+        [$operator, $supervisor, $vendor] = $this->createFixture();
+        $inactiveAccount = $this->createVendorBankAccount($vendor, 'Rekening Nonaktif', '1111111111');
+        $inactiveAccount->update(['is_active' => false]);
+        $foreignVendor = Vendor::create(['name' => 'Vendor Rekening Asing', 'is_active' => true]);
+        $foreignAccount = $this->createVendorBankAccount($foreignVendor, 'Rekening Asing', '2222222222');
+        $cases = [
+            [
+                'name' => 'INACTIVE',
+                'account_id' => $inactiveAccount->id,
+                'message' => 'Rekening tujuan sudah tidak aktif. Persetujuan tidak diproses.',
+            ],
+            [
+                'name' => 'MISSING',
+                'account_id' => null,
+                'message' => 'Rekening tujuan tidak tersedia atau bukan milik vendor invoice. Persetujuan tidak diproses.',
+            ],
+            [
+                'name' => 'FOREIGN',
+                'account_id' => $foreignAccount->id,
+                'message' => 'Rekening tujuan tidak tersedia atau bukan milik vendor invoice. Persetujuan tidak diproses.',
+            ],
+        ];
+
+        foreach ($cases as $case) {
+            $invoice = VendorInvoice::create([
+                'vendor_id' => $vendor->id,
+                'invoice_number' => 'INV-APPROVAL-'.$case['name'],
+                'invoice_date' => today()->toDateString(),
+                'total_amount' => '100.00',
+                'status' => 'received',
+                'source' => 'manual',
+                'vendor_confirmation_status' => 'confirmed',
+                'recorded_by' => $operator->id,
+            ]);
+            $payment = $invoice->payments()->create([
+                'vendor_bank_account_id' => $case['account_id'],
+                'amount' => '25.00',
+                'status' => 'processing',
+                'payment_reference' => 'REF-APPROVAL-'.$case['name'],
+                'payment_provider' => 'xendit',
+                'provider_idempotency_key' => 'IDEMPOTENCY-APPROVAL-'.$case['name'],
+                'provider_status' => 'AWAITING_APPROVAL',
+                'provider_source_of_fund' => 'BUSINESS_REVENUE',
+                'provider_purpose_code' => 'SHIPMENT',
+                'approval_status' => 'awaiting_approval',
+                'recorded_by' => $operator->id,
+            ]);
+
+            $this->actingAs($supervisor, 'web')
+                ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]))
+                ->assertSessionHasErrors(['xendit' => $case['message']]);
+
+            $payment->refresh();
+            $this->assertSame('processing', $payment->status);
+            $this->assertSame('awaiting_approval', $payment->approval_status);
+            $this->assertSame('AWAITING_APPROVAL', $payment->provider_status);
+        }
+
+        Http::assertNothingSent();
     }
 
     public function test_xendit_development_payout_stays_reserved_until_verified_and_can_be_reversed(): void
@@ -1513,7 +1767,7 @@ class VendorInvoiceWorkflowTest extends TestCase
     }
 
     /**
-     * @param list<string> $permissionKeys
+     * @param  list<string>  $permissionKeys
      */
     private function applyPermissions(User $user, array $permissionKeys): void
     {

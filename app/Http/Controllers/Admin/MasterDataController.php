@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Models\Location;
+use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorRate;
-use App\Models\Vehicle;
 use App\Models\WasteType;
 use App\Services\AuditTrail;
 use App\Support\AdminPermissionModules;
@@ -16,7 +16,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class MasterDataController extends Controller
@@ -72,7 +74,7 @@ class MasterDataController extends Controller
     {
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
-        $data = $request->validate($this->rules($definition));
+        $data = $this->validatedData($request, $this->rules($definition), $resource === 'vendors');
 
         $auditValues = $this->auditValues($resource, $data);
         $model = $definition['model'];
@@ -109,13 +111,28 @@ class MasterDataController extends Controller
         $this->authorizeAdministrator($resource);
         $model = $definition['model'];
         $item = $model::findOrFail($record);
-        $data = $request->validate($this->rules($definition, $item));
+        $data = $this->validatedData($request, $this->rules($definition, $item), $resource === 'vendors');
+
+        if ($resource === 'vendors' && blank($data['xendit_account_number'] ?? null)) {
+            unset($data['xendit_account_number']);
+        }
 
         $auditValues = $this->auditValues($resource, $data);
 
         DB::transaction(function () use ($model, $record, $data, $resource, $auditTrail, $auditValues): void {
             $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
             $before = Arr::except(Arr::only($item->getAttributes(), array_keys($data)), ['xendit_account_number']);
+
+            if (
+                $resource === 'vendors'
+                && array_key_exists('xendit_account_number', $data)
+                && $item->xenditAccountNumberData()['status'] === 'unreadable'
+            ) {
+                $attributes = $item->getAttributes();
+                unset($attributes['xendit_account_number']);
+                $item->setRawAttributes($attributes, true);
+            }
+
             $item->update($data);
             $auditTrail->record('master_data.updated', $item, [
                 'resource' => $resource,
@@ -157,9 +174,15 @@ class MasterDataController extends Controller
                 return false;
             }
 
+            $values = $item->getAttributes();
+
+            if ($resource === 'vendors') {
+                $values = Arr::except($values, ['xendit_account_number']);
+            }
+
             $auditTrail->record('master_data.deleted', $item, [
                 'resource' => $resource,
-                'values' => $item->getAttributes(),
+                'values' => $values,
             ]);
             $item->delete();
 
@@ -212,7 +235,12 @@ class MasterDataController extends Controller
                 'label' => 'Vendor',
                 'model' => Vendor::class,
                 'sort' => 'name',
-                'columns' => ['name' => 'Nama vendor', 'contact_name' => 'Kontak', 'email' => 'Email'],
+                'columns' => [
+                    'name' => 'Nama vendor',
+                    'contact_name' => 'Kontak',
+                    'email' => 'Email',
+                    'xendit_account_number' => 'Rekening Xendit legacy',
+                ],
                 'search' => ['name', 'contact_name', 'email'],
                 'relations' => [],
                 'fields' => [
@@ -226,6 +254,12 @@ class MasterDataController extends Controller
                         'type' => 'text',
                         'rules' => ['nullable', 'string', 'max:255'],
                         'help' => 'Isi alamat jalan terverifikasi untuk pembayaran. Jangan ulangi kota/kabupaten di field ini.',
+                    ],
+                    'xendit_account_number' => [
+                        'label' => 'Nomor rekening Xendit legacy',
+                        'type' => 'password',
+                        'rules' => ['nullable', 'string', 'regex:/\A[0-9]{1,34}\z/'],
+                        'help' => 'Masukkan nomor baru hanya untuk memperbarui data legacy. Kolom kosong mempertahankan data tersimpan; nilai tidak ditampilkan kembali.',
                     ],
                 ],
             ],
@@ -295,7 +329,7 @@ class MasterDataController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $definition
+     * @param  array<string, mixed>  $definition
      * @return array<string, array<int, mixed>>
      */
     private function rules(array $definition, ?Model $record = null): array
@@ -320,7 +354,7 @@ class MasterDataController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
     private function auditValues(string $resource, array $data): array
@@ -335,6 +369,27 @@ class MasterDataController extends Controller
         }
 
         return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $rules
+     * @return array<string, mixed>
+     */
+    private function validatedData(Request $request, array $rules, bool $protectLegacyAccount): array
+    {
+        if (! $protectLegacyAccount) {
+            return $request->validate($rules);
+        }
+
+        $validator = Validator::make($request->all(), $rules);
+
+        if ($validator->fails()) {
+            $request->replace($request->except('xendit_account_number'));
+
+            throw new ValidationException($validator);
+        }
+
+        return $validator->validated();
     }
 
     private function routePrefix(): string

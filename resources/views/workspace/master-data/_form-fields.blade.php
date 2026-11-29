@@ -53,6 +53,16 @@
                 @if ($metadata['help'] ?? false)
                     <small class="internal-field-help">{{ $metadata['help'] }}</small>
                 @endif
+                @if ($resource === 'vendors' && $field === 'xendit_account_number')
+                    @php($legacyAccountNumber = $record->xenditAccountNumberData())
+                    @if ($legacyAccountNumber['status'] === 'unreadable')
+                        <small class="internal-field-error">Nomor rekening legacy tersimpan tidak dapat dibaca. Isi nomor baru untuk memperbaikinya. Kolom kosong tidak menghapus atau mengganti data lama.</small>
+                    @elseif ($legacyAccountNumber['value'] !== null)
+                        <small class="internal-field-help">Rekening tersimpan berakhiran •••• {{ substr($legacyAccountNumber['value'], -4) }}. Kosongkan untuk mempertahankan data ini.</small>
+                    @else
+                        <small class="internal-field-help">Belum ada nomor rekening legacy yang tersimpan.</small>
+                    @endif
+                @endif
                 @if (config('user-guide.master_fields.'.$resource.'.'.$field))
                     <small class="internal-field-help">{{ config('user-guide.master_fields.'.$resource.'.'.$field) }}</small>
                 @endif

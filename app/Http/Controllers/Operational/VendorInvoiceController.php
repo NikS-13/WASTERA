@@ -15,12 +15,13 @@ use App\Services\XenditPayoutGateway;
 use App\Services\XenditPayoutStatusSynchronizer;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -195,8 +196,7 @@ class VendorInvoiceController extends Controller
         VendorInvoice $invoice,
         XenditPayoutGateway $xendit,
         XenditPayoutStatusSynchronizer $statusSynchronizer,
-    ): View
-    {
+    ): View {
         abort_unless($invoice->vendor_id === $transaction->vendor_id, 404);
         abort_unless($invoice->transactions()->whereKey($transaction->id)->exists(), 404);
 
@@ -276,7 +276,7 @@ class VendorInvoiceController extends Controller
         $this->normalizeAmountInputs($request, ['allocations']);
 
         $data = $request->validate([
-            'invoice_number' => ['nullable', 'string', 'max:100', \Illuminate\Validation\Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id)],
+            'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id)],
             'invoice_date' => ['nullable', 'date'],
             'due_date' => ['nullable', 'date'],
             'status' => ['required', 'in:received,under_review,awaiting_payment,cancelled'],
@@ -426,7 +426,7 @@ class VendorInvoiceController extends Controller
                 'required',
                 'string',
                 'max:100',
-                \Illuminate\Validation\Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id),
+                Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id),
             ],
             'invoice_date' => ['required', 'date'],
             'confirm' => ['accepted'],
@@ -577,7 +577,7 @@ class VendorInvoiceController extends Controller
             'bank_account_id' => [
                 'required',
                 'integer',
-                \Illuminate\Validation\Rule::exists('vendor_bank_accounts', 'id')->where('vendor_id', $invoice->vendor_id),
+                Rule::exists('vendor_bank_accounts', 'id')->where('vendor_id', $invoice->vendor_id),
             ],
             'confirm' => ['accepted'],
         ], [
@@ -614,10 +614,26 @@ class VendorInvoiceController extends Controller
             ->where('is_active', true)
             ->first();
 
+        if ($bankAccount === null) {
+            throw ValidationException::withMessages([
+                'bank_account_id' => 'Pilih rekening vendor aktif yang lengkap dan tersedia untuk transfer.',
+            ]);
+        }
+
+        $accountNumberData = $bankAccount->accountNumberData();
+
+        if ($accountNumberData['status'] === 'unreadable') {
+            throw ValidationException::withMessages([
+                'bank_account_id' => 'Nomor rekening vendor tidak dapat dibaca. Administrator harus memperbarui rekening sebelum transfer.',
+            ]);
+        }
+
+        $accountNumber = $accountNumberData['value'];
+
         if (
-            $bankAccount === null
-            || blank($bankAccount->account_holder_name)
-            || blank($bankAccount->account_number)
+            blank($bankAccount->account_holder_name)
+            || $accountNumberData['status'] !== 'readable'
+            || ! is_string($accountNumber)
             || ! $xendit->supportsIndonesianBank('SWIFT', $bankAccount->bank_code)
         ) {
             throw ValidationException::withMessages([
@@ -633,7 +649,7 @@ class VendorInvoiceController extends Controller
 
         $accountLengthError = $xendit->validateIndonesianAccountNumber(
             $bankAccount->bank_code,
-            $bankAccount->account_number,
+            $accountNumber,
         );
 
         if ($accountLengthError !== null) {
@@ -668,6 +684,31 @@ class VendorInvoiceController extends Controller
             ) {
                 throw ValidationException::withMessages([
                     'bank_account_id' => 'Rekening tujuan sudah tidak aktif atau belum tersedia untuk transfer. Pilih rekening lain.',
+                ]);
+            }
+
+            $lockedAccountNumber = $lockedBankAccount->accountNumberData();
+
+            if ($lockedAccountNumber['status'] === 'unreadable') {
+                throw ValidationException::withMessages([
+                    'bank_account_id' => 'Nomor rekening vendor tidak dapat dibaca. Administrator harus memperbarui rekening sebelum transfer.',
+                ]);
+            }
+
+            if ($lockedAccountNumber['status'] !== 'readable' || ! is_string($lockedAccountNumber['value'])) {
+                throw ValidationException::withMessages([
+                    'bank_account_id' => 'Pilih rekening vendor aktif yang lengkap dan tersedia untuk transfer.',
+                ]);
+            }
+
+            $lockedAccountLengthError = $xendit->validateIndonesianAccountNumber(
+                $lockedBankAccount->bank_code,
+                $lockedAccountNumber['value'],
+            );
+
+            if ($lockedAccountLengthError !== null) {
+                throw ValidationException::withMessages([
+                    'bank_account_id' => $lockedAccountLengthError,
                 ]);
             }
 
@@ -712,7 +753,7 @@ class VendorInvoiceController extends Controller
                 'reference_id' => $referenceId,
                 'vendor_bank_account_id' => $lockedBankAccount->id,
                 'bank_code' => $lockedBankAccount->bank_code,
-                'account_number_last_four' => substr($lockedBankAccount->account_number, -4),
+                'account_number_last_four' => substr($lockedAccountNumber['value'], -4),
                 'source_of_fund' => $payment->provider_source_of_fund,
                 'purpose_code' => $payment->provider_purpose_code,
             ], null, $request->user());
@@ -911,7 +952,7 @@ class VendorInvoiceController extends Controller
         );
     }
 
-    public function downloadSummary(VendorInvoice $invoice): \Illuminate\Http\Response
+    public function downloadSummary(VendorInvoice $invoice): Response
     {
         $invoice->load([
             'vendor',
@@ -939,7 +980,7 @@ class VendorInvoiceController extends Controller
         $this->normalizeAmountInputs($request, ['allocations', 'service_costs']);
 
         return $request->validate([
-            'invoice_number' => ['nullable', 'string', 'max:100', \Illuminate\Validation\Rule::unique('vendor_invoices', 'invoice_number')],
+            'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')],
             'invoice_date' => ['nullable', 'date'],
             'due_date' => ['nullable', 'date'],
             'transaction_ids' => ['required', 'array', 'min:1'],
@@ -953,7 +994,7 @@ class VendorInvoiceController extends Controller
     }
 
     /**
-     * @param list<string> $fields
+     * @param  list<string>  $fields
      */
     private function normalizeAmountInputs(Request $request, array $fields): void
     {
@@ -1039,13 +1080,21 @@ class VendorInvoiceController extends Controller
     {
         $missing = [];
         $hasReadyBankAccount = $vendor->bankAccounts
-            ->where('is_active', true)
-            ->contains(fn (VendorBankAccount $account): bool => filled($account->account_holder_name)
-                && filled($account->account_number)
-                && $xendit->supportsIndonesianBank('SWIFT', $account->bank_code));
+            ->contains(function (VendorBankAccount $account) use ($xendit): bool {
+                $accountNumber = $account->accountNumberData();
+
+                return $account->is_active
+                    && filled($account->account_holder_name)
+                    && $accountNumber['status'] === 'readable'
+                    && $xendit->supportsIndonesianBank('SWIFT', $account->bank_code);
+            });
 
         if (! $hasReadyBankAccount) {
-            $missing[] = 'rekening vendor aktif yang tersedia';
+            $hasUnreadableBankAccount = $vendor->bankAccounts
+                ->contains(fn (VendorBankAccount $account): bool => $account->accountNumberData()['status'] === 'unreadable');
+            $missing[] = $hasUnreadableBankAccount
+                ? 'rekening vendor tidak dapat dibaca dan perlu diperbarui'
+                : 'rekening vendor aktif yang tersedia';
         }
 
         if (blank($vendor->address)) {
@@ -1079,7 +1128,7 @@ class VendorInvoiceController extends Controller
     }
 
     /**
-     * @param list<string> $statuses
+     * @param  list<string>  $statuses
      */
     private function sumPaymentCents(VendorInvoice $invoice, array $statuses, ?int $exceptPaymentId = null): int
     {
