@@ -40,7 +40,11 @@
                         <small class="internal-field-help">Tidak ada nomor berikutnya yang tersedia dalam rentang 8 digit.</small>
                     @endif
                     <small id="iml-number-status" class="internal-field-help" data-iml-status role="status" aria-live="polite"></small>
-                    @error('iml_number')<small class="internal-field-error">{{ $message }}</small>@enderror
+                    @error('iml_number')
+                        @if (!(blank(old('iml_number', $transaction->iml_number)) && $message === 'Nomor IML sudah digunakan.'))
+                            <small class="internal-field-error" data-iml-server-error>{{ $message }}</small>
+                        @endif
+                    @enderror
                 </div>
                 <div class="internal-field"><label for="scheduled-at">Jadwal pengangkutan (WIB)</label><input id="scheduled-at" name="scheduled_at" type="datetime-local" min="{{ today('Asia/Jakarta')->format('Y-m-d') }}T00:00" value="{{ old('scheduled_at', $transaction->scheduled_at?->timezone('Asia/Jakarta')->format('Y-m-d\TH:i')) }}" required><small class="internal-field-help">Pilih tanggal hari ini atau setelahnya. Waktu menggunakan zona Asia/Jakarta.</small>@error('scheduled_at')<small class="internal-field-error">{{ $message }}</small>@enderror</div>
                 <div class="internal-field"><label for="vendor-id">Vendor pengangkut</label><select id="vendor-id" name="vendor_id" required><option value="">Pilih vendor aktif</option>@foreach ($vendorOptions as $vendor)<option value="{{ $vendor->id }}" @selected((string) old('vendor_id', $transaction->vendor_id) === (string) $vendor->id)>{{ $vendor->name }}{{ $vendor->is_active ? '' : ' · diarsipkan' }}</option>@endforeach</select><small class="internal-field-help">Vendor adalah pihak pengangkut terdaftar. Kendaraan harus sesuai dengan vendor pilihan.</small>@error('vendor_id')<small class="internal-field-error">{{ $message }}</small>@enderror</div>

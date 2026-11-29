@@ -86,6 +86,55 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame($qrToken, $transaction->fresh()->qr_token);
     }
 
+    public function test_qr_code_is_embedded_in_transaction_details_for_tab_authentication(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $context = 'w00000000-0000-4000-8000-000000000099';
+
+        $this->post(route('login.store'), [
+            'email' => $operator->email,
+            'password' => 'password',
+            'context' => $context,
+        ])->assertRedirect(route('dashboard', ['context' => $context]));
+
+        $response = $this->get(route('transactions.show', [
+            'transaction' => $transaction,
+            'context' => $context,
+        ]))
+            ->assertOk();
+
+        $this->assertSame(
+            1,
+            preg_match('/<img src="data:image\/svg\+xml;base64,([A-Za-z0-9+\/=]+)"/', $response->getContent(), $matches),
+        );
+        $svg = base64_decode($matches[1], true);
+        $this->assertIsString($svg);
+        $this->assertStringContainsString('<svg', $svg);
+    }
+
+    public function test_empty_iml_field_does_not_render_a_stale_duplicate_message(): void
+    {
+        [$operator] = $this->createWorkflowFixture();
+        $errors = new \Illuminate\Support\ViewErrorBag;
+        $errors->put('default', new \Illuminate\Support\MessageBag([
+            'iml_number' => 'Nomor IML sudah digunakan.',
+        ]));
+
+        $response = $this->withSession([
+            'errors' => $errors,
+            '_old_input' => ['iml_number' => ''],
+        ])
+            ->actingAs($operator, 'web')
+            ->get(route('transactions.create'))
+            ->assertOk()
+            ->assertDontSee('Nomor IML sudah digunakan.');
+
+        $this->assertMatchesRegularExpression(
+            '/id="iml-number"[\s\S]*?value=""/',
+            $response->getContent(),
+        );
+    }
+
     public function test_iml_number_requires_eight_ascii_digits_and_is_unique_and_never_reused(): void
     {
         [$operator, , , $transaction] = $this->createWorkflowFixture();

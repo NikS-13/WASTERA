@@ -454,8 +454,35 @@
 
     .header-inner > .user-guide-trigger {
         position: absolute;
-        top: 17px;
-        right: 68px;
+        top: 50%;
+        right: 52px;
+        min-width: 38px;
+        min-height: 38px;
+        padding: 8px;
+        transform: translateY(-50%);
+        font-size: 0;
+        gap: 0;
+    }
+
+    .header-inner > .user-guide-trigger > span {
+        width: 20px;
+        height: 20px;
+        font-size: 12px;
+    }
+
+    .internal-topbar > .user-guide-trigger {
+        min-width: 38px;
+        min-height: 38px;
+        margin-left: 2px;
+        padding: 8px;
+        font-size: 0;
+        gap: 0;
+    }
+
+    .internal-topbar > .user-guide-trigger > span {
+        width: 20px;
+        height: 20px;
+        font-size: 12px;
     }
 }
 

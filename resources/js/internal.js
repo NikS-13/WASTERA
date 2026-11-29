@@ -172,11 +172,18 @@ if (nettoForm instanceof HTMLFormElement) {
 const initializeImlNumberField = (form) => {
     const imlInput = form.querySelector('#iml-number');
     const status = form.querySelector('[data-iml-status]');
+    const serverError = form.querySelector('[data-iml-server-error]');
     const suggestionButton = form.querySelector('[data-use-iml-suggestion]');
     const suggestion = form.querySelector('[data-iml-suggestion]');
 
     if (!(imlInput instanceof HTMLInputElement) || !(status instanceof HTMLElement)) {
         return;
+    }
+
+    if (imlInput.value === ''
+        && serverError instanceof HTMLElement
+        && serverError.textContent.trim() === 'Nomor IML sudah digunakan.') {
+        serverError.remove();
     }
 
     let debounceTimer = null;
@@ -269,6 +276,7 @@ const initializeImlNumberField = (form) => {
         window.clearTimeout(debounceTimer);
         requestId += 1;
         activeRequest?.abort();
+        serverError?.remove();
 
         const invalidFormatMessage = formatError();
         if (invalidFormatMessage) {

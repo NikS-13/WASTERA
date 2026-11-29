@@ -1818,6 +1818,24 @@
 }
 
 @media (max-width: 560px) {
+    .digital-education-page .header-inner > .user-guide-trigger {
+        top: 50%;
+        right: 52px;
+        min-width: 38px;
+        min-height: 38px;
+        padding: 8px;
+        transform: translateY(-50%);
+        font-size: 0;
+        gap: 0;
+    }
+
+    .digital-education-page .header-inner > .user-guide-trigger > span,
+    .digital-education-page .header-inner > .user-guide-trigger > .user-guide-pixel-question {
+        width: 20px;
+        height: 20px;
+        font-size: 12px;
+    }
+
     .digital-education-page .public-education-nav-links a { padding: 9px 8px; font-size: 11px; }
     .digital-education-page .public-education-nav-links a > span { font-size: 9px; }
     .digital-education-page .reading-card-front { padding: 12px 10px; }

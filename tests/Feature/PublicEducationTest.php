@@ -15,6 +15,46 @@ class PublicEducationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_sitemap_contains_only_public_pages_and_published_articles(): void
+    {
+        $published = PublicContent::create([
+            'type' => 'article',
+            'title' => 'Artikel Sitemap Publik',
+            'slug' => 'artikel-sitemap-publik',
+            'category' => 'Informasi',
+            'is_published' => true,
+            'published_at' => now()->subDay(),
+        ]);
+
+        PublicContent::create([
+            'type' => 'article',
+            'title' => 'Artikel Draft',
+            'slug' => 'artikel-draft',
+            'category' => 'Informasi',
+            'is_published' => false,
+            'published_at' => null,
+        ]);
+
+        $response = $this->get('/sitemap.xml')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
+
+        $xml = $response->getContent();
+        $this->assertStringStartsWith('<?xml', $xml);
+        $this->assertStringContainsString('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"', $xml);
+        $this->assertStringContainsString('<loc>https://wastera.web.id/</loc>', $xml);
+        $this->assertStringContainsString('<loc>https://wastera.web.id/artikel-informasi/artikel-sitemap-publik</loc>', $xml);
+        $this->assertStringNotContainsString('/masuk', $xml);
+        $this->assertStringNotContainsString('/admin', $xml);
+        $this->assertStringNotContainsString('/internal/', $xml);
+        $this->assertStringNotContainsString('artikel-draft', $xml);
+
+        $document = simplexml_load_string($xml);
+        $this->assertNotFalse($document);
+        $expectedLastMod = $published->published_at->timezone('UTC')->toDateString();
+        $this->assertStringContainsString('<lastmod>'.$expectedLastMod.'</lastmod>', $xml);
+    }
+
     public function test_education_pages_are_available_to_visitors_without_sign_in(): void
     {
         foreach ([

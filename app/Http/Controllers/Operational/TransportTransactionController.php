@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Operational;
 
-use Closure;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
@@ -11,14 +10,16 @@ use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\WasteType;
-use App\Services\TransportProgressTimeline;
 use App\Services\ImlNumberRegistry;
+use App\Services\TransportProgressTimeline;
+use App\Services\TransportQrCodeService;
 use App\Services\TransportWorkflow;
 use App\Services\XenditPayoutGateway;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -104,9 +105,11 @@ class TransportTransactionController extends Controller
     }
 
     public function show(
+        Request $request,
         TransportTransaction $transaction,
         TransportProgressTimeline $timeline,
         XenditPayoutGateway $payoutGateway,
+        TransportQrCodeService $qrCodeService,
     ): View {
         $transaction->load([
             'vendor.bankAccounts',
@@ -157,6 +160,9 @@ class TransportTransactionController extends Controller
             'progressTimeline' => $timeline->for($transaction),
             'scheduleHistory' => $scheduleHistory,
             'vendorBankOptions' => $payoutGateway->indonesiaBankOptions(),
+            'qrCodeDataUri' => $request->user()->hasPermission('documents.download')
+                ? $qrCodeService->dataUri($transaction)
+                : null,
             'hasWaybill' => $transaction->latestDocuments->contains(
                 fn ($document): bool => mb_strtolower(trim($document->document_type)) === 'surat jalan',
             ),

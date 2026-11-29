@@ -40,7 +40,7 @@
         <section class="internal-panel internal-section-gap internal-qr-panel">
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">IDENTIFIKASI TRANSAKSI</span><h2>QR Code IML</h2></div></div>
             <div class="internal-qr-layout">
-                <img src="{{ route('transactions.qr.image', $transaction, false) }}" alt="QR Code untuk transaksi {{ $transaction->transaction_number }}" width="180" height="180">
+                <img src="{{ $qrCodeDataUri }}" alt="QR Code untuk transaksi {{ $transaction->transaction_number }}" width="180" height="180">
                 <div>
                     <p class="internal-field-help">QR Code ini tetap sama saat dokumen dicetak ulang dan hanya berisi token identifikasi transaksi.</p>
                     <div class="internal-action-toolbar">
