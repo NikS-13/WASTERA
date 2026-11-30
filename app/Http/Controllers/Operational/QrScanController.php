@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Operational;
 
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
-use App\Models\AuditLog;
 use App\Models\TransportTransaction;
+use App\Models\User;
 use App\Services\AuditTrail;
 use App\Services\TransportWorkflow;
 use Illuminate\Http\JsonResponse;
@@ -51,7 +51,7 @@ class QrScanController extends Controller
                 TransactionStatus::AwaitingGrossWeighing,
             ], true)) {
             if ($transaction->status === TransactionStatus::AwaitingWeighing
-                || $transaction->currentWeighing()->exists()) {
+                || $this->hasRecordedTare($transaction)) {
                 $weighingUrl = route('weighing.create', $transaction, false);
             }
         }
@@ -66,6 +66,7 @@ class QrScanController extends Controller
                 'waste_type' => $transaction->wasteType->name,
                 'scheduled_at' => $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB',
                 'status' => $transaction->status->label(),
+                'stage_message' => $this->stageMessage($transaction),
                 'schedule_date_mismatch' => $scheduleDateMismatch,
                 'detail_url' => $user->hasPermission('transactions.view')
                     ? route('transactions.show', $transaction, false)
@@ -136,6 +137,7 @@ class QrScanController extends Controller
         try {
             [$transaction, $scanMethod] = $this->findTransaction($code);
             $this->ensureScannable($transaction);
+            $this->ensureUserCanResolve($transaction, $request->user());
 
             return [$transaction, $scanMethod];
         } catch (ValidationException $exception) {
@@ -210,5 +212,77 @@ class QrScanController extends Controller
                 'code' => 'Transaksi ini dibatalkan atau ditolak sehingga tidak dapat diproses.',
             ]);
         }
+
+        if ($transaction->status === TransactionStatus::AwaitingGrossWeighing
+            && ! $this->hasRecordedTare($transaction)) {
+            throw ValidationException::withMessages([
+                'code' => 'Penimbangan Bruto ditolak karena data penimbangan Tara belum tercatat.',
+            ]);
+        }
+    }
+
+    private function ensureUserCanResolve(TransportTransaction $transaction, ?User $user): void
+    {
+        if (! $user instanceof User) {
+            throw ValidationException::withMessages([
+                'code' => 'Anda harus masuk untuk memindai transaksi operasional.',
+            ]);
+        }
+
+        if ($user->hasPermission('transactions.view')) {
+            return;
+        }
+
+        $canAccessWeighingStage = $user->hasPermission('weighing.access')
+            && ($transaction->status === TransactionStatus::AwaitingWeighing
+                || ($transaction->status === TransactionStatus::AwaitingGrossWeighing
+                    && $this->hasRecordedTare($transaction)));
+        $canAccessArrivalStage = $user->hasPermission('transport.submit')
+            && $transaction->status === TransactionStatus::InTransit;
+
+        if ($canAccessWeighingStage || $canAccessArrivalStage) {
+            return;
+        }
+
+        $message = $user->hasPermission('weighing.access')
+            ? match ($transaction->status) {
+                TransactionStatus::AwaitingLoading => 'Timbang Tara sudah dicatat. Selesaikan pemuatan sebelum tahap timbang Bruto.',
+                TransactionStatus::AwaitingGrossWeighing => 'Penimbangan Bruto ditolak karena data penimbangan Tara belum tercatat.',
+                default => 'QR ini tidak berada pada tahap timbang Tara atau Bruto yang dapat diakses.',
+            }
+        : ($user->hasPermission('transport.submit')
+            ? 'Pemindaian kedatangan hanya tersedia ketika transaksi berstatus Dalam perjalanan.'
+            : 'Transaksi tidak berada pada tahap operasional yang dapat diakses oleh hak akses Anda.');
+
+        throw ValidationException::withMessages(['code' => $message]);
+    }
+
+    private function stageMessage(TransportTransaction $transaction): string
+    {
+        return match ($transaction->status) {
+            TransactionStatus::Scheduled => 'Jadwal masih terencana. Tandai kendaraan dalam perjalanan dan catat kedatangan sebelum penimbangan Tara.',
+            TransactionStatus::InTransit => 'Catat kedatangan kendaraan terlebih dahulu untuk memulai penimbangan Tara.',
+            TransactionStatus::AwaitingWeighing => 'Tahap berikutnya adalah penimbangan Tara. Berat dan bukti timbang tetap harus diinput petugas.',
+            TransactionStatus::AwaitingLoading => 'Tara telah dicatat. Selesaikan pemuatan sebelum membuka tahap penimbangan Bruto.',
+            TransactionStatus::AwaitingGrossWeighing => $transaction->currentWeighing()->exists()
+                && $this->hasRecordedTare($transaction)
+                ? 'Tahap berikutnya adalah penimbangan Bruto. Berat dan bukti timbang tetap harus diinput petugas.'
+                : 'Penimbangan Bruto belum dapat dibuka karena data penimbangan Tara tidak tersedia.',
+            TransactionStatus::Completed,
+            TransactionStatus::AwaitingApproval,
+            TransactionStatus::Approved => 'Tahap penimbangan telah selesai; transaksi tidak dapat ditimbang kembali pada tahap ini.',
+            TransactionStatus::RevisionRequired => 'Transaksi memerlukan revisi sebelum proses operasional berikutnya.',
+            TransactionStatus::Rejected,
+            TransactionStatus::Cancelled => 'Transaksi ditolak atau dibatalkan dan tidak dapat diproses.',
+            TransactionStatus::AwaitingAdministration => 'Penimbangan telah selesai. Lengkapi administrasi transaksi.',
+        };
+    }
+
+    private function hasRecordedTare(TransportTransaction $transaction): bool
+    {
+        return $transaction->currentWeighing()
+            ->whereNotNull('tare_weight')
+            ->whereNotNull('tare_weighed_at')
+            ->exists();
     }
 }

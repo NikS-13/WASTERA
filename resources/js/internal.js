@@ -618,6 +618,9 @@ if (qrScannerPanel instanceof HTMLElement) {
         scanResult.querySelector('[data-result-status]').textContent = data.status;
         scanResult.querySelector('[data-date-warning]').hidden = !data.schedule_date_mismatch;
         scanResult.querySelector('[data-completed-warning]').hidden = !['Selesai', 'Disetujui'].includes(data.status);
+        const stageMessage = scanResult.querySelector('[data-stage-message]');
+        stageMessage.textContent = data.stage_message || '';
+        stageMessage.hidden = !data.stage_message;
 
         const detailLink = scanResult.querySelector('[data-detail-link]');
         if (detailLink instanceof HTMLAnchorElement) {
@@ -821,6 +824,11 @@ if (qrScannerPanel instanceof HTMLElement) {
                     weighingLink.href = result.data.weighing_url;
                     weighingLink.textContent = 'Buka penimbangan Tara';
                     weighingLink.hidden = false;
+                }
+                const stageMessage = scanResult?.querySelector('[data-stage-message]');
+                if (stageMessage instanceof HTMLElement) {
+                    stageMessage.textContent = 'Tahap berikutnya adalah penimbangan Tara. Berat dan bukti timbang tetap harus diinput petugas.';
+                    stageMessage.hidden = false;
                 }
             } catch (error) {
                 console.error('Unable to record transport arrival from QR scan.', error);

@@ -50,6 +50,7 @@
             </div>
             <div class="internal-alert is-warning" data-date-warning hidden>Perhatian: tanggal pemindaian WIB berbeda dari tanggal jadwal. Transaksi tetap dapat diproses sesuai status dan kewenangan yang berlaku.</div>
             <div class="internal-alert is-warning" data-completed-warning hidden>Transaksi ini sudah selesai dan tidak dapat digunakan untuk membuat penimbangan baru.</div>
+            <div class="internal-alert is-warning" data-stage-message hidden></div>
             <div class="internal-action-toolbar">
                 <a class="internal-button internal-button-secondary" data-detail-link hidden>Lihat detail transaksi</a>
                 <a class="internal-button" data-weighing-link hidden></a>

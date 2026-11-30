@@ -35,7 +35,7 @@
             <tr><th>Jenis limbah</th><td>{{ $transaction->wasteType->name }} ({{ $transaction->wasteType->category }})</td></tr>
             <tr><th>Lokasi asal</th><td>{{ $transaction->origin->name }}{{ $transaction->origin->address ? ' · '.$transaction->origin->address : '' }}</td></tr>
             <tr><th>Lokasi tujuan</th><td>{{ $transaction->destination->name }}{{ $transaction->destination->address ? ' · '.$transaction->destination->address : '' }}</td></tr>
-            <tr><th>Status pengangkutan</th><td>{{ $transaction->status->label() }}</td></tr>
+            <tr><th>Status saat dokumen dibuat</th><td>{{ $transaction->status->label() }}</td></tr>
         </tbody>
     </table>
 

@@ -39,6 +39,12 @@ class TransportProgressTimeline
         $waybill = $waybills->sortByDesc('id')->first();
         $generatedImlAvailable = $this->generatedDocuments->exists($transaction, 'iml');
         $generatedWaybillAvailable = $this->generatedDocuments->exists($transaction, 'surat-jalan');
+        $hasValidImlNumber = is_string($transaction->iml_number)
+            && preg_match('/\A[0-9]{8}\z/', $transaction->iml_number) === 1;
+        $imlIssued = $hasValidImlNumber && $transaction->iml_recorded_at !== null;
+        $imlStatus = $imlIssued
+            ? ($generatedImlAvailable ? 'completed' : 'issue')
+            : ($transaction->iml_number !== null || $transaction->iml_recorded_at !== null ? 'issue' : 'waiting');
         $supplementaryDocumentCount = $documents->count() - $waybills->count();
         $weighing = $transaction->currentWeighing;
         $tareRecorded = $weighing?->tare_weight !== null && $weighing->tare_weighed_at !== null;
@@ -62,22 +68,24 @@ class TransportProgressTimeline
                 1,
                 'Informasi IML',
                 'Nomor referensi izin masuk dicatat berdasarkan daftar dari DCO dan PDF diterbitkan oleh sistem.',
-                $transaction->iml_number && $transaction->iml_recorded_at
-                    ? ($generatedImlAvailable ? 'completed' : 'issue')
-                    : 'waiting',
+                $imlStatus,
                 $transaction->iml_recorded_at,
                 $transaction->imlRecorder?->name,
                 [
-                    $transaction->iml_number ? 'Nomor IML: '.$transaction->iml_number : 'Nomor IML belum tercatat.',
-                    $generatedImlAvailable
+                    $hasValidImlNumber
+                        ? 'Nomor IML resmi: '.$transaction->iml_number
+                        : ($transaction->iml_number ? 'Nomor IML tidak valid; harus tepat 8 digit angka.' : 'Nomor IML belum diterbitkan.'),
+                    $imlIssued && $generatedImlAvailable
                         ? 'PDF IML tersedia dan dapat dibuka.'
-                        : 'PDF IML belum tersedia; gunakan tindakan pembuatan ulang pada bagian dokumen.',
+                        : ($imlIssued
+                            ? 'PDF IML belum tersedia; gunakan tindakan pembuatan ulang pada bagian dokumen.'
+                            : 'PDF IML belum dapat diverifikasi karena nomor resmi belum diterbitkan.'),
                     'Nomor dan PDF IML dibuat berdasarkan data transaksi.',
                 ],
-                $generatedImlAvailable
+                $imlIssued && $generatedImlAvailable
                     ? route('transactions.documents.generated', [$transaction, 'iml'], false)
                     : null,
-                $generatedImlAvailable ? 'Buka PDF IML' : null,
+                $imlIssued && $generatedImlAvailable ? 'Buka PDF IML' : null,
             ),
             $this->stage(
                 2,

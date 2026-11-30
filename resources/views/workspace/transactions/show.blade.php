@@ -141,7 +141,7 @@
                     </form>
                 @endif
                 @if (auth()->user()->hasPermission('documents.manage') && ! in_array($transaction->status, [\App\Enums\TransactionStatus::Approved, \App\Enums\TransactionStatus::Rejected, \App\Enums\TransactionStatus::Cancelled], true))
-                    <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.create', $transaction) }}" data-open-internal-form data-modal-title="Unggah dokumen · {{ $transaction->transaction_number }}">Unggah dokumen</a>
+                    <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.create', $transaction) }}" data-open-internal-form data-modal-title="Unggah dokumen pendukung · {{ $transaction->transaction_number }}">Unggah dokumen pendukung</a>
                 @endif
                 @if (auth()->user()->hasPermission('invoices.manage') && ! $transaction->vendorInvoices->contains(fn ($invoice) => ! in_array($invoice->status, ['cancelled', 'unrecorded'], true)))
                     @if ($transaction->isReadyForVendorInvoice())
