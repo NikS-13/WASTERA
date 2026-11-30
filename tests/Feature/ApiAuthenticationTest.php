@@ -283,6 +283,7 @@ class ApiAuthenticationTest extends TestCase
 
     public function test_mobile_transaction_api_supports_options_create_detail_update_and_workflow_actions(): void
     {
+        Storage::fake('transport_documents');
         $operator = User::factory()->create([
             'role' => Role::Operational,
             'is_active' => true,
@@ -332,9 +333,14 @@ class ApiAuthenticationTest extends TestCase
             ->postJson(route('api.v1.transactions.store'), $payload)
             ->assertCreated()
             ->assertJsonPath('data.transaction.status', TransactionStatus::Scheduled->value)
-            ->assertJsonPath('data.transaction.iml_number', '55000100');
+            ->assertJsonPath('data.transaction.iml_number', '55000100')
+            ->assertJsonPath('document_generation_failures', []);
         $transactionId = $created->json('data.transaction.id');
         $transaction = TransportTransaction::query()->findOrFail($transactionId);
+        Storage::disk('transport_documents')->assertExists([
+            'generated/'.$transaction->id.'/iml.pdf',
+            'generated/'.$transaction->id.'/surat-jalan.pdf',
+        ]);
 
         $this->withToken($token)
             ->getJson(route('api.v1.transactions.show', $transaction))
@@ -347,21 +353,6 @@ class ApiAuthenticationTest extends TestCase
             ->putJson(route('api.v1.transactions.update', $transaction), $changedPayload)
             ->assertOk()
             ->assertJsonPath('data.transaction.iml_number', '55000100');
-
-        $this->withToken($token)
-            ->patchJson(route('api.v1.transactions.in-transit', $transaction))
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('document');
-
-        $transaction->documents()->create([
-            'document_type' => 'Surat Jalan',
-            'original_name' => 'surat-jalan.pdf',
-            'storage_path' => $transaction->id.'/surat-jalan.pdf',
-            'mime_type' => 'application/pdf',
-            'file_size' => 100,
-            'uploaded_by' => $operator->id,
-            'verification_status' => 'pending',
-        ]);
 
         $this->withToken($token)
             ->patchJson(route('api.v1.transactions.in-transit', $transaction))

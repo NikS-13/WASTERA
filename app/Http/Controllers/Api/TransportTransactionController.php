@@ -12,6 +12,7 @@ use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\WasteType;
 use App\Services\TransportProgressTimeline;
+use App\Services\GeneratedTransportDocumentService;
 use App\Services\TransportWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -92,6 +93,7 @@ class TransportTransactionController extends Controller
         Request $request,
         WebTransportTransactionController $transactions,
         TransportWorkflow $workflow,
+        GeneratedTransportDocumentService $generatedDocuments,
     ): JsonResponse {
         $data = $request->validate(
             $transactions->transactionValidationRules($request),
@@ -101,10 +103,12 @@ class TransportTransactionController extends Controller
             $transactions->normalizeTransactionData($data),
             $request->user(),
         );
+        $generationFailures = $generatedDocuments->generateForTransaction($transaction);
 
         return response()->json([
             'data' => ['transaction' => $this->transactionData($transaction->load($this->relations()))],
             'message' => 'Jadwal pengangkutan berhasil dibuat.',
+            'document_generation_failures' => $generationFailures,
         ], 201);
     }
 
@@ -127,6 +131,7 @@ class TransportTransactionController extends Controller
         TransportTransaction $transaction,
         WebTransportTransactionController $transactions,
         TransportWorkflow $workflow,
+        GeneratedTransportDocumentService $generatedDocuments,
     ): JsonResponse {
         $data = $request->validate(
             $transactions->transactionValidationRules($request, $transaction),
@@ -137,11 +142,13 @@ class TransportTransactionController extends Controller
             $transactions->normalizeTransactionData($data),
             $request->user(),
         );
+        $generationFailures = $generatedDocuments->generateForTransaction($transaction);
         $transaction->load($this->relations());
 
         return response()->json([
             'data' => ['transaction' => $this->transactionData($transaction)],
             'message' => 'Data jadwal pengangkutan berhasil diperbarui.',
+            'document_generation_failures' => $generationFailures,
         ]);
     }
 

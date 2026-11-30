@@ -9,23 +9,27 @@ use App\Enums\WeighingRecordStatus;
 use App\Models\AccessPermission;
 use App\Models\AuditLog;
 use App\Models\Location;
-use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Models\Vendor;
+use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
 use App\Models\VendorInvoicePayment;
-use App\Models\VendorBankAccount;
 use App\Models\VendorRate;
-use App\Models\Vehicle;
 use App\Models\WasteType;
+use App\Models\WeighingRecord;
+use App\Services\GeneratedTransportDocumentService;
+use App\Services\ImlNumberRegistry;
 use App\Services\OperationalTonnageSummary;
 use App\Services\TransportQrCodeService;
 use App\Services\TransportWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\MessageBag;
+use Illuminate\Support\ViewErrorBag;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -34,8 +38,9 @@ class TransportWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_transport_schedule_has_a_stable_qr_and_internal_pdf_documents(): void
+    public function test_transport_schedule_has_a_stable_public_qr_and_internal_pdf_documents(): void
     {
+        Storage::fake('transport_documents');
         [$operator, , , $transaction] = $this->createWorkflowFixture();
         $qrToken = $transaction->qr_token;
         $anotherTransaction = app(TransportWorkflow::class)->createTransaction([
@@ -53,11 +58,7 @@ class TransportWorkflowTest extends TestCase
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $qrToken);
         $this->assertNotSame($qrToken, $anotherTransaction->qr_token);
         $qrPayload = app(TransportQrCodeService::class)->payload($transaction);
-        $this->assertSame(
-            route('qr-scan.index', ['code' => 'WASTERA:1:'.$qrToken]),
-            $qrPayload,
-        );
-        $this->assertContains(parse_url($qrPayload, PHP_URL_SCHEME), ['http', 'https']);
+        $this->assertSame('https://wastera.web.id/verifikasi/dokumen/'.$qrToken.'/iml', $qrPayload);
         $this->actingAs($operator, 'web')
             ->get(route('transactions.qr.image', $transaction))
             ->assertOk()
@@ -73,6 +74,10 @@ class TransportWorkflowTest extends TestCase
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf')
             ->assertSee('%PDF', false);
+        Storage::disk('transport_documents')->assertExists([
+            'generated/'.$transaction->id.'/iml.pdf',
+            'generated/'.$transaction->id.'/surat-jalan.pdf',
+        ]);
 
         $imlPdfView = view('workspace.documents.transport', [
             'transaction' => $transaction,
@@ -95,6 +100,7 @@ class TransportWorkflowTest extends TestCase
 
     public function test_qr_code_is_embedded_in_transaction_details_for_tab_authentication(): void
     {
+        Storage::fake('transport_documents');
         [$operator, , , $transaction] = $this->createWorkflowFixture();
         $context = 'w00000000-0000-4000-8000-000000000099';
 
@@ -119,46 +125,125 @@ class TransportWorkflowTest extends TestCase
         $this->assertStringContainsString('<svg', $svg);
     }
 
-    public function test_qr_link_returns_to_scanner_after_login_and_prefills_its_token(): void
+    public function test_document_qr_opens_public_verification_without_login_or_operational_side_effects(): void
     {
-        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        Storage::fake('transport_documents');
+        [, , , $transaction] = $this->createWorkflowFixture();
+        app(GeneratedTransportDocumentService::class)->regenerate($transaction, 'iml');
         $qrPayload = app(TransportQrCodeService::class)->payload($transaction);
-        $code = 'WASTERA:1:'.$transaction->qr_token;
 
-        $this->get($qrPayload)
-            ->assertRedirect(route('guest.login'));
-
-        $loginPage = $this->get(route('guest.login'))->assertOk();
-        $this->assertSame(
-            1,
-            preg_match('/<meta name="tab-auth-context" content="(w[a-f0-9-]{36})">/', $loginPage->getContent(), $matches),
-        );
-        $context = $matches[1];
-
-        $this->withHeader('X-Tab-Auth-Context', $context)
-            ->post(route('login.store'), [
-                'email' => $operator->email,
-                'password' => 'password',
-                'context' => $context,
-            ])
-            ->assertRedirect(route('qr-scan.index', [
-                'code' => $code,
-                'context' => $context,
-            ]));
-
-        $this->get(route('qr-scan.index', [
-            'code' => $code,
-            'context' => $context,
+        $this->get(route('documents.public-verification', [
+            'token' => $transaction->qr_token,
+            'type' => 'iml',
         ]))
             ->assertOk()
-            ->assertSee('value="'.$code.'"', false);
+            ->assertSee('DOKUMEN VALID')
+            ->assertSee($transaction->transaction_number)
+            ->assertSee($transaction->iml_number)
+            ->assertSee('Lokasi Asal Uji')
+            ->assertSee('Lokasi Tujuan Uji');
+
+        $this->assertStringStartsWith('https://wastera.web.id/verifikasi/dokumen/', $qrPayload);
+        $this->assertSame(TransactionStatus::Scheduled, $transaction->fresh()->status);
+        $this->assertNull($transaction->fresh()->arrived_at);
+        $this->assertSame(0, AuditLog::where('event', 'transport.qr_arrival_scanned')->count());
+    }
+
+    public function test_unknown_and_cancelled_public_document_qr_codes_do_not_expose_transaction_data(): void
+    {
+        Storage::fake('transport_documents');
+        [, , , $transaction] = $this->createWorkflowFixture();
+
+        $this->get(route('documents.public-verification', [
+            'token' => str_repeat('0', 64),
+            'type' => 'iml',
+        ]))
+            ->assertOk()
+            ->assertSee('QR tidak dikenal atau transaksi tidak ditemukan.')
+            ->assertDontSee($transaction->transaction_number);
+
+        $transaction->update(['status' => TransactionStatus::Cancelled]);
+
+        $this->get(route('documents.public-verification', [
+            'token' => $transaction->qr_token,
+            'type' => 'iml',
+        ]))
+            ->assertOk()
+            ->assertSee('Dokumen tidak berlaku')
+            ->assertDontSee($transaction->transaction_number);
+    }
+
+    public function test_saving_a_schedule_generates_both_pdfs_and_marks_their_timeline_stages_complete(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , , $existingTransaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.store'), [
+                'iml_number' => '44189762',
+                'scheduled_at' => now('Asia/Jakarta')->addDays(2)->format('Y-m-d\TH:i'),
+                'vendor_id' => $existingTransaction->vendor_id,
+                'vehicle_id' => $existingTransaction->vehicle_id,
+                'waste_type_id' => $existingTransaction->waste_type_id,
+                'origin_location_id' => $existingTransaction->origin_location_id,
+                'destination_location_id' => $existingTransaction->destination_location_id,
+            ])
+            ->assertRedirect();
+
+        $created = TransportTransaction::query()->where('iml_number', '44189762')->firstOrFail();
+        Storage::disk('transport_documents')->assertExists([
+            'generated/'.$created->id.'/iml.pdf',
+            'generated/'.$created->id.'/surat-jalan.pdf',
+        ]);
+        $detail = $this->actingAs($operator, 'web')
+            ->get(route('transactions.show', $created))
+            ->assertOk()
+            ->assertSee('PDF IML tersedia dan dapat dibuka.')
+            ->assertSee('PDF Surat Jalan sistem tersedia.')
+            ->assertSee('Buka PDF IML')
+            ->assertSee('Buka PDF Surat Jalan')
+            ->assertDontSee('Langkah 1: unggah Surat Jalan');
+        $this->assertSame(TransactionStatus::Scheduled, $created->fresh()->status);
+        $this->assertNull($created->fresh()->arrived_at);
+
+        foreach (['iml', 'surat-jalan'] as $type) {
+            $this->get(route('documents.public-verification', [
+                'token' => $created->qr_token,
+                'type' => $type,
+            ]))
+                ->assertOk()
+                ->assertSee('DOKUMEN VALID')
+                ->assertSee($created->transaction_number);
+        }
+    }
+
+    public function test_missing_generated_documents_are_not_marked_complete_and_can_be_regenerated(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('PDF IML belum tersedia;')
+            ->assertSee('PDF Surat Jalan gagal dibuat atau belum tersedia.')
+            ->assertSee('is-issue', false);
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.documents.generated.regenerate', [$transaction, 'surat-jalan']))
+            ->assertRedirect();
+
+        Storage::disk('transport_documents')
+            ->assertExists('generated/'.$transaction->id.'/surat-jalan.pdf');
+
+        $this->assertSame(TransactionStatus::Scheduled, $transaction->fresh()->status);
     }
 
     public function test_empty_iml_field_does_not_render_a_stale_duplicate_message(): void
     {
         [$operator] = $this->createWorkflowFixture();
-        $errors = new \Illuminate\Support\ViewErrorBag;
-        $errors->put('default', new \Illuminate\Support\MessageBag([
+        $errors = new ViewErrorBag;
+        $errors->put('default', new MessageBag([
             'iml_number' => 'Nomor IML sudah digunakan.',
         ]));
 
@@ -245,8 +330,8 @@ class TransportWorkflowTest extends TestCase
         $created->update(['status' => TransactionStatus::Cancelled]);
         $created->delete();
 
-        $this->assertTrue(app(\App\Services\ImlNumberRegistry::class)->isReserved('44189762'));
-        $this->assertSame('44189763', app(\App\Services\ImlNumberRegistry::class)->nextSuggestion());
+        $this->assertTrue(app(ImlNumberRegistry::class)->isReserved('44189762'));
+        $this->assertSame('44189763', app(ImlNumberRegistry::class)->nextSuggestion());
     }
 
     public function test_transport_index_keeps_vendor_filter_values_separate_from_form_options(): void
@@ -291,7 +376,7 @@ class TransportWorkflowTest extends TestCase
             'created_by' => $operator->id,
         ]);
 
-        $registry = app(\App\Services\ImlNumberRegistry::class);
+        $registry = app(ImlNumberRegistry::class);
         $this->assertTrue($registry->isReserved($legacyNumber));
         $this->assertSame('44189770', $registry->nextSuggestion());
 
@@ -402,12 +487,18 @@ class TransportWorkflowTest extends TestCase
             ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
 
         $this->postJson(route('qr-scan.resolve'), [
+            'code' => app(TransportQrCodeService::class)->payload($transaction, 'surat-jalan'),
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.transaction_number', $transaction->transaction_number);
+
+        $this->postJson(route('qr-scan.resolve'), [
             'code' => $transaction->iml_number,
         ])
             ->assertOk()
             ->assertJsonPath('data.transaction_number', $transaction->transaction_number);
 
-        $this->assertSame(2, AuditLog::where('subject_type', $transaction->getMorphClass())
+        $this->assertSame(3, AuditLog::where('subject_type', $transaction->getMorphClass())
             ->where('subject_id', $transaction->id)
             ->where('event', 'transport.qr_scanned')
             ->count());
@@ -505,7 +596,7 @@ class TransportWorkflowTest extends TestCase
             ->assertSee('href="'.route('transactions.show', $transaction).'"', false);
     }
 
-    public function test_surat_jalan_is_required_before_departure_and_the_action_is_explained(): void
+    public function test_generated_surat_jalan_is_required_before_departure_and_no_upload_step_is_offered(): void
     {
         Storage::fake('transport_documents');
         [$operator, , , $transaction] = $this->createWorkflowFixture();
@@ -515,7 +606,8 @@ class TransportWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('Tandai dalam perjalanan', false)
             ->assertSee('disabled', false)
-            ->assertSee('Langkah 1: unggah Surat Jalan');
+            ->assertSee('PDF Surat Jalan sistem belum tersedia.')
+            ->assertDontSee('Langkah 1: unggah Surat Jalan');
 
         $this->patch(route('transactions.in-transit', $transaction))
             ->assertSessionHasErrors('document');
@@ -1610,14 +1702,14 @@ class TransportWorkflowTest extends TestCase
     }
 
     /**
-     * @param array{tare_weight: string, gross_weight: string, ticket_prefix: string} $weights
+     * @param  array{tare_weight: string, gross_weight: string, ticket_prefix: string}  $weights
      */
     private function recordWeighingPair(
         TransportWorkflow $workflow,
         TransportTransaction $transaction,
         User $weigher,
         array $weights,
-    ): \App\Models\WeighingRecord {
+    ): WeighingRecord {
         $tareAt = now()->subMinutes(2);
 
         $record = $workflow->recordTare($transaction, [

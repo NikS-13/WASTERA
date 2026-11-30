@@ -27,6 +27,11 @@
                             <li>{{ $detail }}</li>
                         @endforeach
                     </ul>
+                    @if (! empty($stage['action_url']))
+                        <a class="internal-button internal-button-secondary" href="{{ $stage['action_url'] }}" target="_blank" rel="noopener">
+                            {{ $stage['action_label'] }}
+                        </a>
+                    @endif
                     <div class="transport-progress-meta">
                         <span>{{ $stage['occurred_at'] ? $stage['occurred_at']->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB' : 'Waktu belum tercatat' }}</span>
                         <span>{{ $stage['actor'] ? 'Oleh '.$stage['actor'] : 'Petugas belum tercatat' }}</span>

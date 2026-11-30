@@ -10,6 +10,8 @@ use Illuminate\Support\Carbon;
 
 class TransportProgressTimeline
 {
+    public function __construct(private readonly GeneratedTransportDocumentService $generatedDocuments) {}
+
     /**
      * @return list<array{
      *     number:int,
@@ -18,7 +20,9 @@ class TransportProgressTimeline
      *     status:string,
      *     occurred_at:?Carbon,
      *     actor:?string,
-     *     details:list<string>
+     *     details:list<string>,
+     *     action_url:?string,
+     *     action_label:?string
      * }>
      */
     public function for(TransportTransaction $transaction): array
@@ -33,6 +37,8 @@ class TransportProgressTimeline
         $documents = $transaction->latestDocuments()->with('uploader')->get();
         $waybills = $documents->filter(fn (TransportDocument $document): bool => mb_strtolower(trim($document->document_type)) === 'surat jalan');
         $waybill = $waybills->sortByDesc('id')->first();
+        $generatedImlAvailable = $this->generatedDocuments->exists($transaction, 'iml');
+        $generatedWaybillAvailable = $this->generatedDocuments->exists($transaction, 'surat-jalan');
         $supplementaryDocumentCount = $documents->count() - $waybills->count();
         $weighing = $transaction->currentWeighing;
         $tareRecorded = $weighing?->tare_weight !== null && $weighing->tare_weighed_at !== null;
@@ -55,15 +61,23 @@ class TransportProgressTimeline
             $this->stage(
                 1,
                 'Informasi IML',
-                'Nomor referensi izin masuk dicatat berdasarkan daftar dari DCO.',
-                $transaction->iml_number && $transaction->iml_recorded_at ? 'completed' : 'waiting',
+                'Nomor referensi izin masuk dicatat berdasarkan daftar dari DCO dan PDF diterbitkan oleh sistem.',
+                $transaction->iml_number && $transaction->iml_recorded_at
+                    ? ($generatedImlAvailable ? 'completed' : 'issue')
+                    : 'waiting',
                 $transaction->iml_recorded_at,
                 $transaction->imlRecorder?->name,
                 [
                     $transaction->iml_number ? 'Nomor IML: '.$transaction->iml_number : 'Nomor IML belum tercatat.',
-                    'Dilakukan oleh: Petugas Operasional, saat data pengangkutan disiapkan.',
-                    $transaction->iml_number ? 'Tahap ini telah selesai.' : 'Tindakan berikutnya: isi Nomor IML pada transaksi.',
+                    $generatedImlAvailable
+                        ? 'PDF IML tersedia dan dapat dibuka.'
+                        : 'PDF IML belum tersedia; gunakan tindakan pembuatan ulang pada bagian dokumen.',
+                    'Nomor dan PDF IML dibuat berdasarkan data transaksi.',
                 ],
+                $generatedImlAvailable
+                    ? route('transactions.documents.generated', [$transaction, 'iml'], false)
+                    : null,
+                $generatedImlAvailable ? 'Buka PDF IML' : null,
             ),
             $this->stage(
                 2,
@@ -80,17 +94,21 @@ class TransportProgressTimeline
             ),
             $this->stage(
                 3,
-                'Surat Jalan diunggah',
-                'Petugas Operasional mengunggah Surat Jalan sebagai dokumen penyelesaian pengangkutan.',
-                $waybill ? 'completed' : ($status === TransactionStatus::Scheduled ? 'active' : 'waiting'),
-                $waybill?->created_at,
-                $waybill?->uploader?->name,
+                'PDF Surat Jalan dibuat',
+                'Surat Jalan dibuat otomatis oleh sistem saat jadwal pengangkutan disimpan.',
+                $generatedWaybillAvailable ? 'completed' : 'issue',
+                $generatedWaybillAvailable ? $transaction->created_at : $waybill?->created_at,
+                $generatedWaybillAvailable ? $transaction->creator?->name : $waybill?->uploader?->name,
                 [
-                    $waybill ? 'Status dokumen: tersedia · '.$waybill->original_name : 'Surat Jalan belum diunggah.',
-                    'Dilakukan oleh: Petugas Operasional atau akun dengan izin kelola dokumen.',
-                    'Kapan dilakukan: setelah dokumen fisik tersedia; dapat diunggah sebelum atau sesudah penimbangan.',
-                    $waybill ? 'Tahap dokumen utama telah tersedia.' : 'Tindakan berikutnya: unggah Surat Jalan agar transaksi dapat dinyatakan selesai.',
+                    $generatedWaybillAvailable
+                        ? 'PDF Surat Jalan sistem tersedia.'
+                        : ($waybill ? 'Dokumen Surat Jalan lama tersedia · '.$waybill->original_name : 'PDF Surat Jalan gagal dibuat atau belum tersedia.'),
+                    'PDF dapat dibuat ulang tanpa membuat dokumen duplikat.',
                 ],
+                $generatedWaybillAvailable
+                    ? route('transactions.documents.generated', [$transaction, 'surat-jalan'], false)
+                    : null,
+                $generatedWaybillAvailable ? 'Buka PDF Surat Jalan' : null,
             ),
             $this->stage(
                 4,
@@ -214,8 +232,18 @@ class TransportProgressTimeline
     }
 
     /**
-     * @param list<string> $details
-     * @return array{number:int, title:string, description:string, status:string, occurred_at:mixed, actor:?string, details:list<string>}
+     * @param  list<string>  $details
+     * @return array{
+     *     number:int,
+     *     title:string,
+     *     description:string,
+     *     status:string,
+     *     occurred_at:mixed,
+     *     actor:?string,
+     *     details:list<string>,
+     *     action_url:?string,
+     *     action_label:?string
+     * }
      */
     private function stage(
         int $number,
@@ -225,6 +253,8 @@ class TransportProgressTimeline
         ?Carbon $occurredAt,
         ?string $actor,
         array $details,
+        ?string $actionUrl = null,
+        ?string $actionLabel = null,
     ): array {
         return [
             'number' => $number,
@@ -234,6 +264,8 @@ class TransportProgressTimeline
             'occurred_at' => $occurredAt,
             'actor' => $actor,
             'details' => $details,
+            'action_url' => $actionUrl,
+            'action_label' => $actionLabel,
         ];
     }
 }

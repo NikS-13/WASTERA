@@ -179,7 +179,9 @@ class TransportTransaction extends Model
             ->latestVersion()
             ->where('verification_status', 'verified')
             ->exists();
+        $generatedWaybillAvailable = app(\App\Services\GeneratedTransportDocumentService::class)
+            ->exists($this, 'surat-jalan');
 
-        return $statusReady && $weighingReady && $waybillVerified;
+        return $statusReady && $weighingReady && ($waybillVerified || $generatedWaybillAvailable);
     }
 }

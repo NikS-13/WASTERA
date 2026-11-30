@@ -4,6 +4,15 @@
 @section('breadcrumb', 'PENGANGKUTAN / '.$transaction->transaction_number)
 
 @section('content')
+    @if (session('document_generation_failures'))
+        <div class="internal-alert internal-alert-warning" role="status">
+            PDF belum tersedia untuk: {{ collect(session('document_generation_failures'))->map(fn ($type) => $type === 'iml' ? 'IML' : 'Surat Jalan')->join(', ') }}.
+            Gunakan tindakan pembuatan ulang pada bagian dokumen.
+        </div>
+    @endif
+    @error('generated_document')
+        <div class="internal-alert internal-alert-warning" role="alert">{{ $message }}</div>
+    @enderror
     <div class="internal-page-heading">
         <div><span class="internal-eyebrow">DETAIL PENGANGKUTAN</span><h1>{{ $transaction->transaction_number }}</h1><p>{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB · <span @class([
             'internal-status-pill',
@@ -42,10 +51,22 @@
             <div class="internal-qr-layout">
                 <img src="{{ $qrCodeDataUri }}" alt="QR Code untuk transaksi {{ $transaction->transaction_number }}" width="180" height="180">
                 <div>
-                    <p class="internal-field-help">QR Code ini tetap sama saat dokumen dicetak ulang dan hanya berisi token identifikasi transaksi.</p>
+                    <p class="internal-field-help">QR pada setiap PDF membuka verifikasi publik dokumen ini. Pemindaian internal tetap dilakukan melalui pemindai WASTERA.</p>
                     <div class="internal-action-toolbar">
                         <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'iml'], false) }}" target="_blank" rel="noopener">Buka PDF IML</a>
                         <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Buka PDF Surat Jalan</a>
+                        @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['iml'])
+                            <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'iml']) }}">
+                                @csrf
+                                <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF IML</button>
+                            </form>
+                        @endif
+                        @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['surat-jalan'])
+                            <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'surat-jalan']) }}">
+                                @csrf
+                                <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF Surat Jalan</button>
+                            </form>
+                        @endif
                         @if (auth()->user()->hasPermission('weighing.access') || auth()->user()->hasPermission('weighing.record') || auth()->user()->hasPermission('transport.submit'))
                             <a class="internal-button" href="{{ route('qr-scan.index', [], false) }}">Buka pemindai QR</a>
                         @endif
@@ -87,9 +108,12 @@
                     @else
                         <div class="internal-action-blocked">
                             <button class="internal-button" type="button" disabled>Tandai dalam perjalanan</button>
-                            <span>Unggah Surat Jalan terlebih dahulu untuk melanjutkan.</span>
-                            @if (auth()->user()->hasPermission('documents.manage'))
-                                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.create', $transaction) }}" data-open-internal-form data-modal-title="Unggah Surat Jalan · {{ $transaction->transaction_number }}">Langkah 1: unggah Surat Jalan</a>
+                            <span>PDF Surat Jalan sistem belum tersedia. Dokumen tidak perlu diunggah ulang.</span>
+                            @if (auth()->user()->hasPermission('transport.update'))
+                                <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'surat-jalan']) }}">
+                                    @csrf
+                                    <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF Surat Jalan</button>
+                                </form>
                             @endif
                         </div>
                     @endif

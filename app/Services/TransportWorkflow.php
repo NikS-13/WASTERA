@@ -26,6 +26,7 @@ class TransportWorkflow
         private readonly AuditTrail $auditTrail,
         private readonly VendorInvoiceAutomationService $vendorInvoiceAutomation,
         private readonly ImlNumberRegistry $imlNumberRegistry,
+        private readonly GeneratedTransportDocumentService $generatedDocuments,
     ) {}
 
     /**
@@ -428,11 +429,7 @@ class TransportWorkflow
         if ($transaction->status !== TransactionStatus::AwaitingAdministration
             || $transaction->loading_completed_at === null
             || ! $transaction->currentWeighing()->whereNotNull('gross_weight')->whereNotNull('net_weight')->exists()
-            || ! TransportDocument::query()
-                ->where('transport_transaction_id', $transaction->id)
-                ->whereRaw('LOWER(TRIM(document_type)) = ?', ['surat jalan'])
-                ->orderByDesc('id')
-                ->exists()) {
+            || ! $this->hasWaybill($transaction, includeArchivedDocuments: true)) {
             return;
         }
 
@@ -746,12 +743,9 @@ class TransportWorkflow
                 ]);
             }
 
-            if ($requiresWaybill && ! TransportDocument::latestVersion()
-                ->where('transport_transaction_id', $locked->id)
-                ->whereRaw('LOWER(TRIM(document_type)) = ?', ['surat jalan'])
-                ->exists()) {
+            if ($requiresWaybill && ! $this->hasWaybill($locked)) {
                 throw ValidationException::withMessages([
-                    'document' => 'Unggah Surat Jalan terlebih dahulu sebelum menandai kendaraan dalam perjalanan.',
+                    'document' => 'PDF Surat Jalan belum tersedia. Buat ulang PDF sebelum menandai kendaraan dalam perjalanan.',
                 ]);
             }
 
@@ -763,6 +757,19 @@ class TransportWorkflow
                 'status' => $next->value,
             ], actor: $actor);
         });
+    }
+
+    private function hasWaybill(TransportTransaction $transaction, bool $includeArchivedDocuments = false): bool
+    {
+        $uploadedWaybills = $includeArchivedDocuments
+            ? TransportDocument::query()
+            : TransportDocument::latestVersion();
+
+        return $this->generatedDocuments->exists($transaction, 'surat-jalan')
+            || $uploadedWaybills
+                ->where('transport_transaction_id', $transaction->id)
+                ->whereRaw('LOWER(TRIM(document_type)) = ?', ['surat jalan'])
+                ->exists();
     }
 
     private function toMilliUnits(string $value): int

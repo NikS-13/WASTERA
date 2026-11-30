@@ -652,7 +652,14 @@ if (qrScannerPanel instanceof HTMLElement) {
 
         try {
             const scannedUrl = new URL(code);
-            if (scannedUrl.origin === window.location.origin
+            const publicVerificationMatch = scannedUrl.protocol === 'https:'
+                && scannedUrl.hostname === 'wastera.web.id'
+                ? scannedUrl.pathname.match(/^\/verifikasi\/dokumen\/([a-f0-9]{64})\/(?:iml|surat-jalan)\/?$/i)
+                : null;
+
+            if (publicVerificationMatch) {
+                code = `WASTERA:1:${publicVerificationMatch[1]}`;
+            } else if (scannedUrl.origin === window.location.origin
                 && scannedUrl.pathname === scanUrl.pathname
                 && scannedUrl.searchParams.has('code')) {
                 code = scannedUrl.searchParams.get('code') || code;

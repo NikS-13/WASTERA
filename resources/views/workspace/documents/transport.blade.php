@@ -41,7 +41,7 @@
 
     <div class="qr">
         <img src="{{ $qrCodeDataUri }}" alt="QR Code transaksi pengangkutan">
-        <p>Gunakan QR Code ini untuk membuka transaksi yang sama pada pemindaian kedatangan dan penimbangan.</p>
+        <p>Pindai untuk membuka verifikasi publik {{ $documentType }} pada website WASTERA.</p>
     </div>
 
     <div class="footer">Dibuat dari data transaksi WASTERA · {{ now('Asia/Jakarta')->format('d F Y, H:i') }} WIB</div>

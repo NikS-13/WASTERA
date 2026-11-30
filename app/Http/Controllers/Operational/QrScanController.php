@@ -152,7 +152,15 @@ class QrScanController extends Controller
      */
     private function findTransaction(string $code): array
     {
-        if (preg_match('/^WASTERA:1:([a-f0-9]{64})$/i', $code, $matches) === 1) {
+        $isLegacyQrCode = preg_match('/\AWASTERA:1:([a-f0-9]{64})\z/i', $code, $matches) === 1;
+        $isPublicVerificationUrl = ! $isLegacyQrCode
+            && preg_match(
+                '~\Ahttps://wastera\.web\.id/verifikasi/dokumen/([a-f0-9]{64})/(?:iml|surat-jalan)/?\z~i',
+                $code,
+                $matches,
+            ) === 1;
+
+        if ($isLegacyQrCode || $isPublicVerificationUrl) {
             $transaction = TransportTransaction::query()
                 ->with(['vendor', 'vehicle', 'wasteType'])
                 ->where('qr_token', strtolower($matches[1]))

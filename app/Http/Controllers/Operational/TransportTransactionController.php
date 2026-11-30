@@ -11,6 +11,7 @@ use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\WasteType;
 use App\Services\ImlNumberRegistry;
+use App\Services\GeneratedTransportDocumentService;
 use App\Services\TransportProgressTimeline;
 use App\Services\TransportQrCodeService;
 use App\Services\TransportWorkflow;
@@ -93,15 +94,22 @@ class TransportTransactionController extends Controller
             ->header('Cache-Control', 'no-store, private');
     }
 
-    public function store(Request $request, TransportWorkflow $workflow): RedirectResponse
+    public function store(
+        Request $request,
+        TransportWorkflow $workflow,
+        GeneratedTransportDocumentService $generatedDocuments,
+    ): RedirectResponse
     {
         $data = $request->validate(
             $this->transactionValidationRules($request),
             $this->imlNumberValidationMessages(),
         );
         $transaction = $workflow->createTransaction($this->normalizeTransactionData($data), $request->user());
+        $generationFailures = $generatedDocuments->generateForTransaction($transaction);
 
-        return redirect()->route('transactions.show', $transaction)->with('status', 'Jadwal pengangkutan berhasil dibuat.');
+        return redirect()->route('transactions.show', $transaction)
+            ->with('status', 'Jadwal pengangkutan berhasil dibuat.')
+            ->with('document_generation_failures', $generationFailures);
     }
 
     public function show(
@@ -110,6 +118,7 @@ class TransportTransactionController extends Controller
         TransportProgressTimeline $timeline,
         XenditPayoutGateway $payoutGateway,
         TransportQrCodeService $qrCodeService,
+        GeneratedTransportDocumentService $generatedDocuments,
     ): View {
         $transaction->load([
             'vendor.bankAccounts',
@@ -161,11 +170,16 @@ class TransportTransactionController extends Controller
             'scheduleHistory' => $scheduleHistory,
             'vendorBankOptions' => $payoutGateway->indonesiaBankOptions(),
             'qrCodeDataUri' => $request->user()->hasPermission('documents.download')
-                ? $qrCodeService->dataUri($transaction)
+                ? $qrCodeService->dataUri($transaction, 'iml')
                 : null,
-            'hasWaybill' => $transaction->latestDocuments->contains(
-                fn ($document): bool => mb_strtolower(trim($document->document_type)) === 'surat jalan',
-            ),
+            'generatedDocuments' => [
+                'iml' => $generatedDocuments->exists($transaction, 'iml'),
+                'surat-jalan' => $generatedDocuments->exists($transaction, 'surat-jalan'),
+            ],
+            'hasWaybill' => $generatedDocuments->exists($transaction, 'surat-jalan')
+                || $transaction->latestDocuments->contains(
+                    fn ($document): bool => mb_strtolower(trim($document->document_type)) === 'surat jalan',
+                ),
         ]);
     }
 
@@ -180,15 +194,43 @@ class TransportTransactionController extends Controller
         ]);
     }
 
-    public function update(Request $request, TransportTransaction $transaction, TransportWorkflow $workflow): RedirectResponse
-    {
+    public function update(
+        Request $request,
+        TransportTransaction $transaction,
+        TransportWorkflow $workflow,
+        GeneratedTransportDocumentService $generatedDocuments,
+    ): RedirectResponse {
         $data = $request->validate(
             $this->transactionValidationRules($request, $transaction),
             $this->imlNumberValidationMessages(),
         );
-        $workflow->updateTransaction($transaction, $this->normalizeTransactionData($data), $request->user());
+        $updated = $workflow->updateTransaction($transaction, $this->normalizeTransactionData($data), $request->user());
+        $generationFailures = $generatedDocuments->generateForTransaction($updated);
 
-        return redirect()->route('transactions.show', $transaction)->with('status', 'Data jadwal pengangkutan berhasil diperbarui.');
+        return redirect()->route('transactions.show', $transaction)
+            ->with('status', 'Data jadwal pengangkutan berhasil diperbarui.')
+            ->with('document_generation_failures', $generationFailures);
+    }
+
+    public function regenerateDocument(
+        TransportTransaction $transaction,
+        string $type,
+        GeneratedTransportDocumentService $generatedDocuments,
+    ): RedirectResponse {
+        abort_unless(in_array($type, ['iml', 'surat-jalan'], true), 404);
+        abort_if(
+            in_array($transaction->status, [TransactionStatus::Cancelled, TransactionStatus::Rejected], true),
+            409,
+            'Dokumen transaksi yang dibatalkan atau ditolak tidak dapat dibuat ulang.',
+        );
+
+        if (! $generatedDocuments->regenerate($transaction, $type)) {
+            return back()->withErrors([
+                'generated_document' => 'PDF belum berhasil dibuat. Periksa penyimpanan lalu coba kembali.',
+            ]);
+        }
+
+        return back()->with('status', 'PDF '.($type === 'iml' ? 'IML' : 'Surat Jalan').' berhasil dibuat ulang.');
     }
 
     public function markInTransit(TransportTransaction $transaction, Request $request, TransportWorkflow $workflow): RedirectResponse

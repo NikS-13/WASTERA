@@ -24,6 +24,7 @@ use App\Http\Controllers\Internal\WorkspaceDashboardController;
 use App\Http\Controllers\PublicSite\GuestContentController;
 use App\Http\Controllers\PublicSite\PublicContactMessageController;
 use App\Http\Controllers\PublicSite\SitemapController;
+use App\Http\Controllers\PublicSite\TransportDocumentVerificationController;
 use App\Http\Controllers\Operational\MasterDataProposalController as OperationalMasterDataProposalController;
 use App\Http\Controllers\Operational\QrScanController;
 use App\Http\Controllers\Operational\TransportDocumentController;
@@ -40,6 +41,12 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/sitemap.xml', [SitemapController::class, '__invoke'])
     ->name('sitemap.xml');
+
+Route::get('/verifikasi/dokumen/{token}/{type}', TransportDocumentVerificationController::class)
+    ->where('token', '[a-f0-9]{64}')
+    ->whereIn('type', ['iml', 'surat-jalan'])
+    ->middleware('throttle:60,1')
+    ->name('documents.public-verification');
 
 Route::post('/webhooks/xendit/payouts', [XenditPayoutController::class, 'webhook'])
     ->name('webhooks.xendit.payouts');
@@ -175,6 +182,10 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
             ->whereIn('type', ['iml', 'surat-jalan'])
             ->name('transactions.documents.generated');
     });
+    Route::post('/transactions/{transaction}/documents/generated/{type}/regenerate', [TransportTransactionController::class, 'regenerateDocument'])
+        ->whereIn('type', ['iml', 'surat-jalan'])
+        ->middleware('permission:transport.update')
+        ->name('transactions.documents.generated.regenerate');
 
     Route::middleware('permission:documents.manage')->group(function (): void {
         Route::get('/transactions/{transaction}/documents/create', [TransportDocumentController::class, 'create'])->name('transactions.documents.create');
