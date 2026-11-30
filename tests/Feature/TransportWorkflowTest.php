@@ -20,6 +20,7 @@ use App\Models\VendorRate;
 use App\Models\Vehicle;
 use App\Models\WasteType;
 use App\Services\OperationalTonnageSummary;
+use App\Services\TransportQrCodeService;
 use App\Services\TransportWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -51,6 +52,12 @@ class TransportWorkflowTest extends TestCase
 
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $qrToken);
         $this->assertNotSame($qrToken, $anotherTransaction->qr_token);
+        $qrPayload = app(TransportQrCodeService::class)->payload($transaction);
+        $this->assertSame(
+            route('qr-scan.index', ['code' => 'WASTERA:1:'.$qrToken]),
+            $qrPayload,
+        );
+        $this->assertContains(parse_url($qrPayload, PHP_URL_SCHEME), ['http', 'https']);
         $this->actingAs($operator, 'web')
             ->get(route('transactions.qr.image', $transaction))
             ->assertOk()
@@ -110,6 +117,41 @@ class TransportWorkflowTest extends TestCase
         $svg = base64_decode($matches[1], true);
         $this->assertIsString($svg);
         $this->assertStringContainsString('<svg', $svg);
+    }
+
+    public function test_qr_link_returns_to_scanner_after_login_and_prefills_its_token(): void
+    {
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $qrPayload = app(TransportQrCodeService::class)->payload($transaction);
+        $code = 'WASTERA:1:'.$transaction->qr_token;
+
+        $this->get($qrPayload)
+            ->assertRedirect(route('guest.login'));
+
+        $loginPage = $this->get(route('guest.login'))->assertOk();
+        $this->assertSame(
+            1,
+            preg_match('/<meta name="tab-auth-context" content="(w[a-f0-9-]{36})">/', $loginPage->getContent(), $matches),
+        );
+        $context = $matches[1];
+
+        $this->withHeader('X-Tab-Auth-Context', $context)
+            ->post(route('login.store'), [
+                'email' => $operator->email,
+                'password' => 'password',
+                'context' => $context,
+            ])
+            ->assertRedirect(route('qr-scan.index', [
+                'code' => $code,
+                'context' => $context,
+            ]));
+
+        $this->get(route('qr-scan.index', [
+            'code' => $code,
+            'context' => $context,
+        ]))
+            ->assertOk()
+            ->assertSee('value="'.$code.'"', false);
     }
 
     public function test_empty_iml_field_does_not_render_a_stale_duplicate_message(): void

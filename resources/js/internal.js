@@ -555,6 +555,15 @@ if (qrScannerPanel instanceof HTMLElement) {
     const arrivalButton = qrScannerPanel.querySelector('[data-arrival-button]');
     const arrivalStatus = qrScannerPanel.querySelector('[data-arrival-status]');
     const codeInput = lookupForm?.querySelector('[name="code"]');
+    const scanUrl = new URL(window.location.href);
+    const withWorkspaceContext = (value) => {
+        const url = new URL(value, window.location.href);
+        if (workspaceTabAuthContext) {
+            url.searchParams.set('context', workspaceTabAuthContext);
+        }
+
+        return url.toString();
+    };
     let scanner = null;
     let cameraIsRunning = false;
     let lookupIsRunning = false;
@@ -641,6 +650,21 @@ if (qrScannerPanel instanceof HTMLElement) {
             return;
         }
 
+        try {
+            const scannedUrl = new URL(code);
+            if (scannedUrl.origin === window.location.origin
+                && scannedUrl.pathname === scanUrl.pathname
+                && scannedUrl.searchParams.has('code')) {
+                code = scannedUrl.searchParams.get('code') || code;
+            }
+        } catch {
+            // The input can contain a plain IML number or the legacy WASTERA token format.
+        }
+
+        if (codeInput instanceof HTMLInputElement) {
+            codeInput.value = code;
+        }
+
         lookupIsRunning = true;
         hideScanError();
         if (scanResult instanceof HTMLElement) {
@@ -655,7 +679,7 @@ if (qrScannerPanel instanceof HTMLElement) {
 
         try {
             const csrf = lookupForm.querySelector('input[name="_token"]');
-            const response = await fetch(qrScannerPanel.dataset.resolveUrl, {
+            const response = await fetch(withWorkspaceContext(qrScannerPanel.dataset.resolveUrl), {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: {
@@ -690,6 +714,12 @@ if (qrScannerPanel instanceof HTMLElement) {
             event.preventDefault();
             void resolveCode(codeInput.value.trim());
         });
+
+        const linkedCode = scanUrl.searchParams.get('code');
+        if (linkedCode) {
+            codeInput.value = linkedCode;
+            void resolveCode(linkedCode);
+        }
     }
 
     if (cameraToggle instanceof HTMLButtonElement && cameraStatus instanceof HTMLElement) {
@@ -753,7 +783,7 @@ if (qrScannerPanel instanceof HTMLElement) {
             arrivalStatus.hidden = true;
 
             try {
-                const response = await fetch(qrScannerPanel.dataset.arrivalUrl, {
+                const response = await fetch(withWorkspaceContext(qrScannerPanel.dataset.arrivalUrl), {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: {

@@ -30,7 +30,7 @@
             @csrf
             <label for="qr-scan-code">Nomor IML atau hasil QR</label>
             <div class="internal-qr-manual-row">
-                <input id="qr-scan-code" name="code" type="text" maxlength="160" autocomplete="off" placeholder="Masukkan nomor IML" required>
+                <input id="qr-scan-code" name="code" type="text" maxlength="160" autocomplete="off" placeholder="Masukkan nomor IML" value="{{ request()->query('code') }}" required>
                 <button class="internal-button" type="submit" data-lookup-button>Periksa transaksi</button>
             </div>
         </form>

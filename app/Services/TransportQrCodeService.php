@@ -15,17 +15,19 @@ class TransportQrCodeService
 {
     public function payload(TransportTransaction $transaction): string
     {
-        return 'WASTERA:1:'.$transaction->qr_token;
+        return route('qr-scan.index', [
+            'code' => 'WASTERA:1:'.$transaction->qr_token,
+        ]);
     }
 
     public function svg(TransportTransaction $transaction): string
     {
-        return (new SvgWriter())->write($this->qrCode($transaction))->getString();
+        return (new SvgWriter)->write($this->qrCode($transaction))->getString();
     }
 
     public function dataUri(TransportTransaction $transaction): string
     {
-        return (new SvgWriter())->write($this->qrCode($transaction))->getDataUri();
+        return (new SvgWriter)->write($this->qrCode($transaction))->getDataUri();
     }
 
     public function documentPdf(TransportTransaction $transaction, string $documentType): string

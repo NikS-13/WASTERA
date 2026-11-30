@@ -62,12 +62,18 @@ class AuthenticatedSessionController extends Controller
                 ->withErrors(['email' => 'Email atau kata sandi tidak valid.'])
                 ->onlyInput('email');
         }
+        $intendedUrl = $request->session()->pull('url.intended');
         $request->session()->regenerate();
-        $request->session()->forget('url.intended');
         $auditTrail->record('auth.login', actor: $webGuard->user());
 
         $authenticatedUser = $webGuard->user();
         abort_unless($authenticatedUser instanceof User, 403);
+
+        $qrCode = $this->intendedQrScanCode($request, $intendedUrl);
+
+        if ($qrCode !== null) {
+            return redirect()->route('qr-scan.index', ['code' => $qrCode]);
+        }
 
         return $this->workspaceDestination($authenticatedUser);
     }
@@ -114,5 +120,29 @@ class AuthenticatedSessionController extends Controller
         abort_unless(is_string($guardName), 403);
 
         return $guardName;
+    }
+
+    private function intendedQrScanCode(Request $request, mixed $intendedUrl): ?string
+    {
+        if (! is_string($intendedUrl)) {
+            return null;
+        }
+
+        $intendedHost = parse_url($intendedUrl, PHP_URL_HOST);
+        $intendedPath = parse_url($intendedUrl, PHP_URL_PATH);
+
+        if (
+            ($intendedHost !== null && $intendedHost !== $request->getHost())
+            || $intendedPath !== parse_url(route('qr-scan.index'), PHP_URL_PATH)
+        ) {
+            return null;
+        }
+
+        parse_str((string) parse_url($intendedUrl, PHP_URL_QUERY), $query);
+        $code = $query['code'] ?? null;
+
+        return is_string($code) && preg_match('/\AWASTERA:1:[a-f0-9]{64}\z/i', $code) === 1
+            ? $code
+            : null;
     }
 }
