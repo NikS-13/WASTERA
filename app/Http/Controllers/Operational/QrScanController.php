@@ -262,11 +262,11 @@ class QrScanController extends Controller
         return match ($transaction->status) {
             TransactionStatus::Scheduled => 'Jadwal masih terencana. Tandai kendaraan dalam perjalanan dan catat kedatangan sebelum penimbangan Tara.',
             TransactionStatus::InTransit => 'Catat kedatangan kendaraan terlebih dahulu untuk memulai penimbangan Tara.',
-            TransactionStatus::AwaitingWeighing => 'Tahap berikutnya adalah penimbangan Tara. Berat dan bukti timbang tetap harus diinput petugas.',
+            TransactionStatus::AwaitingWeighing => 'Tahap berikutnya adalah penimbangan Tara. Petugas mencatat berat dan waktu; PDF Bukti Penimbangan dibuat otomatis.',
             TransactionStatus::AwaitingLoading => 'Tara telah dicatat. Selesaikan pemuatan sebelum membuka tahap penimbangan Bruto.',
             TransactionStatus::AwaitingGrossWeighing => $transaction->currentWeighing()->exists()
                 && $this->hasRecordedTare($transaction)
-                ? 'Tahap berikutnya adalah penimbangan Bruto. Berat dan bukti timbang tetap harus diinput petugas.'
+                ? 'Tahap berikutnya adalah penimbangan Bruto. Petugas mencatat berat dan waktu; PDF Bukti Penimbangan diperbarui otomatis.'
                 : 'Penimbangan Bruto belum dapat dibuka karena data penimbangan Tara tidak tersedia.',
             TransactionStatus::Completed,
             TransactionStatus::AwaitingApproval,

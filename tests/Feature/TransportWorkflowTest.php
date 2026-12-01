@@ -648,8 +648,8 @@ class TransportWorkflowTest extends TestCase
         $this->actingAs($weigher, 'web')
             ->get(route('weighing.create', $transaction))
             ->assertOk()
-            ->assertSee('Input berat masih manual.')
-            ->assertSee('belum terhubung langsung ke alat timbang');
+            ->assertSee('PDF Bukti Penimbangan dibuat otomatis')
+            ->assertDontSee('belum terhubung langsung ke alat timbang');
 
         $this->actingAs($weigher, 'web')
             ->get(route('qr-scan.index'))
@@ -741,7 +741,7 @@ class TransportWorkflowTest extends TestCase
             ->postJson(route('qr-scan.resolve'), ['code' => 'WASTERA:1:'.$transaction->qr_token])
             ->assertOk()
             ->assertJsonPath('data.status', TransactionStatus::AwaitingWeighing->label())
-            ->assertJsonPath('data.stage_message', 'Tahap berikutnya adalah penimbangan Tara. Berat dan bukti timbang tetap harus diinput petugas.')
+            ->assertJsonPath('data.stage_message', 'Tahap berikutnya adalah penimbangan Tara. Petugas mencatat berat dan waktu; PDF Bukti Penimbangan dibuat otomatis.')
             ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
 
         $workflow->recordTare($transaction->fresh(), [
@@ -1518,6 +1518,13 @@ class TransportWorkflowTest extends TestCase
             'transaction' => $transaction->fresh(['vendor', 'vehicle', 'wasteType', 'origin', 'destination']),
             'record' => $record->fresh(['tareWeigher', 'grossWeigher', 'weigher']),
             'approval' => null,
+            'correction' => null,
+            'stage' => 'gross',
+            'document_version' => 'WBT-'.$transaction->transaction_number.'-v'.$record->version.'-gross',
+            'recorded_at' => $record->updated_at,
+            'generated_at' => now(),
+            'is_tare_snapshot' => false,
+            'verification_status' => 'Belum diverifikasi Supervisor',
             'verificationStatus' => 'Belum diverifikasi Supervisor',
         ])->render();
         $this->assertStringContainsString('Belum diverifikasi Supervisor', $renderedDocument);
@@ -1831,23 +1838,46 @@ class TransportWorkflowTest extends TestCase
             ->assertDontSee($outsideTransaction->transaction_number);
     }
 
-    public function test_weighing_form_interprets_entered_timestamps_as_jakarta_time(): void
+    public function test_weighing_form_interprets_jakarta_times_and_creates_pdf_snapshots_without_manual_uploads(): void
     {
         Storage::fake('transport_documents');
-        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
         $workflow = app(TransportWorkflow::class);
         $this->markInTransitWithWaybill($workflow, $transaction, $operator);
         $workflow->sendToWeighing($transaction, $operator);
         $tareAt = now('Asia/Jakarta')->subMinutes(20);
 
         $this->actingAs($weigher, 'web')
+            ->get(route('weighing.create', $transaction))
+            ->assertOk()
+            ->assertDontSee('name="evidence"', false)
+            ->assertDontSee('belum terhubung langsung ke alat timbang');
+
+        $this->actingAs($weigher, 'web')
             ->post(route('weighing.store', $transaction), [
                 'tare_weight' => '100.000',
                 'tare_weighed_at' => $tareAt->format('Y-m-d\TH:i:s'),
                 'tare_ticket_reference' => 'TICKET-TIMEZONE-TARA',
-                'evidence' => UploadedFile::fake()->createWithContent('tare.pdf', 'tare proof'),
             ])
-            ->assertRedirect(route('weighing.index'));
+            ->assertRedirect(route('transactions.show', $transaction));
+
+        $record = $transaction->fresh()->currentWeighing;
+        $this->actingAs($weigher, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Tara tersimpan')
+            ->assertSee('Lihat / cetak PDF Tara');
+        $tareDocumentPath = $record->tare_evidence_path;
+        Storage::disk('transport_documents')->assertExists($tareDocumentPath);
+        $tareMetadata = json_decode(Storage::disk('transport_documents')->get($tareDocumentPath.'.metadata.json'), true);
+        $this->assertSame('tare', $tareMetadata['snapshot']);
+        $this->assertSame('WBT-'.$transaction->transaction_number.'-v1-tare', $tareMetadata['document_version']);
+        $this->assertSame(0, $record->evidenceVersions()->count());
+        $this->actingAs($weigher, 'web')
+            ->get(route('weighing.result-document', [$transaction, $record, 'snapshot' => 'tare']))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertSee('%PDF', false);
 
         $workflow->markLoadingComplete($transaction->fresh(), $operator);
         $grossAt = $tareAt->copy()->addMinutes(10);
@@ -1857,30 +1887,76 @@ class TransportWorkflowTest extends TestCase
                 'gross_weight' => '500.000',
                 'gross_weighed_at' => $grossAt->format('Y-m-d\TH:i:s'),
                 'gross_ticket_reference' => 'TICKET-TIMEZONE-BRUTO',
-                'evidence' => UploadedFile::fake()->createWithContent('gross.pdf', 'gross proof'),
             ])
-            ->assertRedirect(route('weighing.index'));
+            ->assertRedirect(route('transactions.show', $transaction));
 
         $record = $transaction->fresh()->currentWeighing;
         $this->assertSame($tareAt->utc()->format('Y-m-d H:i:s'), $record->tare_weighed_at->format('Y-m-d H:i:s'));
         $this->assertSame($grossAt->utc()->format('Y-m-d H:i:s'), $record->gross_weighed_at->format('Y-m-d H:i:s'));
         $this->assertSame('400.000', $record->net_weight);
-        $this->assertDatabaseHas('weighing_evidence_versions', [
-            'weighing_record_id' => $record->id,
-            'stage' => 'tare',
-            'version' => 1,
-            'original_name' => 'tare.pdf',
-            'uploaded_by' => $weigher->id,
-        ]);
-        $this->assertDatabaseHas('weighing_evidence_versions', [
-            'weighing_record_id' => $record->id,
-            'stage' => 'gross',
-            'version' => 1,
-            'original_name' => 'gross.pdf',
-            'uploaded_by' => $weigher->id,
-        ]);
+        $grossDocumentPath = $record->gross_evidence_path;
+        $this->assertStringStartsWith('generated-weighing/', $record->tare_evidence_path);
+        $this->assertStringStartsWith('generated-weighing/', $grossDocumentPath);
+        $this->assertNotSame($tareDocumentPath, $grossDocumentPath);
+        $this->assertSame(0, $record->evidenceVersions()->count());
         Storage::disk('transport_documents')->assertExists($record->tare_evidence_path);
-        Storage::disk('transport_documents')->assertExists($record->gross_evidence_path);
+        Storage::disk('transport_documents')->assertExists($grossDocumentPath);
+        $grossMetadata = json_decode(Storage::disk('transport_documents')->get($grossDocumentPath.'.metadata.json'), true);
+        $this->assertSame('gross', $grossMetadata['snapshot']);
+        $this->assertSame('400.000', $record->net_weight);
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('weighing.result-document', [$transaction, $record, 'snapshot' => 'tare']))
+            ->assertOk()
+            ->assertContent(Storage::disk('transport_documents')->get($tareDocumentPath));
+
+        $transaction->update(['status' => TransactionStatus::AwaitingApproval]);
+        $this->actingAs($supervisor, 'web')
+            ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
+            ->assertRedirect(route('supervisor.approvals.index'));
+
+        $approval = $transaction->approvals()->latest('id')->firstOrFail();
+        $approvalLog = AuditLog::query()
+            ->where('event', 'weighing.result_document_generated')
+            ->where('subject_type', $record->getMorphClass())
+            ->where('subject_id', $record->id)
+            ->get()
+            ->first(fn (AuditLog $log): bool => data_get($log->properties, 'snapshot') === 'approval-'.$approval->id);
+        $this->assertNotNull($approvalLog);
+        $approvalDocumentPath = data_get($approvalLog->properties, 'path');
+        Storage::disk('transport_documents')->assertExists($approvalDocumentPath);
+        $approvalMetadata = json_decode(Storage::disk('transport_documents')->get($approvalDocumentPath.'.metadata.json'), true);
+        $this->assertSame('Disetujui Supervisor', $approvalMetadata['verification_status']);
+        Storage::disk('transport_documents')->assertExists($tareDocumentPath);
+
+        $this->actingAs($weigher, 'web')
+            ->post(route('weighing.correction.request', [$transaction, $record]), [
+                'reason' => 'Koreksi hasil timbang untuk verifikasi ulang.',
+            ])
+            ->assertRedirect();
+        $correction = $transaction->correctionRequests()->latest('id')->firstOrFail();
+
+        $this->actingAs($supervisor, 'web')
+            ->patch(route('supervisor.corrections.decide', $correction), [
+                'decision' => 'approved',
+                'note' => 'Penimbangan ulang disetujui.',
+            ])
+            ->assertRedirect(route('supervisor.approvals.index'));
+
+        Storage::disk('transport_documents')->assertExists($tareDocumentPath);
+        $correctionLog = AuditLog::query()
+            ->where('event', 'weighing.result_document_generated')
+            ->where('subject_type', $record->getMorphClass())
+            ->where('subject_id', $record->id)
+            ->get()
+            ->first(fn (AuditLog $log): bool => data_get($log->properties, 'snapshot') === 'correction-'.$correction->id);
+        $this->assertNotNull($correctionLog);
+        $correctionDocumentPath = data_get($correctionLog->properties, 'path');
+        Storage::disk('transport_documents')->assertExists($correctionDocumentPath);
+        $correctionMetadata = json_decode(Storage::disk('transport_documents')->get($correctionDocumentPath.'.metadata.json'), true);
+        $this->assertSame('Koreksi disetujui Supervisor — penimbangan ulang menunggu', $correctionMetadata['verification_status']);
+        Storage::disk('transport_documents')->assertExists($tareDocumentPath);
+        Storage::disk('transport_documents')->assertExists($grossDocumentPath);
     }
 
     /**

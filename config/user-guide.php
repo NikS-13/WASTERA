@@ -331,14 +331,14 @@ return [
             'function' => 'Mencatat satu tahap penimbangan pada transaksi yang sama.',
             'users' => 'Petugas Timbang dengan permission mencatat timbang',
             'when' => 'Tara saat kendaraan kosong sebelum muat; Bruto setelah kendaraan membawa muatan.',
-            'steps' => ['Cocokkan nomor transaksi dan pelat kendaraan.', 'Pada tahap Tara, catat berat kosong, waktu, nomor tiket bila ada, dan bukti.', 'Setelah pemuatan, buka lagi transaksi yang sama untuk tahap Bruto.', 'Catat berat kendaraan beserta muatan, waktu, tiket bila ada, serta bukti.', 'Periksa pratinjau Netto; sistem menghitung nilai final di server.'],
+            'steps' => ['Cocokkan nomor transaksi dan pelat kendaraan.', 'Pada tahap Tara, catat berat kosong, waktu, dan nomor tiket bila ada.', 'Setelah pemuatan, buka lagi transaksi yang sama untuk tahap Bruto.', 'Catat berat kendaraan beserta muatan, waktu, dan nomor tiket bila ada.', 'Periksa pratinjau Netto; sistem menghitung nilai final di server dan membuat PDF Bukti Penimbangan otomatis.'],
             'fields' => [
                 ['name' => 'Berat Tara', 'description' => 'Berat kendaraan kosong sebelum pemuatan.'],
                 ['name' => 'Berat Bruto', 'description' => 'Berat kendaraan beserta muatan setelah pemuatan; tidak boleh lebih kecil dari Tara.'],
                 ['name' => 'Netto', 'description' => 'Bruto dikurangi Tara. Contoh: 18.000 kg − 8.000 kg = 10.000 kg (10 ton). Pratinjau bukan nilai final server.'],
                 ['name' => 'Waktu timbang', 'description' => 'Waktu pada masing-masing tahap; tidak boleh di masa depan dan waktu Bruto harus setelah Tara.'],
                 ['name' => 'Nomor tiket', 'description' => 'Nomor tiket timbang bila tersedia; maksimum 100 karakter.'],
-                ['name' => 'Bukti timbang', 'description' => 'Bukti tahap tersebut, wajib diunggah dalam PDF/JPG/PNG/WebP hingga 10 MB.'],
+                ['name' => 'PDF Bukti Penimbangan', 'description' => 'Dibuat otomatis dari data berat, waktu timbang, transaksi, dan petugas yang tercatat. Bukti fisik dapat dilampirkan bila diwajibkan SOP dan tidak diperlukan untuk menyimpan tahap timbang.'],
             ],
             'buttons' => [
                 ['label' => 'Simpan Tara', 'description' => 'Menyimpan tahap Tara dan mengubah status transaksi menjadi menunggu Bruto.'],
@@ -552,7 +552,7 @@ return [
     'workflow' => [
         ['actor' => 'Petugas Operasional', 'menu' => 'Pengangkutan Limbah', 'step' => 'Membuat jadwal dan transaksi; memilih vendor, kendaraan, jenis limbah, serta lokasi.'],
         ['actor' => 'Petugas Operasional', 'menu' => 'Pengangkutan Limbah', 'step' => 'Menandai perjalanan dan mengirim transaksi ke antrean timbang sesuai status yang tersedia.'],
-        ['actor' => 'Petugas Timbang', 'menu' => 'Penimbangan', 'step' => 'Mencatat Tara kendaraan kosong sebelum pemuatan, berikut waktu dan bukti timbang.'],
+        ['actor' => 'Petugas Timbang', 'menu' => 'Penimbangan', 'step' => 'Mencatat Tara kendaraan kosong sebelum pemuatan beserta waktunya; PDF Bukti Penimbangan dibuat otomatis.'],
         ['actor' => 'Proses lapangan', 'menu' => 'TPS / lokasi pemuatan', 'step' => 'Kendaraan menuju lokasi pemuatan dan kembali untuk timbang berikutnya. Rincian ini harus mengikuti SOP perusahaan yang disahkan.'],
         ['actor' => 'Petugas Timbang', 'menu' => 'Penimbangan', 'step' => 'Mencatat Bruto kendaraan beserta muatan pada transaksi yang sama. Sistem menghitung Netto = Bruto − Tara.'],
         ['actor' => 'Petugas Operasional', 'menu' => 'Dokumen', 'step' => 'Melengkapi dokumen yang tersedia. Daftar dokumen wajib harus mengikuti ketentuan perusahaan, karena belum ditetapkan di aplikasi.'],

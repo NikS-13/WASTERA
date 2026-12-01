@@ -14,7 +14,7 @@
     </style>
 </head>
 <body>
-    <h1>Hasil Penimbangan Pengangkutan</h1>
+    <h1>Bukti Penimbangan</h1>
     <p>Dokumen dibuat otomatis dari catatan penimbangan WASTERA.</p>
 
     <h2>Identitas transaksi</h2>
@@ -25,6 +25,8 @@
         <tr><th>Kendaraan</th><td>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</td></tr>
         <tr><th>Jenis limbah</th><td>{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</td></tr>
         <tr><th>Asal dan tujuan</th><td>{{ $transaction->origin->name }} → {{ $transaction->destination->name }}</td></tr>
+        <tr><th>Versi dokumen</th><td>{{ $document_version }}</td></tr>
+        <tr><th>Tahap dokumen</th><td>{{ $stage === 'tare' ? 'Tara — belum lengkap' : ($stage === 'gross' ? 'Tara, Bruto, dan Netto' : ($stage === 'approval' ? 'Keputusan Supervisor' : 'Persetujuan koreksi Supervisor')) }}</td></tr>
         <tr><th>Versi catatan timbang</th><td>{{ $record->version }} · {{ $record->status->value === 'current' ? 'Aktif' : 'Digantikan' }}</td></tr>
     </table>
 
@@ -33,14 +35,27 @@
         <tr><th>Tara</th><td>{{ number_format((float) $record->tare_weight, 3, ',', '.') }}</td></tr>
         <tr><th>Waktu timbang Tara</th><td>{{ $record->tare_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat terpisah' }} WIB</td></tr>
         <tr><th>Petugas Tara</th><td>{{ $record->tareWeigher?->name ?? $record->weigher?->name ?? 'Tidak tercatat' }}</td></tr>
-        <tr><th>Bruto</th><td>{{ $record->gross_weight !== null ? number_format((float) $record->gross_weight, 3, ',', '.') : 'Belum dicatat' }}</td></tr>
-        <tr><th>Waktu timbang Bruto</th><td>{{ $record->gross_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Belum dicatat' }}</td></tr>
-        <tr><th>Petugas Bruto</th><td>{{ $record->grossWeigher?->name ?? ($record->gross_weighed_at ? $record->weigher?->name : 'Belum dicatat') }}</td></tr>
-        <tr><th>Netto (Bruto − Tara)</th><td><strong>{{ number_format((float) $record->net_weight, 3, ',', '.') }}</strong></td></tr>
+        <tr><th>Waktu pencatatan Tara di WASTERA</th><td>{{ $record->created_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+        <tr><th>Bruto</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? number_format((float) $record->gross_weight, 3, ',', '.') : 'Belum dicatat' }}</td></tr>
+        <tr><th>Waktu timbang Bruto</th><td>{{ ! $is_tare_snapshot ? ($record->gross_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Belum dicatat') : 'Belum dicatat' }}</td></tr>
+        <tr><th>Petugas Bruto</th><td>{{ ! $is_tare_snapshot ? ($record->grossWeigher?->name ?? ($record->gross_weighed_at ? $record->weigher?->name : 'Belum dicatat')) : 'Belum dicatat' }}</td></tr>
+        <tr><th>Waktu pencatatan Bruto di WASTERA</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? $record->updated_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s').' WIB' : 'Belum dicatat' }}</td></tr>
+        <tr><th>Netto (Bruto − Tara)</th><td><strong>{{ ! $is_tare_snapshot && $record->net_weight !== null ? number_format((float) $record->net_weight, 3, ',', '.') : 'Belum dihitung' }}</strong></td></tr>
+        <tr><th>Status dokumen</th><td><span class="status">{{ $stage === 'tare' ? 'Belum lengkap — menunggu Bruto' : ($stage === 'correction' ? 'Koreksi disetujui — penimbangan ulang menunggu' : 'Catatan timbang '.$record->version) }}</span></td></tr>
         <tr><th>Status verifikasi</th><td><span class="status">{{ $verificationStatus }}</span></td></tr>
+        <tr><th>Waktu pencatatan tahap ini di WASTERA</th><td>{{ $recorded_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+        <tr><th>PDF dibuat pada</th><td>{{ $generated_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') }} WIB</td></tr>
         @if ($approval)
             <tr><th>Supervisor</th><td>{{ $approval->approver?->name ?? 'Pengguna tidak lagi tersedia' }}</td></tr>
             <tr><th>Waktu keputusan</th><td>{{ $approval->created_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+            @if ($approval->note)
+                <tr><th>Catatan Supervisor</th><td>{{ $approval->note }}</td></tr>
+            @endif
+        @endif
+        @if ($correction)
+            <tr><th>Persetujuan koreksi oleh</th><td>{{ $correction->decider?->name ?? 'Pengguna tidak lagi tersedia' }}</td></tr>
+            <tr><th>Waktu persetujuan koreksi</th><td>{{ $correction->decided_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+            <tr><th>Alasan koreksi</th><td>{{ $correction->request_reason }}</td></tr>
         @endif
     </table>
 </body>

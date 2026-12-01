@@ -4,7 +4,7 @@
 @section('breadcrumb', $canAccessQueue ? 'TIMBANG / ANTREAN' : 'TIMBANG / KOREKSI')
 
 @section('content')
-    <div class="internal-page-heading"><div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>{{ $canAccessQueue ? 'Antrean penimbangan' : 'Koreksi hasil timbang' }}</h1><p>Catat Tara sebelum pemuatan dan Bruto setelah pemuatan pada transaksi yang sama. Bukti wajib diunggah untuk tiap tahap.</p></div></div>
+    <div class="internal-page-heading"><div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>{{ $canAccessQueue ? 'Antrean penimbangan' : 'Koreksi hasil timbang' }}</h1><p>Catat Tara sebelum pemuatan dan Bruto setelah pemuatan pada transaksi yang sama. PDF Bukti Penimbangan dibuat otomatis setelah setiap tahap disimpan.</p></div></div>
     @if ($canAccessQueue)
         <section class="internal-panel">
             @include('petugas_timbang.weighing.queue-table', ['transactions' => $transactions])

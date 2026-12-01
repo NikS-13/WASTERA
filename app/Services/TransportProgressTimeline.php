@@ -141,7 +141,7 @@ class TransportProgressTimeline
             $this->stage(
                 5,
                 'Penimbangan Tara',
-                'Petugas Timbang mencatat berat kendaraan kosong dan bukti timbang.',
+                'Petugas Timbang mencatat berat kendaraan kosong; PDF Bukti Penimbangan dibuat otomatis.',
                 $tareRecorded ? 'completed' : ($status === TransactionStatus::AwaitingWeighing ? 'active' : ($weighing?->tare_weight !== null ? 'waiting' : 'pending')),
                 $weighing?->tare_weighed_at,
                 $weighing?->tareWeigher?->name ?? $weighing?->weigher?->name,
@@ -150,7 +150,7 @@ class TransportProgressTimeline
                         ? 'Tara: '.number_format((float) $weighing->tare_weight, 3, ',', '.').($tareRecorded ? '' : ' · waktu tahap lama tidak tersedia')
                         : 'Tara belum dicatat.',
                     'Dilakukan oleh: Petugas Timbang sebelum limbah dimuat.',
-                    'Wajib: berat kendaraan kosong, waktu timbang, dan bukti timbang Tara.',
+                    'Tahap Tara memerlukan berat kendaraan kosong dan waktu timbang. PDF Bukti Penimbangan dibuat otomatis; bukti fisik dapat dilampirkan bila diwajibkan SOP.',
                     $tareRecorded ? 'Tahap berikutnya: Petugas Operasional menandai pemuatan selesai.' : 'Tindakan berikutnya: catat Tara pada antrean penimbangan.',
                 ],
             ),
@@ -182,7 +182,7 @@ class TransportProgressTimeline
                         ? 'Netto: '.number_format((float) $weighing->net_weight, 3, ',', '.')
                         : 'Netto belum dihitung.',
                     'Dilakukan oleh: Petugas Timbang setelah pemuatan selesai.',
-                    'Wajib: berat kendaraan bermuatan, waktu timbang, dan bukti timbang Bruto.',
+                    'Tahap Bruto memerlukan berat kendaraan bermuatan dan waktu timbang. PDF Bukti Penimbangan diperbarui otomatis; bukti fisik dapat dilampirkan bila diwajibkan SOP.',
                     $grossRecorded ? 'Netto dihitung otomatis oleh sistem sebagai Bruto dikurangi Tara.' : 'Tindakan berikutnya: catat Bruto pada antrean penimbangan.',
                 ],
             ),

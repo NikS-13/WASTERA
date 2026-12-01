@@ -72,6 +72,8 @@ class WeighingController extends Controller
         Request $request,
         TransportTransaction $transaction,
         TransportWorkflow $workflow,
+        WeighingResultDocumentService $documents,
+        AuditTrail $auditTrail,
     ): RedirectResponse {
         $isTareStage = $transaction->status === TransactionStatus::AwaitingWeighing;
         $isGrossStage = $transaction->status === TransactionStatus::AwaitingGrossWeighing;
@@ -98,42 +100,40 @@ class WeighingController extends Controller
                 'max:100',
                 $ticketRule,
             ],
-            'evidence' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
         ];
         $data = $request->validate($rules);
+        $stage = $isTareStage ? 'tare' : 'gross';
+        $data['evidence_path'] = $documents->placeholderPath(
+            (int) $transaction->id,
+            (string) Str::uuid(),
+            $stage,
+        );
 
-        $file = $data['evidence'];
-        $path = $file->store((string) $transaction->id, 'transport_documents');
+        $record = DB::transaction(function () use ($workflow, $transaction, $data, $request, $isTareStage, $documents, $auditTrail, $stage): WeighingRecord {
+            $record = $isTareStage
+                ? $workflow->recordTare($transaction, $data, $request->user())
+                : $workflow->recordGross($transaction, $data, $request->user());
+            $artifact = $documents->persistSnapshot($transaction->fresh(), $record->fresh(), $stage);
 
-        if ($path === false) {
-            return back()->withErrors(['evidence' => 'Bukti timbang tidak berhasil disimpan. Silakan coba kembali.'])->withInput();
-        }
+            DB::table('weighing_records')->where('id', $record->id)->update([
+                'evidence_path' => $artifact['path'],
+                $stage.'_evidence_path' => $artifact['path'],
+            ]);
+            $auditTrail->record('weighing.result_document_generated', $record, [
+                'transaction_number' => $transaction->transaction_number,
+                'snapshot' => $stage,
+                'path' => $artifact['path'],
+                'document_version' => $artifact['document_version'],
+                'fingerprint' => $artifact['fingerprint'],
+                'pdf_sha256' => $artifact['pdf_sha256'],
+            ], actor: $request->user());
 
-        try {
-            DB::transaction(function () use ($workflow, $transaction, $data, $path, $request, $isTareStage): void {
-                $weighingData = [
-                    ...$data,
-                    'evidence_path' => $path,
-                    'evidence_original_name' => Str::limit(basename($data['evidence']->getClientOriginalName()), 255, ''),
-                    'evidence_mime_type' => (string) $data['evidence']->getMimeType(),
-                    'evidence_file_size' => $data['evidence']->getSize(),
-                ];
+            return $record->fresh();
+        });
 
-                if ($isTareStage) {
-                    $workflow->recordTare($transaction, $weighingData, $request->user());
-                } else {
-                    $workflow->recordGross($transaction, $weighingData, $request->user());
-                }
-            });
-        } catch (\Throwable $exception) {
-            Storage::disk('transport_documents')->delete($path);
-
-            throw $exception;
-        }
-
-        return redirect()->route('weighing.index')->with('status', $isTareStage
-            ? 'Hasil penimbangan Tara disimpan. Petugas Operasional perlu menandai pemuatan selesai sebelum Bruto dicatat.'
-            : 'Penimbangan Tara dan Bruto lengkap. Netto dihitung otomatis; kelengkapan administrasi menentukan status selesai.');
+        return redirect()->route('transactions.show', $transaction)->with('status', $isTareStage
+            ? 'Tara tersimpan dan PDF Bukti Penimbangan tahap Tara dibuat otomatis. Petugas Operasional perlu menandai pemuatan selesai sebelum Bruto dicatat.'
+            : 'Bruto tersimpan. Netto: '.number_format((float) $record->net_weight, 3, ',', '.').'. PDF Bukti Penimbangan diperbarui.');
     }
 
     public function requestCorrection(
@@ -286,10 +286,13 @@ class WeighingController extends Controller
         WeighingResultDocumentService $documents,
     ): Response {
         abort_unless($record->transport_transaction_id === $transaction->id, 404);
-        abort_unless($record->net_weight !== null, 404, 'Dokumen hasil timbang tersedia setelah Tara dan Bruto tercatat.');
-
-        $pdf = $documents->render($transaction, $record);
-        $filename = 'hasil-timbang-'.$transaction->transaction_number.'-v'.$record->version.'.pdf';
+        $data = $request->validate([
+            'snapshot' => ['nullable', 'string', 'regex:/\A(?:tare|gross|approval-\d+|correction-\d+)\z/'],
+            'download' => ['sometimes', 'boolean'],
+        ]);
+        $pdf = $documents->render($transaction, $record, $data['snapshot'] ?? null);
+        $snapshotSuffix = isset($data['snapshot']) ? '-'.$data['snapshot'] : '';
+        $filename = 'hasil-timbang-'.$transaction->transaction_number.'-v'.$record->version.$snapshotSuffix.'.pdf';
         $disposition = $request->boolean('download') ? 'attachment' : 'inline';
 
         return response($pdf, 200, [

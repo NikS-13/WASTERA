@@ -283,14 +283,14 @@
                             @php($tareEvidenceVersions = $record->evidenceVersions->where('stage', 'tare')->sortBy('version'))
                             @php($grossEvidenceVersions = $record->evidenceVersions->where('stage', 'gross')->sortBy('version'))
                             @if (auth()->user()->hasPermission('documents.download'))
-                                @if ($record->tare_evidence_path && ! $tareEvidenceVersions->contains('storage_path', $record->tare_evidence_path))
+                                @if ($record->tare_evidence_path && ! str_starts_with($record->tare_evidence_path, 'generated-weighing/') && ! $tareEvidenceVersions->contains('storage_path', $record->tare_evidence_path))
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'tare', 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat bukti Tara awal</a>
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'tare']) }}">Unduh bukti Tara awal</a>
-                                @elseif ($record->evidence_path && ! $record->gross_evidence_path && $tareEvidenceVersions->isEmpty())
+                                @elseif ($record->evidence_path && ! str_starts_with($record->evidence_path, 'generated-weighing/') && ! $record->gross_evidence_path && $tareEvidenceVersions->isEmpty())
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat bukti timbang</a>
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', [$transaction, $record]) }}">Unduh bukti timbang</a>
                                 @endif
-                                @if ($record->gross_evidence_path && ! $grossEvidenceVersions->contains('storage_path', $record->gross_evidence_path))
+                                @if ($record->gross_evidence_path && ! str_starts_with($record->gross_evidence_path, 'generated-weighing/') && ! $grossEvidenceVersions->contains('storage_path', $record->gross_evidence_path))
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'gross', 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat bukti Bruto awal</a>
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'gross']) }}">Unduh bukti Bruto awal</a>
                                 @endif
@@ -335,10 +335,23 @@
                                     @endif
                                 @endforeach
                             @endif
-                            @if ($record->net_weight !== null)
+                            @if ($record->tare_weight !== null)
                                 <div class="internal-evidence-history">
                                     <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record]) }}" target="_blank" rel="noopener">Lihat hasil timbang PDF</a>
-                                    <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'download' => 1]) }}">Unduh hasil timbang PDF</a>
+                                    <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'download' => 1]) }}">Unduh PDF Bukti Penimbangan</a>
+                                    <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'tare']) }}" target="_blank" rel="noopener">Lihat / cetak PDF Tara</a>
+                                    @if ($record->net_weight !== null)
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'gross']) }}" target="_blank" rel="noopener">Lihat / cetak PDF Tara, Bruto, dan Netto</a>
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'gross', 'download' => 1]) }}">Unduh PDF Tara, Bruto, dan Netto</a>
+                                    @endif
+                                    @foreach ($transaction->approvals->where('weighing_record_id', $record->id)->sortBy('id') as $approval)
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'approval-'.$approval->id]) }}" target="_blank" rel="noopener">Lihat / cetak PDF keputusan Supervisor · {{ $approval->decision->value }}</a>
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'approval-'.$approval->id, 'download' => 1]) }}">Unduh PDF keputusan Supervisor · {{ $approval->decision->value }}</a>
+                                    @endforeach
+                                    @foreach ($transaction->correctionRequests->where('weighing_record_id', $record->id)->where('status', 'approved')->sortBy('id') as $correction)
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'correction-'.$correction->id]) }}" target="_blank" rel="noopener">Lihat / cetak PDF persetujuan koreksi</a>
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'snapshot' => 'correction-'.$correction->id, 'download' => 1]) }}">Unduh PDF persetujuan koreksi</a>
+                                    @endforeach
                                 </div>
                             @endif
                         </td>

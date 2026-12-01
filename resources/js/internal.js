@@ -854,7 +854,7 @@ if (qrScannerPanel instanceof HTMLElement) {
                 }
                 const stageMessage = scanResult?.querySelector('[data-stage-message]');
                 if (stageMessage instanceof HTMLElement) {
-                    stageMessage.textContent = 'Tahap berikutnya adalah penimbangan Tara. Berat dan bukti timbang tetap harus diinput petugas.';
+                    stageMessage.textContent = 'Tahap berikutnya adalah penimbangan Tara. Petugas mencatat berat dan waktu; PDF Bukti Penimbangan dibuat otomatis.';
                     stageMessage.hidden = false;
                 }
             } catch (error) {

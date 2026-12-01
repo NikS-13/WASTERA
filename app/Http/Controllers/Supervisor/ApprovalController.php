@@ -6,10 +6,14 @@ use App\Enums\ApprovalDecision;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\TransportTransaction;
+use App\Models\WeighingRecord;
 use App\Models\WeighingCorrectionRequest;
+use App\Services\AuditTrail;
+use App\Services\WeighingResultDocumentService;
 use App\Services\TransportWorkflow;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -39,6 +43,8 @@ class ApprovalController extends Controller
         Request $request,
         TransportTransaction $transaction,
         TransportWorkflow $workflow,
+        WeighingResultDocumentService $documents,
+        AuditTrail $auditTrail,
     ): RedirectResponse {
         $data = $request->validate([
             'decision' => ['required', Rule::in(array_map(
@@ -54,12 +60,30 @@ class ApprovalController extends Controller
         };
         abort_unless($request->user()->hasPermission($permission), 403);
 
-        $workflow->decideApproval(
-            $transaction,
-            ApprovalDecision::from($data['decision']),
-            isset($data['note']) ? trim($data['note']) : null,
-            $request->user(),
-        );
+        DB::transaction(function () use ($workflow, $transaction, $data, $request, $documents, $auditTrail): void {
+            $approval = $workflow->decideApproval(
+                $transaction,
+                ApprovalDecision::from($data['decision']),
+                isset($data['note']) ? trim($data['note']) : null,
+                $request->user(),
+            );
+            $record = WeighingRecord::findOrFail($approval->weighing_record_id);
+            $snapshot = 'approval-'.$approval->id;
+            $artifact = $documents->persistSnapshot(
+                $transaction->fresh(),
+                $record,
+                $snapshot,
+                $approval,
+            );
+            $auditTrail->record('weighing.result_document_generated', $record, [
+                'transaction_number' => $transaction->transaction_number,
+                'snapshot' => $snapshot,
+                'path' => $artifact['path'],
+                'document_version' => $artifact['document_version'],
+                'fingerprint' => $artifact['fingerprint'],
+                'pdf_sha256' => $artifact['pdf_sha256'],
+            ], actor: $request->user());
+        });
 
         return redirect()->route('supervisor.approvals.index')->with('status', 'Keputusan Supervisor dan nilai rekonsiliasi berhasil dicatat.');
     }
@@ -68,6 +92,8 @@ class ApprovalController extends Controller
         Request $request,
         WeighingCorrectionRequest $correction,
         TransportWorkflow $workflow,
+        WeighingResultDocumentService $documents,
+        AuditTrail $auditTrail,
     ): RedirectResponse {
         $data = $request->validate([
             'decision' => ['required', 'in:approved,rejected'],
@@ -78,12 +104,37 @@ class ApprovalController extends Controller
             403,
         );
 
-        $workflow->decideWeighingCorrection(
-            $correction,
-            $data['decision'] === 'approved',
-            trim($data['note']),
-            $request->user(),
-        );
+        DB::transaction(function () use ($workflow, $correction, $data, $request, $documents, $auditTrail): void {
+            $workflow->decideWeighingCorrection(
+                $correction,
+                $data['decision'] === 'approved',
+                trim($data['note']),
+                $request->user(),
+            );
+
+            if ($data['decision'] !== 'approved') {
+                return;
+            }
+
+            $correction = $correction->fresh();
+            $transaction = TransportTransaction::findOrFail($correction->transport_transaction_id);
+            $record = WeighingRecord::findOrFail($correction->weighing_record_id);
+            $snapshot = 'correction-'.$correction->id;
+            $artifact = $documents->persistSnapshot(
+                $transaction,
+                $record,
+                $snapshot,
+                correction: $correction,
+            );
+            $auditTrail->record('weighing.result_document_generated', $record, [
+                'transaction_number' => $transaction->transaction_number,
+                'snapshot' => $snapshot,
+                'path' => $artifact['path'],
+                'document_version' => $artifact['document_version'],
+                'fingerprint' => $artifact['fingerprint'],
+                'pdf_sha256' => $artifact['pdf_sha256'],
+            ], actor: $request->user());
+        });
 
         return redirect()->route('supervisor.approvals.index')->with('status', 'Keputusan permintaan koreksi berhasil dicatat.');
     }
