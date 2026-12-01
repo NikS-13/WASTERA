@@ -28,6 +28,7 @@ use App\Services\TransportWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\MessageBag;
 use Illuminate\Support\ViewErrorBag;
@@ -35,6 +36,7 @@ use Illuminate\Validation\ValidationException;
 use Mockery;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 class TransportWorkflowTest extends TestCase
@@ -181,6 +183,42 @@ class TransportWorkflowTest extends TestCase
                 $expectedPayload,
                 app(TransportQrCodeService::class)->payload($transaction, $documentType),
             );
+        }
+    }
+
+    public function test_generated_transport_qr_svgs_decode_with_the_installed_scanner_library(): void
+    {
+        [, , , $transaction] = $this->createWorkflowFixture();
+        $qrCodeService = app(TransportQrCodeService::class);
+        $documentTypes = ['iml', 'surat-jalan', 'iml'];
+        $temporaryDirectory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'wastera-qr-decode-'.bin2hex(random_bytes(6));
+        File::makeDirectory($temporaryDirectory, 0755, true);
+
+        try {
+            $svgPaths = [];
+            foreach ($documentTypes as $index => $documentType) {
+                $svgPath = $temporaryDirectory.DIRECTORY_SEPARATOR.$index.'.svg';
+                file_put_contents($svgPath, $qrCodeService->svg($transaction, $documentType));
+                $svgPaths[] = $svgPath;
+            }
+
+            $process = new Process([
+                'node',
+                base_path('tests/Support/decode-transport-qr.cjs'),
+                base_path('node_modules/html5-qrcode/third_party/zxing-js.umd.js'),
+                ...$svgPaths,
+            ], base_path());
+            $process->setTimeout(120);
+            $process->run();
+
+            $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
+            $expectedPayloads = array_map(
+                fn (string $documentType): string => $qrCodeService->payload($transaction, $documentType),
+                $documentTypes,
+            );
+            $this->assertSame($expectedPayloads, json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR));
+        } finally {
+            File::deleteDirectory($temporaryDirectory);
         }
     }
 

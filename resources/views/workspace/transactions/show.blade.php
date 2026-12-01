@@ -49,7 +49,7 @@
         <section class="internal-panel internal-section-gap internal-qr-panel">
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">IDENTIFIKASI TRANSAKSI</span><h2>QR Code IML</h2></div></div>
             <div class="internal-qr-layout">
-                <img src="{{ $qrCodeDataUri }}" alt="QR Code untuk transaksi {{ $transaction->transaction_number }}" width="180" height="180">
+                <img src="{{ $qrCodeDataUri }}" alt="QR Code untuk transaksi {{ $transaction->transaction_number }}" width="240" height="240">
                 <div>
                     <p class="internal-field-help">QR pada setiap PDF membuka verifikasi publik dokumen ini. Pemindaian internal tetap dilakukan melalui pemindai WASTERA.</p>
                     <div class="internal-action-toolbar">

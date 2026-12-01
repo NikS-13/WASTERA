@@ -755,8 +755,8 @@
     .digital-education-modal .internal-modal-actions { align-items: stretch; flex-direction: column; }
     .internal-filter-form { grid-template-columns: 1fr; }
 }
-.internal-qr-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 20px; }
-.internal-qr-layout > img { width: 180px; height: 180px; padding: 8px; background: #fff; border: 1px solid #e0e9dd; border-radius: 8px; }
+.internal-qr-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: center; gap: 20px; }
+.internal-qr-layout > img { width: 240px; height: 240px; padding: 8px; background: #fff; border: 1px solid #e0e9dd; border-radius: 8px; }
 .internal-qr-scan-panel [hidden] { display: none !important; }
 .internal-qr-camera-frame { position: relative; width: min(100%, 560px); min-height: 260px; overflow: hidden; margin: 0 auto; background: #14251b; border: 1px solid #dce6d9; border-radius: 10px; }
 #qr-reader { width: 100%; min-height: 260px; }

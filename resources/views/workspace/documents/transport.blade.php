@@ -14,7 +14,7 @@
         .grid th, .grid td { border: 1px solid #dce6d9; padding: 8px; text-align: left; vertical-align: top; }
         .grid th { width: 32%; color: #526a56; background: #f3f7f1; }
         .qr { margin-top: 20px; text-align: center; }
-        .qr img { width: 150px; height: 150px; }
+        .qr img { width: 220px; height: 220px; }
         .qr p { color: #68796b; font-size: 9px; }
         .footer { margin-top: 24px; color: #68796b; font-size: 9px; }
     </style>

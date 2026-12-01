@@ -550,6 +550,7 @@ if (qrScannerPanel instanceof HTMLElement) {
     const lookupForm = qrScannerPanel.querySelector('[data-qr-lookup]');
     const cameraToggle = qrScannerPanel.querySelector('[data-camera-toggle]');
     const cameraStatus = qrScannerPanel.querySelector('[data-camera-status]');
+    const cameraGuide = qrScannerPanel.querySelector('.internal-qr-camera-guide');
     const scanError = qrScannerPanel.querySelector('[data-scan-error]');
     const scanResult = qrScannerPanel.querySelector('[data-scan-result]');
     const arrivalButton = qrScannerPanel.querySelector('[data-arrival-button]');
@@ -567,6 +568,7 @@ if (qrScannerPanel instanceof HTMLElement) {
     let scanner = null;
     let cameraIsRunning = false;
     let lookupIsRunning = false;
+    let lastDecodeHintAt = 0;
 
     const showScanError = (message) => {
         if (scanError instanceof HTMLElement) {
@@ -582,7 +584,7 @@ if (qrScannerPanel instanceof HTMLElement) {
         }
     };
 
-    const stopCamera = async () => {
+    const stopCamera = async (statusMessage = 'Kamera dimatikan.') => {
         if (!cameraIsRunning || !scanner) {
             return;
         }
@@ -595,7 +597,7 @@ if (qrScannerPanel instanceof HTMLElement) {
                 cameraToggle.setAttribute('aria-pressed', 'false');
             }
             if (cameraStatus instanceof HTMLElement) {
-                cameraStatus.textContent = 'Kamera dimatikan.';
+                cameraStatus.textContent = statusMessage;
             }
         } catch (error) {
             console.error('Unable to stop the QR scanner camera.', error);
@@ -748,22 +750,47 @@ if (qrScannerPanel instanceof HTMLElement) {
                     scanner = new Html5Qrcode('qr-reader', {
                         formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
                         verbose: false,
+                        experimentalFeatures: {
+                            useBarCodeDetectorIfSupported: false,
+                        },
                     });
                 }
                 await scanner.start(
                     { facingMode: 'environment' },
-                    { fps: 10, qrbox: { width: 240, height: 240 } },
+                    {
+                        fps: 10,
+                        qrbox: (viewfinderWidth, viewfinderHeight) => {
+                            const size = Math.floor(Math.min(viewfinderWidth, viewfinderHeight, 320));
+                            if (cameraGuide instanceof HTMLElement) {
+                                cameraGuide.style.width = `${size}px`;
+                            }
+
+                            return { width: size, height: size };
+                        },
+                        videoConstraints: {
+                            facingMode: 'environment',
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 },
+                        },
+                    },
                     (decodedText) => {
                         if (lookupIsRunning || !(codeInput instanceof HTMLInputElement)) {
                             return;
                         }
 
                         codeInput.value = decodedText;
-                        cameraStatus.textContent = 'QR berhasil terbaca. Memeriksa transaksi…';
-                        void stopCamera();
+                        void stopCamera('QR berhasil terbaca. Memeriksa transaksi…');
                         void resolveCode(decodedText);
                     },
-                    () => {},
+                    () => {
+                        const now = Date.now();
+                        if (now - lastDecodeHintAt < 5000 || lookupIsRunning) {
+                            return;
+                        }
+
+                        lastDecodeHintAt = now;
+                        cameraStatus.textContent = 'QR belum terbaca. Pastikan seluruh kode terlihat, tidak silau, dan dekatkan kamera.';
+                    },
                 );
                 cameraIsRunning = true;
                 cameraToggle.textContent = 'Matikan kamera';
