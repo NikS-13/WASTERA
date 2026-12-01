@@ -26,7 +26,15 @@ class BindTabAuthenticationContext
         }
 
         if ($area === 'public' && ! in_array($routeName, ['guest.login', 'login.store'], true)) {
-            $context = null;
+            $isContextAwareDocumentRoute = in_array($routeName, [
+                'documents.public-verification',
+                'documents.public-iml-download',
+            ], true);
+            $hasWorkspaceContext = is_string($context) && str_starts_with($context, 'w');
+
+            if (! $isContextAwareDocumentRoute || ! $hasWorkspaceContext) {
+                $context = null;
+            }
         }
 
         if ($context === null && $isLoginPage && $request->isMethod('GET')) {

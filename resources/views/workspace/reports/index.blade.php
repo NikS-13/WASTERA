@@ -4,7 +4,7 @@
 @section('breadcrumb', 'LAPORAN / REKAPITULASI')
 
 @section('content')
-    <div class="internal-page-heading"><div><span class="internal-eyebrow">LAPORAN OPERASIONAL</span><h1>Rekapitulasi</h1><p>Ringkasan tonase dihitung dari transaksi selesai pada alur baru serta transaksi disetujui pada alur historis. Satuan berat mengikuti satuan input tanpa konversi.</p></div><div class="internal-action-toolbar">@if (auth()->user()->hasPermission('reports.export'))<a class="internal-button internal-button-secondary" href="{{ route('reports.export', request()->query()) }}">Ekspor CSV</a>@endif @if (auth()->user()->hasPermission('invoices.reports'))<a class="internal-button" href="{{ route('reports.invoices.index') }}">Biaya &amp; invoice</a>@endif</div></div>
+    <div class="internal-page-heading"><div><span class="internal-eyebrow">LAPORAN OPERASIONAL</span><h1>Rekapitulasi</h1><p>Rekap tonase final hanya mencakup transaksi yang telah disetujui Supervisor dan memiliki Netto lengkap. Satuan berat mengikuti satuan input tanpa konversi.</p></div><div class="internal-action-toolbar">@if (auth()->user()->hasPermission('reports.export'))<a class="internal-button internal-button-secondary" href="{{ route('reports.export', request()->query()) }}">Ekspor CSV</a>@endif @if (auth()->user()->hasPermission('invoices.reports'))<a class="internal-button" href="{{ route('reports.invoices.index') }}">Biaya &amp; invoice</a>@endif</div></div>
     <section class="internal-panel">
         <form class="internal-filter internal-filter-wide" method="GET" action="{{ route('reports.index') }}">
             <label class="sr-only" for="report-from">Dari tanggal</label><input id="report-from" name="from" type="date" value="{{ $filters['from'] ?? '' }}">
@@ -17,13 +17,13 @@
         </form>
     </section>
     <section class="internal-tonnage-summary internal-section-gap">
-        <article><span>Total pengangkutan selesai / disetujui historis</span><strong>{{ number_format($reportableTransactionCount) }}</strong><small>Transaksi dengan penimbangan Netto lengkap</small></article>
+        <article><span>Total pengangkutan disetujui Supervisor</span><strong>{{ number_format($reportableTransactionCount) }}</strong><small>Transaksi dengan penimbangan Netto lengkap</small></article>
         @foreach (['B3', 'Non-B3'] as $category)
             @php($row = $summary->get($category))
-            <article><span>Tonase aktual {{ $category }} · transaksi selesai / disetujui historis</span><strong>{{ number_format((float) ($row->actual_tonnage ?? 0), 3, ',', '.') }}</strong><small>Tonase dokumen {{ number_format((float) ($row->document_tonnage ?? 0), 3, ',', '.') }} · Selisih {{ number_format((float) ($row->tonnage_difference ?? 0), 3, ',', '.') }}</small></article>
+            <article><span>Tonase aktual {{ $category }} · transaksi disetujui Supervisor</span><strong>{{ number_format((float) ($row->actual_tonnage ?? 0), 3, ',', '.') }}</strong><small>Tonase dokumen {{ number_format((float) ($row->document_tonnage ?? 0), 3, ',', '.') }} · Selisih {{ number_format((float) ($row->tonnage_difference ?? 0), 3, ',', '.') }}</small></article>
         @endforeach
         <article><span>Transaksi dengan selisih tonase</span><strong>{{ number_format($transactionsWithDifference) }}</strong><small>Netto aktual berbeda dari tonase dokumen; belum menerapkan ambang toleransi.</small></article>
-        <p>Transaksi alur baru baru masuk rekap setelah selesai; transaksi dengan status persetujuan lama tetap dipertahankan dalam rekap historis.</p>
+        <p>Transaksi yang berstatus selesai tetapi belum disetujui Supervisor tidak masuk dalam rekap tonase final.</p>
     </section>
     <section class="internal-panel internal-section-gap">
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">PERFORMA VENDOR</span><h2>Biaya dan ketepatan kedatangan</h2></div></div>

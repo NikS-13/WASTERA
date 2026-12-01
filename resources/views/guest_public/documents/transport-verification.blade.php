@@ -3,7 +3,7 @@
 @section('title', 'Verifikasi Dokumen Pengangkutan')
 
 @section('content')
-    <section class="section section-soft">
+    <section class="section section-soft transport-verification">
         <div class="container">
             <div class="section-heading">
                 <div>
@@ -13,7 +13,7 @@
                 </div>
             </div>
 
-            <article class="education-card">
+            <article class="education-card transport-verification-card">
                 @if ($isValid && $transaction)
                     <span class="category-pill pill-green">DOKUMEN VALID</span>
                     <h2>Dokumen terdaftar di WASTERA</h2>
@@ -24,6 +24,8 @@
                         <dd>{{ $transaction->transaction_number }}</dd>
                         <dt>Nomor IML resmi</dt>
                         <dd>{{ $transaction->iml_number }}</dd>
+                        <dt>Vendor</dt>
+                        <dd>{{ $transaction->vendor->name }}</dd>
                         <dt>Tanggal pengangkutan</dt>
                         <dd>{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i') }} WIB</dd>
                         <dt>Jenis limbah</dt>
@@ -37,7 +39,13 @@
                         <dt>Status tahapan</dt>
                         <dd>{{ $transaction->status->label() }}</dd>
                     </dl>
-                    <p>Keaslian dokumen dapat diperiksa melalui QR Code resmi WASTERA. Halaman ini tidak mengubah status transaksi.</p>
+                    <p>Halaman verifikasi hanya menampilkan informasi pengangkutan yang dapat dibagikan dan tidak mengubah status transaksi.</p>
+                    @if ($documentType === 'IML')
+                        <div class="transport-verification-actions" aria-label="Tindakan IML">
+                            <button class="internal-button" type="button" data-print-page>Cetak IML</button>
+                            <a class="internal-button internal-button-secondary" href="{{ route('documents.public-iml-download', ['token' => request()->route('token')]) }}">Unduh PDF</a>
+                        </div>
+                    @endif
                 @else
                     <span class="category-pill pill-amber">DOKUMEN TIDAK VALID</span>
                     <h2>Verifikasi tidak dapat dilakukan</h2>

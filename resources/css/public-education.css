@@ -18,6 +18,35 @@
     box-shadow: 0 15px 40px rgba(34, 58, 38, .045);
 }
 .education-card { position: relative; min-height: 250px; }
+.transport-verification-card { min-height: 0; }
+.transport-verification-card h2 { margin: 15px 0 18px; color: #203d34; font-size: 22px; }
+.transport-verification-card dl { display: grid; grid-template-columns: minmax(140px, .7fr) minmax(0, 1.3fr); margin: 22px 0; border-top: 1px solid #e4e9e1; }
+.transport-verification-card dt,
+.transport-verification-card dd { margin: 0; padding: 11px 8px; border-bottom: 1px solid #e4e9e1; font-size: 13px; line-height: 1.55; }
+.transport-verification-card dt { color: #68756c; font-weight: 700; }
+.transport-verification-card dd { color: #17241d; }
+.transport-verification-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.transport-verification-page .site-header { position: static; }
+
+@media (max-width: 560px) {
+    .transport-verification-card { padding: 19px; }
+    .transport-verification-card dl { grid-template-columns: 1fr; }
+    .transport-verification-card dt { padding-bottom: 2px; border-bottom: 0; }
+    .transport-verification-card dd { padding-top: 3px; }
+    .transport-verification-actions > * { flex: 1 1 140px; justify-content: center; text-align: center; }
+}
+
+@media print {
+    .transport-verification-page .site-header,
+    .transport-verification-page .site-footer,
+    .transport-verification-page .skip-link,
+    .transport-verification-actions { display: none !important; }
+    .transport-verification-page,
+    .transport-verification-page .section { background: #fff !important; }
+    .transport-verification-page .transport-verification { padding: 0 !important; }
+    .transport-verification-page .container { width: 100%; }
+    .transport-verification-card { min-height: 0; padding: 0; border: 0; box-shadow: none; }
+}
 .education-card h3, .hazard-card h3 { margin: 15px 0 10px; font-size: 21px; letter-spacing: -.03em; }
 .education-card p, .hazard-card p { color: #69766d; font-size: 14px; line-height: 1.8; }
 .education-card .link-arrow { margin-top: 10px; }

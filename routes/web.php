@@ -42,10 +42,15 @@ use Illuminate\Support\Facades\Route;
 Route::get('/sitemap.xml', [SitemapController::class, '__invoke'])
     ->name('sitemap.xml');
 
+Route::get('/verifikasi/dokumen/{token}/iml/pdf', [TransportDocumentVerificationController::class, 'downloadIml'])
+    ->where('token', '[a-f0-9]{64}')
+    ->middleware(['tab.auth:public', 'throttle:30,1'])
+    ->name('documents.public-iml-download');
+
 Route::get('/verifikasi/dokumen/{token}/{type}', TransportDocumentVerificationController::class)
     ->where('token', '[a-f0-9]{64}')
     ->whereIn('type', ['iml', 'surat-jalan'])
-    ->middleware('throttle:60,1')
+    ->middleware(['tab.auth:public', 'throttle:60,1'])
     ->name('documents.public-verification');
 
 Route::post('/webhooks/xendit/payouts', [XenditPayoutController::class, 'webhook'])
@@ -176,11 +181,12 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
         ->middleware('permission:any,transactions.view,weighing.access,weighing.record')
         ->name('transactions.show');
     Route::middleware('permission:documents.download')->group(function (): void {
-        Route::get('/transactions/{transaction}/qr.svg', [TransportQrController::class, 'image'])
-            ->name('transactions.qr.image');
         Route::get('/transactions/{transaction}/documents/generated/{type}', [TransportQrController::class, 'document'])
             ->whereIn('type', ['iml', 'surat-jalan'])
             ->name('transactions.documents.generated');
+        Route::get('/transactions/{transaction}/documents/generated/{type}/download', [TransportQrController::class, 'download'])
+            ->whereIn('type', ['iml', 'surat-jalan'])
+            ->name('transactions.documents.generated.download');
     });
     Route::post('/transactions/{transaction}/documents/generated/{type}/regenerate', [TransportTransactionController::class, 'regenerateDocument'])
         ->whereIn('type', ['iml', 'surat-jalan'])
@@ -268,6 +274,9 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
     Route::get('/transactions/{transaction}/weighing/{record}/evidence-versions/{evidence}', [WeighingController::class, 'evidenceVersion'])
         ->middleware('permission:documents.download')
         ->name('weighing.evidence.version');
+    Route::get('/transactions/{transaction}/weighing/{record}/result.pdf', [WeighingController::class, 'resultDocument'])
+        ->middleware('permission:any,transactions.view,weighing.access,weighing.record')
+        ->name('weighing.result-document');
 
     Route::get('/reports', [ReportController::class, 'index'])
         ->middleware('permission:reports.view')

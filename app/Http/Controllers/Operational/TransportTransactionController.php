@@ -13,7 +13,6 @@ use App\Models\WasteType;
 use App\Services\ImlNumberRegistry;
 use App\Services\GeneratedTransportDocumentService;
 use App\Services\TransportProgressTimeline;
-use App\Services\TransportQrCodeService;
 use App\Services\TransportWorkflow;
 use App\Services\XenditPayoutGateway;
 use Closure;
@@ -117,7 +116,6 @@ class TransportTransactionController extends Controller
         TransportTransaction $transaction,
         TransportProgressTimeline $timeline,
         XenditPayoutGateway $payoutGateway,
-        TransportQrCodeService $qrCodeService,
         GeneratedTransportDocumentService $generatedDocuments,
     ): View {
         $transaction->load([
@@ -169,9 +167,6 @@ class TransportTransactionController extends Controller
             'progressTimeline' => $timeline->for($transaction),
             'scheduleHistory' => $scheduleHistory,
             'vendorBankOptions' => $payoutGateway->indonesiaBankOptions(),
-            'qrCodeDataUri' => $request->user()->hasPermission('documents.download')
-                ? $qrCodeService->dataUri($transaction, 'iml')
-                : null,
             'generatedDocuments' => [
                 'iml' => $generatedDocuments->exists($transaction, 'iml'),
                 'surat-jalan' => $generatedDocuments->exists($transaction, 'surat-jalan'),

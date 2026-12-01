@@ -6,6 +6,7 @@
 @section('content')
     <div class="internal-page-heading"><div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>{{ $isTareStage ? 'Penimbangan pertama · Tara' : 'Penimbangan kedua · Bruto' }}</h1><p>{{ $transaction->transaction_number }} · {{ $transaction->vendor->name }} · {{ $transaction->vehicle->plate_number }}</p></div><a class="internal-button internal-button-secondary" href="{{ route('weighing.index') }}">Kembali ke antrean timbang</a></div>
     <section class="internal-panel internal-form-panel">
+        <div class="internal-alert is-warning"><strong>Input berat masih manual.</strong> WASTERA belum terhubung langsung ke alat timbang. QR hanya memilih transaksi; masukkan angka dan waktu dari alat timbang, lalu lampirkan bukti timbang.</div>
         @if ($isTareStage)
             <div class="internal-reconciliation-note"><strong>Catat Tara sebelum pemuatan</strong><span>Catat berat kendaraan kosong dan waktu timbang. Setelah pemuatan ditandai selesai oleh Petugas Operasional, kendaraan kembali untuk penimbangan Bruto pada transaksi yang sama.</span></div>
             @if ($transaction->currentWeighing)

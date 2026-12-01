@@ -34,7 +34,7 @@ class ReportController extends Controller
             ->orderByDesc('transport_transactions.scheduled_at')
             ->paginate(25)
             ->withQueryString();
-        $transactionsWithDifference = (clone $this->transactionQuery($filters))
+        $transactionsWithDifference = (clone $this->reportableTonnageQuery($filters))
             ->whereNotNull('transport_transactions.document_tonnage')
             ->whereNotNull('weighing_records.net_weight')
             ->whereColumn('weighing_records.net_weight', '<>', 'transport_transactions.document_tonnage')
@@ -270,10 +270,7 @@ class ReportController extends Controller
                 $join->on('weighing_records.transport_transaction_id', '=', 'transport_transactions.id')
                     ->where('weighing_records.status', '=', 'current');
             })
-            ->whereIn('transport_transactions.status', [
-                TransactionStatus::Approved->value,
-                TransactionStatus::Completed->value,
-            ])
+            ->where('transport_transactions.status', TransactionStatus::Approved->value)
             ->whereNotNull('weighing_records.net_weight')
             ->when($filters['from'] ?? null, fn (Builder $query, string $date) => $query->where(
                 'transport_transactions.scheduled_at',

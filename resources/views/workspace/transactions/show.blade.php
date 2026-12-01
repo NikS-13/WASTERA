@@ -46,32 +46,31 @@
     </section>
 
     @if (auth()->user()->hasPermission('documents.download'))
-        <section class="internal-panel internal-section-gap internal-qr-panel">
-            <div class="internal-panel-heading"><div><span class="internal-eyebrow">IDENTIFIKASI TRANSAKSI</span><h2>QR Code IML</h2></div></div>
-            <div class="internal-qr-layout">
-                <img src="{{ $qrCodeDataUri }}" alt="QR Code untuk transaksi {{ $transaction->transaction_number }}" width="240" height="240">
-                <div>
-                    <p class="internal-field-help">QR pada setiap PDF membuka verifikasi publik dokumen ini. Pemindaian internal tetap dilakukan melalui pemindai WASTERA.</p>
-                    <div class="internal-action-toolbar">
-                        <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'iml'], false) }}" target="_blank" rel="noopener">Buka PDF IML</a>
-                        <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Buka PDF Surat Jalan</a>
-                        @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['iml'])
-                            <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'iml']) }}">
-                                @csrf
-                                <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF IML</button>
-                            </form>
-                        @endif
-                        @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['surat-jalan'])
-                            <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'surat-jalan']) }}">
-                                @csrf
-                                <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF Surat Jalan</button>
-                            </form>
-                        @endif
-                        @if (auth()->user()->hasPermission('weighing.access') || auth()->user()->hasPermission('weighing.record') || auth()->user()->hasPermission('transport.submit'))
-                            <a class="internal-button" href="{{ route('qr-scan.index', [], false) }}">Buka pemindai QR</a>
-                        @endif
-                    </div>
-                </div>
+        <section class="internal-panel internal-section-gap">
+            <div class="internal-panel-heading"><div><span class="internal-eyebrow">DOKUMEN OTOMATIS</span><h2>IML dan Surat Jalan</h2></div></div>
+            <p class="internal-field-help">QR transaksi hanya dicetak pada PDF IML. Surat Jalan dibuat otomatis tanpa QR terpisah.</p>
+            <div class="internal-action-toolbar">
+                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'iml'], false) }}" target="_blank" rel="noopener">Lihat IML</a>
+                <a class="internal-button internal-button-secondary" href="{{ route('documents.public-verification', ['token' => $transaction->qr_token, 'type' => 'iml']) }}" target="_blank" rel="noopener">Cetak IML</a>
+                <a class="internal-button internal-button-secondary" href="{{ route('documents.public-iml-download', ['token' => $transaction->qr_token]) }}">Unduh IML</a>
+                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Lihat Surat Jalan</a>
+                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Cetak Surat Jalan</a>
+                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated.download', [$transaction, 'surat-jalan'], false) }}">Unduh Surat Jalan</a>
+                @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['iml'])
+                    <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'iml']) }}">
+                        @csrf
+                        <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF IML</button>
+                    </form>
+                @endif
+                @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['surat-jalan'])
+                    <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'surat-jalan']) }}">
+                        @csrf
+                        <button class="internal-button internal-button-secondary" type="submit">Buat ulang PDF Surat Jalan</button>
+                    </form>
+                @endif
+                @if (auth()->user()->hasPermission('weighing.access') || auth()->user()->hasPermission('weighing.record') || auth()->user()->hasPermission('transport.submit'))
+                    <a class="internal-button" href="{{ route('qr-scan.index', [], false) }}">Buka pemindai QR</a>
+                @endif
             </div>
         </section>
     @endif
@@ -270,7 +269,7 @@
         </div>
         <p class="internal-field-help">Satuan berat belum ditetapkan dan perlu dikonfirmasi. Catatan lama tidak memiliki waktu timbang per tahap.</p>
         <div class="internal-table-wrap"><table class="internal-table">
-            <thead><tr><th>Tara</th><th>Waktu Tara</th><th>Bruto</th><th>Waktu Bruto</th><th>Netto</th><th>Petugas timbang</th><th>Bukti timbang</th><th>Status</th></tr></thead>
+            <thead><tr><th>Tara</th><th>Waktu Tara</th><th>Bruto</th><th>Waktu Bruto</th><th>Netto</th><th>Petugas timbang</th><th>Bukti timbang dan laporan</th><th>Status</th></tr></thead>
             <tbody>
                 @forelse ($transaction->weighingRecords->sortByDesc('version') as $record)
                     <tr>
@@ -335,6 +334,12 @@
                                         </dialog>
                                     @endif
                                 @endforeach
+                            @endif
+                            @if ($record->net_weight !== null)
+                                <div class="internal-evidence-history">
+                                    <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record]) }}" target="_blank" rel="noopener">Lihat hasil timbang PDF</a>
+                                    <a class="internal-table-link" href="{{ route('weighing.result-document', [$transaction, $record, 'download' => 1]) }}">Unduh hasil timbang PDF</a>
+                                </div>
                             @endif
                         </td>
                         <td data-label="Status"><span class="internal-status-pill">{{ $record->status === \App\Enums\WeighingRecordStatus::Current ? ($record->net_weight === null ? 'Menunggu Bruto' : 'Aktif') : 'Riwayat' }}</span></td>

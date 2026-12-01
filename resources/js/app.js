@@ -3,6 +3,15 @@ import '../css/public-education.css';
 import './user-guide.js';
 import './public-education.js';
 
+document.addEventListener('click', (event) => {
+    const printButton = event.target.closest('[data-print-page]');
+
+    if (printButton) {
+        event.preventDefault();
+        window.print();
+    }
+});
+
 const tabAuthContextKey = 'wastera.tab-auth-context';
 const tabAuthContextMeta = document.querySelector('meta[name="tab-auth-context"]')?.content;
 let tabAuthContext = null;

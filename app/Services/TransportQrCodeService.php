@@ -23,14 +23,9 @@ class TransportQrCodeService
             .$transaction->qr_token.'/'.$documentType;
     }
 
-    public function svg(TransportTransaction $transaction, string $documentType = 'iml'): string
+    public function dataUri(TransportTransaction $transaction): string
     {
-        return (new SvgWriter)->write($this->qrCode($transaction, $documentType))->getString();
-    }
-
-    public function dataUri(TransportTransaction $transaction, string $documentType = 'iml'): string
-    {
-        return (new SvgWriter)->write($this->qrCode($transaction, $documentType))->getDataUri();
+        return (new SvgWriter)->write($this->qrCode($transaction))->getDataUri();
     }
 
     public function documentPdf(TransportTransaction $transaction, string $documentType): string
@@ -46,14 +41,14 @@ class TransportQrCodeService
                 'destination',
             ]),
             'documentType' => $documentType === 'iml' ? 'IML' : 'Surat Jalan',
-            'qrCodeDataUri' => $this->dataUri($transaction, $documentType),
+            'qrCodeDataUri' => $documentType === 'iml' ? $this->dataUri($transaction) : null,
         ])->setPaper('a4')->output();
     }
 
-    private function qrCode(TransportTransaction $transaction, string $documentType): QrCode
+    private function qrCode(TransportTransaction $transaction): QrCode
     {
         return new QrCode(
-            data: $this->payload($transaction, $documentType),
+            data: $this->payload($transaction, 'iml'),
             encoding: new Encoding('UTF-8'),
             errorCorrectionLevel: ErrorCorrectionLevel::High,
             size: 300,

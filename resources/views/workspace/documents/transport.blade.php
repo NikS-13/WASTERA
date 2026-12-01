@@ -39,10 +39,12 @@
         </tbody>
     </table>
 
+    @if ($qrCodeDataUri)
     <div class="qr">
         <img src="{{ $qrCodeDataUri }}" alt="QR Code transaksi pengangkutan">
-        <p>Pindai untuk membuka verifikasi publik {{ $documentType }} pada website WASTERA.</p>
+        <p>Pindai QR IML untuk membuka informasi IML dan memilih transaksi timbang pada WASTERA.</p>
     </div>
+    @endif
 
     <div class="footer">Dibuat dari data transaksi WASTERA · {{ now('Asia/Jakarta')->format('d F Y, H:i') }} WIB</div>
 </body>

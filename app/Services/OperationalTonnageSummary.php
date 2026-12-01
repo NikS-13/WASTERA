@@ -24,10 +24,7 @@ class OperationalTonnageSummary
                 $join->on('weighing_records.transport_transaction_id', '=', 'transport_transactions.id')
                     ->where('weighing_records.status', 'current');
             })
-            ->whereIn('transport_transactions.status', [
-                TransactionStatus::Approved->value,
-                TransactionStatus::Completed->value,
-            ])
+            ->where('transport_transactions.status', TransactionStatus::Approved->value)
             ->whereNotNull('weighing_records.net_weight')
             ->select('waste_types.category')
             ->selectRaw('COALESCE(SUM(weighing_records.net_weight), 0) as actual')

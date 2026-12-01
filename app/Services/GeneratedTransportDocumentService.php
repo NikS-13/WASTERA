@@ -178,6 +178,10 @@ class GeneratedTransportDocumentService
             'qr_token' => $transaction->qr_token,
         ];
 
+        if ($documentType === 'surat-jalan') {
+            $documentData['qr_policy_version'] = 2;
+        }
+
         return hash('sha256', json_encode(
             $documentData,
             JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE,

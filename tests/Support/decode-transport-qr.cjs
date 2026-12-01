@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const ZXing = require(process.argv[2]);
 const svgPaths = process.argv.slice(3);
 
-function decodeSvg(svgPath, targetSize) {
+function decodeSvg(svgPath, targetSize = null) {
     const svg = fs.readFileSync(svgPath, 'utf8');
     const intrinsicSize = Number(svg.match(/width="(\d+)px"/)?.[1]);
     const pathData = svg.match(/<path[^>]+d="([^"]+)"/)?.[1];
@@ -10,6 +10,8 @@ function decodeSvg(svgPath, targetSize) {
     if (!intrinsicSize || !pathData) {
         throw new Error(`Unsupported QR SVG structure: ${svgPath}`);
     }
+
+    targetSize ??= intrinsicSize;
 
     const rgba = new Uint8ClampedArray(targetSize * targetSize * 4);
     for (let index = 0; index < rgba.length; index += 4) {
@@ -53,6 +55,6 @@ function decodeSvg(svgPath, targetSize) {
     return new ZXing.MultiFormatReader(false, hints).decode(bitmap).text;
 }
 
-const results = svgPaths.map((svgPath) => decodeSvg(svgPath, 220));
+const results = svgPaths.map((svgPath) => decodeSvg(svgPath));
 
 process.stdout.write(JSON.stringify(results));

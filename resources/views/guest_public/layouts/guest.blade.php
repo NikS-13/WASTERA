@@ -13,6 +13,7 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body @class([
+    'transport-verification-page' => request()->routeIs('documents.public-verification'),
     'digital-education-page' => request()->routeIs('guest.digitalization', 'guest.education', 'guest.videos', 'guest.classification', 'guest.management-guide', 'guest.glossary', 'guest.regulations', 'guest.tonnage-simulator', 'guest.quiz'),
     'education-topic-hub' => request()->routeIs('guest.digitalization'),
     'education-topic-basics' => request()->routeIs('guest.education'),

@@ -9,10 +9,12 @@ use App\Models\TransportTransaction;
 use App\Models\WeighingEvidenceVersion;
 use App\Models\WeighingRecord;
 use App\Services\AuditTrail;
+use App\Services\WeighingResultDocumentService;
 use App\Services\TransportWorkflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -275,6 +277,27 @@ class WeighingController extends Controller
             $evidence->mime_type,
             (bool) ($data['preview'] ?? false),
         );
+    }
+
+    public function resultDocument(
+        Request $request,
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        WeighingResultDocumentService $documents,
+    ): Response {
+        abort_unless($record->transport_transaction_id === $transaction->id, 404);
+        abort_unless($record->net_weight !== null, 404, 'Dokumen hasil timbang tersedia setelah Tara dan Bruto tercatat.');
+
+        $pdf = $documents->render($transaction, $record);
+        $filename = 'hasil-timbang-'.$transaction->transaction_number.'-v'.$record->version.'.pdf';
+        $disposition = $request->boolean('download') ? 'attachment' : 'inline';
+
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => $disposition.'; filename="'.$filename.'"',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     private function privateFileResponse(string $path, string $filename, string $mimeType, bool $preview): StreamedResponse
