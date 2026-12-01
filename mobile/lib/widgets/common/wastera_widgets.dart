@@ -541,12 +541,21 @@ class WasteraDateTimeField extends StatelessWidget {
   final bool enabled;
 
   Future<void> _selectDateTime(BuildContext context) async {
-    final current =
-        DateTime.tryParse(controller.text)?.toLocal() ?? DateTime.now();
+    final jakartaNow = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final firstDate = DateTime(
+      jakartaNow.year,
+      jakartaNow.month,
+      jakartaNow.day,
+    );
+    final parsed = DateTime.tryParse(controller.text);
+    final parsedDate = parsed == null
+        ? firstDate
+        : DateTime(parsed.year, parsed.month, parsed.day);
+    final initialDate = parsedDate.isBefore(firstDate) ? firstDate : parsedDate;
     final date = await showDatePicker(
       context: context,
-      initialDate: current,
-      firstDate: DateTime(1900),
+      initialDate: initialDate,
+      firstDate: firstDate,
       lastDate: DateTime(2100),
     );
     if (date == null || !context.mounted) {
@@ -555,7 +564,9 @@ class WasteraDateTimeField extends StatelessWidget {
 
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(current),
+      initialTime: parsed == null
+          ? TimeOfDay.now()
+          : TimeOfDay(hour: parsed.hour, minute: parsed.minute),
     );
     if (time == null) {
       return;

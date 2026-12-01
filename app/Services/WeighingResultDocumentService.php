@@ -18,10 +18,14 @@ class WeighingResultDocumentService
     private const RELATIONS = [
         'vendor',
         'vehicle',
+        'driver',
         'wasteType',
-        'origin',
-        'destination',
+        'origin.company',
+        'destination.company',
+        'warehouse.company',
     ];
+
+    public function __construct(private readonly TransportSnapshotService $transportSnapshots) {}
 
     public function placeholderPath(int $transactionId, string $nonce, string $stage): string
     {
@@ -176,6 +180,7 @@ class WeighingResultDocumentService
      *     transaction: TransportTransaction,
      *     record: WeighingRecord,
      *     snapshot: string,
+     *     transport_snapshot: array<string, mixed>,
      *     stage: string,
      *     approval: ?Approval,
      *     correction: ?WeighingCorrectionRequest,
@@ -241,6 +246,7 @@ class WeighingResultDocumentService
             'transaction' => $transaction,
             'record' => $record,
             'snapshot' => $snapshot,
+            'transport_snapshot' => $this->transportSnapshots->resolve($transaction),
             'stage' => $stage,
             'approval' => $approval,
             'correction' => $correction,
@@ -250,7 +256,7 @@ class WeighingResultDocumentService
     }
 
     /**
-     * @param array<string, mixed> $context
+     * @param  array<string, mixed>  $context
      * @return array<string, mixed>
      */
     private function viewData(array $context): array
@@ -274,7 +280,7 @@ class WeighingResultDocumentService
     }
 
     /**
-     * @param array<string, mixed> $context
+     * @param  array<string, mixed>  $context
      */
     private function fingerprint(array $context): string
     {
@@ -289,13 +295,7 @@ class WeighingResultDocumentService
                 'id' => $transaction->id,
                 'transaction_number' => $transaction->transaction_number,
                 'iml_number' => $transaction->iml_number,
-                'vendor' => $transaction->vendor?->name,
-                'vehicle' => $transaction->vehicle?->plate_number,
-                'vehicle_type' => $transaction->vehicle?->vehicle_type,
-                'waste_type' => $transaction->wasteType?->name,
-                'waste_category' => $transaction->wasteType?->category,
-                'origin' => $transaction->origin?->name,
-                'destination' => $transaction->destination?->name,
+                'snapshot' => $context['transport_snapshot'],
                 'status' => $transaction->status->value,
             ],
             'record' => [
@@ -330,7 +330,7 @@ class WeighingResultDocumentService
     }
 
     /**
-     * @param array<string, mixed> $context
+     * @param  array<string, mixed>  $context
      */
     private function snapshotPath(array $context, string $fingerprint): string
     {

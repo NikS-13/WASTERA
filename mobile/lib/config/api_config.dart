@@ -11,7 +11,7 @@ class ApiConfig {
     const baseUrl = String.fromEnvironment(
       'API_BASE_URL',
       defaultValue: _defaultBaseUrl,
-    );``
+    );
 
     return ApiConfig.fromBaseUrl(baseUrl);
   }

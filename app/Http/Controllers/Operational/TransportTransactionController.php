@@ -5,13 +5,15 @@ namespace App\Http\Controllers\Operational;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
+use App\Models\Warehouse;
 use App\Models\WasteType;
-use App\Services\ImlNumberRegistry;
 use App\Services\GeneratedTransportDocumentService;
+use App\Services\ImlNumberRegistry;
 use App\Services\TransportProgressTimeline;
 use App\Services\TransportWorkflow;
 use App\Services\XenditPayoutGateway;
@@ -97,8 +99,7 @@ class TransportTransactionController extends Controller
         Request $request,
         TransportWorkflow $workflow,
         GeneratedTransportDocumentService $generatedDocuments,
-    ): RedirectResponse
-    {
+    ): RedirectResponse {
         $data = $request->validate(
             $this->transactionValidationRules($request),
             $this->imlNumberValidationMessages(),
@@ -121,9 +122,11 @@ class TransportTransactionController extends Controller
         $transaction->load([
             'vendor.bankAccounts',
             'vehicle',
+            'driver',
             'wasteType',
             'origin',
             'destination',
+            'warehouse',
             'creator',
             'imlRecorder',
             'arrivalRecorder',
@@ -280,9 +283,11 @@ class TransportTransactionController extends Controller
             ->with([
                 'vendor',
                 'vehicle',
+                'driver',
                 'wasteType',
                 'origin',
                 'destination',
+                'warehouse',
                 'currentWeighing',
                 'vendorInvoices.payments',
                 'invoices',
@@ -370,6 +375,20 @@ class TransportTransactionController extends Controller
                     }
                 }),
             ],
+            'driver_id' => [
+                'required',
+                'integer',
+                Rule::exists('drivers', 'id')->where(function (QueryBuilder $query) use ($request, $transaction): void {
+                    $query->where('is_active', true)
+                        ->where('vendor_id', $request->input('vendor_id'));
+
+                    if ($transaction !== null
+                        && $transaction->driver_id !== null
+                        && (string) $request->input('vendor_id') === (string) $transaction->vendor_id) {
+                        $query->orWhere('id', $transaction->driver_id);
+                    }
+                }),
+            ],
             'waste_type_id' => [
                 'required',
                 'integer',
@@ -385,7 +404,11 @@ class TransportTransactionController extends Controller
                 'required',
                 'integer',
                 Rule::exists('locations', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->where('is_active', true);
+                    $query->where('is_active', true)
+                        ->whereNotNull('company_id')
+                        ->whereNotNull('address')
+                        ->where('address', '<>', '')
+                        ->whereIn('company_id', DB::table('companies')->select('id')->where('is_active', true));
 
                     if ($transaction !== null) {
                         $query->orWhere('id', $transaction->origin_location_id);
@@ -397,10 +420,26 @@ class TransportTransactionController extends Controller
                 'different:origin_location_id',
                 'integer',
                 Rule::exists('locations', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->where('is_active', true);
+                    $query->where('is_active', true)
+                        ->whereNotNull('company_id')
+                        ->whereNotNull('address')
+                        ->where('address', '<>', '')
+                        ->whereIn('company_id', DB::table('companies')->select('id')->where('is_active', true));
 
                     if ($transaction !== null) {
                         $query->orWhere('id', $transaction->destination_location_id);
+                    }
+                }),
+            ],
+            'warehouse_id' => [
+                'required',
+                'integer',
+                Rule::exists('warehouses', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
+                    $query->where('is_active', true)
+                        ->whereIn('company_id', DB::table('companies')->select('id')->where('is_active', true));
+
+                    if ($transaction !== null && $transaction->warehouse_id !== null) {
+                        $query->orWhere('id', $transaction->warehouse_id);
                     }
                 }),
             ],
@@ -450,12 +489,28 @@ class TransportTransactionController extends Controller
                 ->with('vendor')
                 ->orderBy('plate_number')
                 ->get(),
+            'drivers' => Driver::where('is_active', true)
+                ->when($transaction?->driver_id, fn (Builder $query, int $driverId) => $query->orWhereKey($driverId))
+                ->with('vendor')
+                ->orderBy('name')
+                ->get(),
             'wasteTypes' => WasteType::where('is_active', true)
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->waste_type_id))
                 ->orderBy('name')
                 ->get(),
             'locations' => Location::where('is_active', true)
+                ->whereNotNull('company_id')
+                ->whereNotNull('address')
+                ->where('address', '<>', '')
+                ->whereHas('company', fn (Builder $query) => $query->where('is_active', true))
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey([$transaction->origin_location_id, $transaction->destination_location_id]))
+                ->with('company')
+                ->orderBy('name')
+                ->get(),
+            'warehouses' => Warehouse::where('is_active', true)
+                ->whereHas('company', fn (Builder $query) => $query->where('is_active', true))
+                ->when($transaction?->warehouse_id, fn (Builder $query, int $warehouseId) => $query->orWhereKey($warehouseId))
+                ->with('company')
                 ->orderBy('name')
                 ->get(),
         ];

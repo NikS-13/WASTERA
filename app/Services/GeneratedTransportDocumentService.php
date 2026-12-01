@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\TransportTransaction;
 use Dompdf\Exception as PdfGenerationException;
 use Endroid\QrCode\Exception\ValidationException as QrCodeValidationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use JsonException;
@@ -19,12 +20,21 @@ class GeneratedTransportDocumentService
     private const DOCUMENT_RELATIONS = [
         'vendor',
         'vehicle',
+        'driver',
         'wasteType',
-        'origin',
-        'destination',
+        'origin.company',
+        'destination.company',
+        'warehouse.company',
     ];
 
-    public function __construct(private readonly TransportQrCodeService $qrCodeService) {}
+    private readonly TransportSnapshotService $transportSnapshots;
+
+    public function __construct(
+        private readonly TransportQrCodeService $qrCodeService,
+        ?TransportSnapshotService $transportSnapshots = null,
+    ) {
+        $this->transportSnapshots = $transportSnapshots ?? app(TransportSnapshotService::class);
+    }
 
     /**
      * @return list<string>
@@ -75,14 +85,19 @@ class GeneratedTransportDocumentService
             $pdf = $disk->get($this->path($transaction, $documentType));
             $metadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
             $snapshot = $this->freshSnapshot($transaction);
+            $documentSnapshot = $this->transportSnapshots->resolve($snapshot);
+            $storedFingerprint = is_array($metadata) ? ($metadata['fingerprint'] ?? null) : null;
+            $fingerprintMatches = is_array($metadata)
+                && is_string($storedFingerprint)
+                && (hash_equals($this->fingerprint($snapshot, $documentType, $documentSnapshot), $storedFingerprint)
+                    || hash_equals($this->legacyFingerprint($snapshot, $documentType), $storedFingerprint));
 
             return is_array($metadata)
                 && ($metadata['schema_version'] ?? null) === 1
                 && ($metadata['transaction_id'] ?? null) === (string) $transaction->getKey()
                 && ($metadata['document_type'] ?? null) === $documentType
                 && ($metadata['qr_token'] ?? null) === $snapshot->qr_token
-                && is_string($metadata['fingerprint'] ?? null)
-                && hash_equals($this->fingerprint($snapshot, $documentType), $metadata['fingerprint'])
+                && $fingerprintMatches
                 && is_string($metadata['pdf_sha256'] ?? null)
                 && hash_equals(hash('sha256', $pdf), $metadata['pdf_sha256']);
         } catch (FilesystemException|JsonException|RuntimeException $exception) {
@@ -90,6 +105,31 @@ class GeneratedTransportDocumentService
 
             return false;
         }
+    }
+
+    public function generatedAt(TransportTransaction $transaction, string $documentType): ?Carbon
+    {
+        $this->assertDocumentType($documentType);
+
+        if (! $this->exists($transaction, $documentType)) {
+            return null;
+        }
+
+        try {
+            $metadata = json_decode(
+                Storage::disk('transport_documents')->get($this->metadataPath($transaction, $documentType)),
+                true,
+                flags: JSON_THROW_ON_ERROR,
+            );
+        } catch (FilesystemException|JsonException|RuntimeException $exception) {
+            $this->logFailure($transaction, $documentType, $exception);
+
+            return null;
+        }
+
+        $generatedAt = is_array($metadata) ? ($metadata['generated_at'] ?? null) : null;
+
+        return is_string($generatedAt) ? Carbon::parse($generatedAt) : null;
     }
 
     public function contents(TransportTransaction $transaction, string $documentType): string
@@ -115,10 +155,16 @@ class GeneratedTransportDocumentService
     {
         $this->assertDocumentType($documentType);
         $snapshot = $this->freshSnapshot($transaction);
-        $fingerprint = $this->fingerprint($snapshot, $documentType);
-        $pdf = $this->qrCodeService->documentPdf($snapshot, $documentType);
+        $documentSnapshot = $this->transportSnapshots->resolve($snapshot);
+        $fingerprint = $this->fingerprint($snapshot, $documentType, $documentSnapshot);
+        $pdf = $this->qrCodeService->documentPdf($snapshot, $documentType, $documentSnapshot);
 
-        if (! hash_equals($fingerprint, $this->fingerprint($this->freshSnapshot($transaction), $documentType))) {
+        $latestSnapshot = $this->freshSnapshot($transaction);
+
+        if (! hash_equals(
+            $fingerprint,
+            $this->fingerprint($latestSnapshot, $documentType, $this->transportSnapshots->resolve($latestSnapshot)),
+        )) {
             throw new RuntimeException('Transport data changed while the generated document was being created.');
         }
 
@@ -139,6 +185,7 @@ class GeneratedTransportDocumentService
             'qr_token' => $snapshot->qr_token,
             'fingerprint' => $fingerprint,
             'pdf_sha256' => hash('sha256', $pdf),
+            'generated_at' => now()->toIso8601String(),
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
 
         if (! $disk->put($this->metadataPath($transaction, $documentType), $metadata)) {
@@ -157,7 +204,34 @@ class GeneratedTransportDocumentService
         return $snapshot;
     }
 
-    private function fingerprint(TransportTransaction $transaction, string $documentType): string
+    private function fingerprint(TransportTransaction $transaction, string $documentType, array $snapshot): string
+    {
+        $documentData = [
+            'document_type' => $documentType,
+            'transaction_number' => $transaction->transaction_number,
+            'iml_number' => $transaction->iml_number,
+            'scheduled_at' => $transaction->scheduled_at?->utc()->format('Y-m-d\TH:i:s.u\Z'),
+            'vendor' => $snapshot['vendor'],
+            'vehicle' => $snapshot['vehicle'],
+            'driver' => $snapshot['driver'],
+            'waste_type' => $snapshot['waste_type'],
+            'origin' => $snapshot['origin'],
+            'destination' => $snapshot['destination'],
+            'warehouse' => $snapshot['warehouse'],
+            'qr_token' => $transaction->qr_token,
+        ];
+
+        if ($documentType === 'surat-jalan') {
+            $documentData['qr_policy_version'] = 2;
+        }
+
+        return hash('sha256', json_encode(
+            $documentData,
+            JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE,
+        ));
+    }
+
+    private function legacyFingerprint(TransportTransaction $transaction, string $documentType): string
     {
         $transaction->loadMissing(self::DOCUMENT_RELATIONS);
 

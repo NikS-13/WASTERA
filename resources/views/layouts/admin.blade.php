@@ -46,13 +46,16 @@
                         <a href="{{ route('admin.master-data.index', 'vendors') }}" @class(['is-active' => request()->route('resource') === 'vendors'])>Vendor</a>
                     @endif
                     @if ($account->hasPermission('master-data.waste-types.manage'))
-                        <a href="{{ route('admin.master-data.index', 'waste-types') }}" @class(['is-active' => request()->route('resource') === 'waste-types'])>Jenis limbah</a>
+                        <a href="{{ route('admin.master-data.index', 'waste-types') }}" @class(['is-active' => request()->route('resource') === 'waste-types'])>Barang/Material</a>
                     @endif
                     @if ($account->hasPermission('master-data.vehicles.manage'))
                         <a href="{{ route('admin.master-data.index', 'vehicles') }}" @class(['is-active' => request()->route('resource') === 'vehicles'])>Kendaraan</a>
+                        <a href="{{ route('admin.master-data.index', 'drivers') }}" @class(['is-active' => request()->route('resource') === 'drivers'])>Sopir</a>
                     @endif
                     @if ($account->hasPermission('master-data.locations.manage'))
+                        <a href="{{ route('admin.master-data.index', 'companies') }}" @class(['is-active' => request()->route('resource') === 'companies'])>Perusahaan</a>
                         <a href="{{ route('admin.master-data.index', 'locations') }}" @class(['is-active' => request()->route('resource') === 'locations'])>Lokasi</a>
+                        <a href="{{ route('admin.master-data.index', 'warehouses') }}" @class(['is-active' => request()->route('resource') === 'warehouses'])>Gudang</a>
                     @endif
                     @if ($account->hasPermission('master-data.vendor-rates.manage'))
                         <a href="{{ route('admin.master-data.index', 'vendor-rates') }}" @class(['is-active' => request()->route('resource') === 'vendor-rates'])>Tarif vendor</a>

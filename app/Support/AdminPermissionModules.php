@@ -26,15 +26,15 @@ final class AdminPermissionModules
                 'permissions' => [Permission::VendorsManage->value],
             ],
             'waste-types' => [
-                'label' => 'Jenis Limbah',
+                'label' => 'Barang/Material',
                 'permissions' => [Permission::WasteTypesManage->value],
             ],
             'vehicles' => [
-                'label' => 'Kendaraan',
+                'label' => 'Kendaraan dan Sopir',
                 'permissions' => [Permission::VehiclesManage->value],
             ],
             'locations' => [
-                'label' => 'Lokasi',
+                'label' => 'Perusahaan, Lokasi, dan Gudang',
                 'permissions' => [Permission::LocationsManage->value],
             ],
             'vendor-rates' => [
@@ -94,7 +94,7 @@ final class AdminPermissionModules
     }
 
     /**
-     * @param list<string> $moduleKeys
+     * @param  list<string>  $moduleKeys
      * @return list<string>
      */
     public static function permissionKeysFor(array $moduleKeys): array
@@ -117,7 +117,7 @@ final class AdminPermissionModules
     }
 
     /**
-     * @param list<string> $permissionKeys
+     * @param  list<string>  $permissionKeys
      * @return list<string>
      */
     public static function modulesForPermissionKeys(array $permissionKeys): array
@@ -137,7 +137,7 @@ final class AdminPermissionModules
     }
 
     /**
-     * @param list<string> $moduleKeys
+     * @param  list<string>  $moduleKeys
      * @return list<string>
      */
     public static function labelsFor(array $moduleKeys): array
@@ -161,8 +161,8 @@ final class AdminPermissionModules
         return match ($resource) {
             'vendors' => Permission::VendorsManage->value,
             'waste-types' => Permission::WasteTypesManage->value,
-            'vehicles' => Permission::VehiclesManage->value,
-            'locations' => Permission::LocationsManage->value,
+            'vehicles', 'drivers' => Permission::VehiclesManage->value,
+            'locations', 'companies', 'warehouses' => Permission::LocationsManage->value,
             'vendor-rates' => Permission::VendorRatesManage->value,
             default => null,
         };

@@ -4,10 +4,12 @@ namespace App\Models;
 
 use App\Enums\TransactionStatus;
 use App\Enums\WeighingRecordStatus;
+use App\Services\GeneratedTransportDocumentService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class TransportTransaction extends Model
 {
@@ -26,9 +28,12 @@ class TransportTransaction extends Model
         'scheduled_at',
         'vendor_id',
         'vehicle_id',
+        'driver_id',
         'waste_type_id',
         'origin_location_id',
         'destination_location_id',
+        'warehouse_id',
+        'document_snapshot',
         'document_tonnage',
         'status',
         'created_by',
@@ -53,6 +58,7 @@ class TransportTransaction extends Model
             'loading_completed_at' => 'datetime',
             'completed_at' => 'datetime',
             'document_tonnage' => 'decimal:3',
+            'document_snapshot' => 'array',
             'status' => TransactionStatus::class,
         ];
     }
@@ -65,6 +71,11 @@ class TransportTransaction extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    public function driver(): BelongsTo
+    {
+        return $this->belongsTo(Driver::class);
     }
 
     public function wasteType(): BelongsTo
@@ -80,6 +91,11 @@ class TransportTransaction extends Model
     public function destination(): BelongsTo
     {
         return $this->belongsTo(Location::class, 'destination_location_id');
+    }
+
+    public function warehouse(): BelongsTo
+    {
+        return $this->belongsTo(Warehouse::class);
     }
 
     public function creator(): BelongsTo
@@ -117,7 +133,7 @@ class TransportTransaction extends Model
         return $this->hasMany(WeighingRecord::class);
     }
 
-    public function currentWeighing(): \Illuminate\Database\Eloquent\Relations\HasOne
+    public function currentWeighing(): HasOne
     {
         return $this->hasOne(WeighingRecord::class)->where('status', WeighingRecordStatus::Current->value)->latestOfMany('version');
     }
@@ -179,7 +195,7 @@ class TransportTransaction extends Model
             ->latestVersion()
             ->where('verification_status', 'verified')
             ->exists();
-        $generatedWaybillAvailable = app(\App\Services\GeneratedTransportDocumentService::class)
+        $generatedWaybillAvailable = app(GeneratedTransportDocumentService::class)
             ->exists($this, 'surat-jalan');
 
         return $statusReady && $weighingReady && ($waybillVerified || $generatedWaybillAvailable);

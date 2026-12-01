@@ -38,7 +38,7 @@
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">JADWAL TERDEKAT</span><h2>Pengangkutan aktif</h2></div><a class="internal-table-link" href="{{ route('transactions.index') }}">Semua pengangkutan</a></div>
             <div class="internal-table-wrap">
                 <table class="internal-table">
-                    <thead><tr><th>Jadwal</th><th>Dibuat</th><th>Nomor transaksi</th><th>Vendor</th><th>Jenis limbah</th><th>Status</th><th></th></tr></thead>
+                    <thead><tr><th>Jadwal</th><th>Dibuat</th><th>Nomor transaksi</th><th>Vendor</th><th>Nama Barang</th><th>Status</th><th></th></tr></thead>
                     <tbody>
                         @forelse ($transactions as $transaction)
                             <tr>
@@ -46,7 +46,7 @@
                                 <td data-label="Dibuat">{{ $transaction->created_at ? $transaction->created_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('j F Y, H:i').' WIB' : '-' }}</td>
                                 <td data-label="Nomor transaksi"><strong>{{ $transaction->transaction_number }}</strong></td>
                                 <td data-label="Vendor">{{ $transaction->vendor->name }}</td>
-                                <td data-label="Jenis limbah">{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</td>
+                                <td data-label="Nama Barang">{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</td>
                                 <td data-label="Status"><span class="internal-status-pill">{{ $transaction->status->label() }}</span></td>
                                 <td data-label="Detail"><a class="internal-table-link" href="{{ route('transactions.show', $transaction) }}">Detail</a></td>
                             </tr>

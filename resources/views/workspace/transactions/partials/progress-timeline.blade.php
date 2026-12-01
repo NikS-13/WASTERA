@@ -18,6 +18,7 @@
                             'active' => 'Sedang berlangsung',
                             'waiting' => 'Menunggu aktivitas',
                             'issue' => 'Kendala / tidak dilanjutkan',
+                            'not-required' => 'Tidak diwajibkan',
                             default => 'Belum dimulai',
                         } }}</span>
                     </div>

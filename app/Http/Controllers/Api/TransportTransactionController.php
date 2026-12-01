@@ -5,14 +5,16 @@ namespace App\Http\Controllers\Api;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operational\TransportTransactionController as WebTransportTransactionController;
+use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
+use App\Models\Warehouse;
 use App\Models\WasteType;
-use App\Services\TransportProgressTimeline;
 use App\Services\GeneratedTransportDocumentService;
+use App\Services\TransportProgressTimeline;
 use App\Services\TransportWorkflow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -75,6 +77,15 @@ class TransportTransactionController extends Controller
                     'id' => $vehicle->id,
                     'vendor_id' => $vehicle->vendor_id,
                     'plate_number' => $vehicle->plate_number,
+                    'vehicle_type' => $vehicle->vehicle_type,
+                    'label' => ($vehicle->vehicle_type ?: 'Kendaraan').' · '.$vehicle->plate_number,
+                ])->values(),
+                'drivers' => $options['drivers']->map(static fn (Driver $driver): array => [
+                    'id' => $driver->id,
+                    'vendor_id' => $driver->vendor_id,
+                    'name' => $driver->name,
+                    'phone' => $driver->phone,
+                    'label' => $driver->name.' · '.$driver->phone,
                 ])->values(),
                 'waste_types' => $options['wasteTypes']->map(static fn (WasteType $wasteType): array => [
                     'id' => $wasteType->id,
@@ -84,6 +95,13 @@ class TransportTransactionController extends Controller
                 'locations' => $options['locations']->map(static fn (Location $location): array => [
                     'id' => $location->id,
                     'name' => $location->name,
+                ])->values(),
+                'warehouses' => $options['warehouses']->map(static fn (Warehouse $warehouse): array => [
+                    'id' => $warehouse->id,
+                    'name' => $warehouse->name,
+                    'company' => $warehouse->company?->name,
+                    'address' => $warehouse->address,
+                    'label' => $warehouse->name.' · '.$warehouse->company?->name,
                 ])->values(),
             ],
         ]);
@@ -228,10 +246,12 @@ class TransportTransactionController extends Controller
     {
         return [
             'vendor:id,name',
-            'vehicle:id,plate_number',
+            'vehicle:id,plate_number,vehicle_type',
+            'driver:id,name,phone',
             'wasteType:id,name,category',
             'origin:id,name',
             'destination:id,name',
+            'warehouse:id,name,company_id',
             'currentWeighing',
             'weighingRecords',
             'documents',
@@ -261,9 +281,11 @@ class TransportTransactionController extends Controller
             'net_weight' => $transaction->currentWeighing?->net_weight,
             'vendor_id' => $transaction->vendor_id,
             'vehicle_id' => $transaction->vehicle_id,
+            'driver_id' => $transaction->driver_id,
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'warehouse_id' => $transaction->warehouse_id,
             'notes' => $transaction->notes,
             'arrived_at' => $transaction->arrived_at?->toISOString(),
             'arrival_delay_minutes' => $transaction->arrival_delay_minutes,

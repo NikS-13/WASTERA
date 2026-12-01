@@ -28,18 +28,17 @@ class TransportQrCodeService
         return (new SvgWriter)->write($this->qrCode($transaction))->getDataUri();
     }
 
-    public function documentPdf(TransportTransaction $transaction, string $documentType): string
-    {
+    public function documentPdf(
+        TransportTransaction $transaction,
+        string $documentType,
+        ?array $documentSnapshot = null,
+    ): string {
         $this->assertDocumentType($documentType);
+        $documentSnapshot ??= app(TransportSnapshotService::class)->resolve($transaction);
 
         return Pdf::loadView('workspace.documents.transport', [
-            'transaction' => $transaction->loadMissing([
-                'vendor',
-                'vehicle',
-                'wasteType',
-                'origin',
-                'destination',
-            ]),
+            'transaction' => $transaction,
+            'documentSnapshot' => $documentSnapshot,
             'documentType' => $documentType === 'iml' ? 'IML' : 'Surat Jalan',
             'qrCodeDataUri' => $documentType === 'iml' ? $this->dataUri($transaction) : null,
         ])->setPaper('a4')->output();

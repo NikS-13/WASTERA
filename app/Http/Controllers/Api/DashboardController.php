@@ -59,7 +59,7 @@ class DashboardController extends Controller
 
         foreach ([
             'master-data.vendors.manage' => ['vendors', 'Vendor', Vendor::class],
-            'master-data.waste-types.manage' => ['waste_types', 'Jenis limbah', WasteType::class],
+            'master-data.waste-types.manage' => ['waste_types', 'Barang/Material', WasteType::class],
             'master-data.vehicles.manage' => ['vehicles', 'Kendaraan', Vehicle::class],
             'master-data.locations.manage' => ['locations', 'Lokasi', Location::class],
             'master-data.vendor-rates.manage' => ['vendor_rates', 'Tarif vendor', VendorRate::class],

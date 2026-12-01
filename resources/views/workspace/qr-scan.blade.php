@@ -45,7 +45,7 @@
                 <div><span>Nomor IML</span><strong data-result-iml></strong></div>
                 <div><span>Vendor</span><strong data-result-vendor></strong></div>
                 <div><span>Kendaraan</span><strong data-result-vehicle></strong></div>
-                <div><span>Jenis limbah</span><strong data-result-waste></strong></div>
+                <div><span>Nama Barang</span><strong data-result-waste></strong></div>
                 <div><span>Jadwal</span><strong data-result-schedule></strong></div>
             </div>
             <div class="internal-alert is-warning" data-date-warning hidden>Perhatian: tanggal pemindaian WIB berbeda dari tanggal jadwal. Transaksi tetap dapat diproses sesuai status dan kewenangan yang berlaku.</div>

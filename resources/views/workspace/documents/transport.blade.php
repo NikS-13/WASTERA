@@ -20,6 +20,9 @@
     </style>
 </head>
 <body>
+    @php($origin = $documentSnapshot['origin'])
+    @php($destination = $documentSnapshot['destination'])
+    @php($warehouse = $documentSnapshot['warehouse'])
     <div class="header">
         <h1>{{ $documentType }}</h1>
         <div class="code">{{ $transaction->transaction_number }} · IML {{ $transaction->iml_number ?: '-' }}</div>
@@ -30,11 +33,19 @@
     <table class="grid">
         <tbody>
             <tr><th>Jadwal pengangkutan</th><td>{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d F Y, H:i') }} WIB</td></tr>
-            <tr><th>Vendor</th><td>{{ $transaction->vendor->name }}</td></tr>
-            <tr><th>Kendaraan</th><td>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</td></tr>
-            <tr><th>Jenis limbah</th><td>{{ $transaction->wasteType->name }} ({{ $transaction->wasteType->category }})</td></tr>
-            <tr><th>Lokasi asal</th><td>{{ $transaction->origin->name }}{{ $transaction->origin->address ? ' · '.$transaction->origin->address : '' }}</td></tr>
-            <tr><th>Lokasi tujuan</th><td>{{ $transaction->destination->name }}{{ $transaction->destination->address ? ' · '.$transaction->destination->address : '' }}</td></tr>
+            <tr><th>Vendor pengangkut</th><td>{{ $documentSnapshot['vendor']['name'] ?: '—' }}</td></tr>
+            <tr><th>Jenis kendaraan</th><td>{{ $documentSnapshot['vehicle']['vehicle_type'] ?: '—' }}</td></tr>
+            <tr><th>Nomor polisi</th><td>{{ $documentSnapshot['vehicle']['plate_number'] ?: '—' }}</td></tr>
+            <tr><th>Nama sopir</th><td>{{ $documentSnapshot['driver']['name'] ?? '—' }}</td></tr>
+            @if ($documentSnapshot['driver']['phone'] ?? false)
+                <tr><th>Nomor HP sopir</th><td>{{ $documentSnapshot['driver']['phone'] }}</td></tr>
+            @endif
+            <tr><th>Nama Barang</th><td>{{ $documentSnapshot['waste_type']['name'] ?: '—' }}{{ $documentSnapshot['waste_type']['category'] ? ' · '.$documentSnapshot['waste_type']['category'] : '' }}</td></tr>
+            <tr><th>Perusahaan asal</th><td>{{ $origin['company_name'] ?: '—' }}</td></tr>
+            <tr><th>Lokasi asal</th><td>{{ $origin['name'] ?: '—' }}{{ $origin['address'] ? ' · '.$origin['address'] : '' }}</td></tr>
+            <tr><th>Perusahaan tujuan</th><td>{{ $destination['company_name'] ?: '—' }}</td></tr>
+            <tr><th>Lokasi tujuan</th><td>{{ $destination['name'] ?: '—' }}{{ $destination['address'] ? ' · '.$destination['address'] : '' }}</td></tr>
+            <tr><th>Gudang</th><td>{{ $warehouse['name'] ?? '—' }}{{ ($warehouse['address'] ?? null) ? ' · '.$warehouse['address'] : '' }}{{ ($warehouse['company_name'] ?? null) ? ' · '.$warehouse['company_name'] : '' }}</td></tr>
             <tr><th>Status saat dokumen dibuat</th><td>{{ $transaction->status->label() }}</td></tr>
         </tbody>
     </table>

@@ -5,16 +5,40 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\AccessPermission;
 use App\Models\AuditLog;
+use App\Models\Company;
 use App\Models\MasterDataProposal;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Models\WasteType;
+use App\Notifications\MasterDataProposalSubmitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class MasterDataProposalTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_location_add_proposals_require_an_active_company(): void
+    {
+        User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
+        $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
+
+        $this->actingAs($operator, 'web')
+            ->from(route('operasional.master-data-proposals.create'))
+            ->post(route('operasional.master-data-proposals.store'), [
+                'category' => 'locations',
+                'type' => 'add',
+                'proposed_data' => [
+                    'name' => 'Lokasi Tanpa Perusahaan',
+                    'location_type' => 'tujuan',
+                    'address' => 'Alamat tujuan',
+                ],
+                'reason' => 'Lokasi tujuan belum tersedia untuk pengajuan pengangkutan.',
+            ])
+            ->assertSessionHasErrors('proposed_data.company_id');
+
+        $this->assertDatabaseMissing('master_data_proposals', ['category' => 'locations']);
+    }
 
     public function test_operational_user_can_submit_and_only_view_own_reference_data_proposals(): void
     {
@@ -46,7 +70,7 @@ class MasterDataProposalTest extends TestCase
         $this->assertDatabaseMissing('vendors', ['name' => 'Vendor Pengajuan']);
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $administrator->id,
-            'type' => \App\Notifications\MasterDataProposalSubmitted::class,
+            'type' => MasterDataProposalSubmitted::class,
         ]);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'master_data_proposal.submitted',
@@ -194,6 +218,7 @@ class MasterDataProposalTest extends TestCase
         $administrator = User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
         $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
         $vendor = Vendor::query()->create(['name' => 'Vendor Referensi', 'is_active' => true]);
+        $company = Company::query()->create(['name' => 'Perusahaan Referensi', 'is_active' => true]);
         $wasteType = WasteType::query()->create([
             'name' => 'Limbah Referensi',
             'category' => 'Non-B3',
@@ -210,7 +235,7 @@ class MasterDataProposalTest extends TestCase
             ],
             [
                 'category' => 'locations',
-                'proposed_data' => ['name' => 'Lokasi Pengajuan', 'location_type' => 'tujuan'],
+                'proposed_data' => ['company_id' => $company->id, 'name' => 'Lokasi Pengajuan', 'location_type' => 'tujuan'],
             ],
             [
                 'category' => 'waste-types',
@@ -248,7 +273,11 @@ class MasterDataProposalTest extends TestCase
 
         $this->assertDatabaseHas('vendors', ['name' => 'Vendor Pengajuan Semua Kategori']);
         $this->assertDatabaseHas('vehicles', ['plate_number' => 'B 1234 ABC']);
-        $this->assertDatabaseHas('locations', ['name' => 'Lokasi Pengajuan', 'location_type' => 'tujuan']);
+        $this->assertDatabaseHas('locations', [
+            'company_id' => $company->id,
+            'name' => 'Lokasi Pengajuan',
+            'location_type' => 'tujuan',
+        ]);
         $this->assertDatabaseHas('waste_types', ['name' => 'Jenis Limbah Pengajuan', 'category' => 'B3']);
         $this->assertDatabaseHas('vendor_rates', [
             'vendor_id' => $vendor->id,

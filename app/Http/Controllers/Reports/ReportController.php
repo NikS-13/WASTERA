@@ -72,7 +72,7 @@ class ReportController extends Controller
                 'Vendor',
                 'Kendaraan',
                 'Kategori limbah',
-                'Jenis limbah',
+                'Nama Barang',
                 'Lokasi asal',
                 'Lokasi tujuan',
                 'Tonase dokumen (satuan belum ditentukan)',
@@ -128,7 +128,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      */
     private function transactionQuery(array $filters): Builder
     {
@@ -183,7 +183,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      */
     private function vendorPerformanceQuery(array $filters, bool $includeCosts): Builder
     {
@@ -260,7 +260,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $filters
+     * @param  array<string, mixed>  $filters
      */
     private function reportableTonnageQuery(array $filters): Builder
     {

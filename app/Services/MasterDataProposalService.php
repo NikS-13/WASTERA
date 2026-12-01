@@ -5,9 +5,9 @@ namespace App\Services;
 use App\Models\Location;
 use App\Models\MasterDataProposal;
 use App\Models\User;
+use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorRate;
-use App\Models\Vehicle;
 use App\Models\WasteType;
 use App\Notifications\MasterDataProposalSubmitted;
 use Illuminate\Database\Eloquent\Model;
@@ -26,7 +26,7 @@ class MasterDataProposalService
         return match ($category) {
             'vendors' => ['name'],
             'vehicles' => ['plate_number'],
-            'locations' => ['name', 'location_type'],
+            'locations' => ['company_id', 'name', 'location_type'],
             'waste-types' => ['name', 'category'],
             'vendor-rates' => ['vendor_id', 'waste_type_id', 'rate', 'effective_from'],
             default => [],
@@ -72,6 +72,7 @@ class MasterDataProposalService
                 'resource' => 'locations',
                 'model' => Location::class,
                 'fields' => [
+                    'company_id' => ['label' => 'Perusahaan', 'type' => 'select', 'rules' => ['integer', Rule::exists('companies', 'id')->where('is_active', true)]],
                     'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => [Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
                     'address' => ['label' => 'Alamat', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
@@ -80,11 +81,11 @@ class MasterDataProposalService
                 ],
             ],
             'waste-types' => [
-                'label' => 'Jenis limbah',
+                'label' => 'Barang/Material',
                 'resource' => 'waste-types',
                 'model' => WasteType::class,
                 'fields' => [
-                    'name' => ['label' => 'Nama jenis limbah', 'type' => 'text', 'rules' => ['string', 'max:255']],
+                    'name' => ['label' => 'Nama Barang/Material', 'type' => 'text', 'rules' => ['string', 'max:255']],
                     'code' => ['label' => 'Kode', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255']],
                     'category' => ['label' => 'Kategori', 'type' => 'select', 'rules' => [Rule::in(['B3', 'Non-B3'])], 'options' => ['B3' => 'B3', 'Non-B3' => 'Non-B3']],
                     'description' => ['label' => 'Keterangan', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
@@ -96,7 +97,7 @@ class MasterDataProposalService
                 'model' => VendorRate::class,
                 'fields' => [
                     'vendor_id' => ['label' => 'Vendor', 'type' => 'number', 'rules' => ['integer', Rule::exists('vendors', 'id')]],
-                    'waste_type_id' => ['label' => 'Jenis limbah', 'type' => 'number', 'rules' => ['integer', Rule::exists('waste_types', 'id')]],
+                    'waste_type_id' => ['label' => 'Nama Barang', 'type' => 'number', 'rules' => ['integer', Rule::exists('waste_types', 'id')]],
                     'rate' => ['label' => 'Tarif', 'type' => 'number', 'rules' => ['numeric', 'min:0', 'max:9999999999999.99']],
                     'effective_from' => ['label' => 'Berlaku sejak', 'type' => 'date', 'rules' => ['date']],
                     'effective_to' => ['label' => 'Berlaku sampai', 'type' => 'date', 'rules' => ['nullable', 'date', 'after_or_equal:effective_from']],
@@ -110,7 +111,7 @@ class MasterDataProposalService
     }
 
     /**
-     * @param array<string, mixed> $proposedData
+     * @param  array<string, mixed>  $proposedData
      */
     public function submit(
         User $submitter,
@@ -120,8 +121,7 @@ class MasterDataProposalService
         array $proposedData,
         string $reason,
         AuditTrail $auditTrail,
-    ): MasterDataProposal
-    {
+    ): MasterDataProposal {
         return DB::transaction(function () use ($submitter, $category, $type, $targetId, $proposedData, $reason, $auditTrail): MasterDataProposal {
             $proposal = MasterDataProposal::create([
                 'submitted_by' => $submitter->getKey(),
@@ -222,8 +222,10 @@ class MasterDataProposalService
         $rules = [];
 
         foreach ($definition['fields'] as $field => $metadata) {
+            $required = in_array($field, $requiredFields, true)
+                && ! ($category === 'locations' && $field === 'company_id');
             $rules[$field] = [
-                in_array($field, $requiredFields, true) ? 'required' : 'sometimes',
+                $required ? 'required' : 'sometimes',
                 ...$metadata['rules'],
             ];
         }

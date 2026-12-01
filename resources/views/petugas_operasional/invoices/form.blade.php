@@ -82,7 +82,7 @@
                 </div>
                 <div class="internal-table-wrap">
                     <table class="internal-table">
-                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Jenis limbah</th><th>Biaya layanan (Rp)</th><th>Porsi invoice (Rp)</th></tr></thead>
+                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Nama Barang</th><th>Biaya layanan (Rp)</th><th>Porsi invoice (Rp)</th></tr></thead>
                         <tbody>
                             @forelse ($transactions as $candidate)
                                 @php($selected = in_array($candidate->id, old('transaction_ids', [$transaction->id]), true) || in_array((string) $candidate->id, old('transaction_ids', [$transaction->id]), true))
@@ -90,7 +90,7 @@
                                 <tr>
                                     <td data-label="Pilih"><input type="checkbox" name="transaction_ids[]" value="{{ $candidate->id }}" @checked($selected) aria-label="Masukkan transaksi {{ $candidate->transaction_number }} ke invoice"></td>
                                     <td data-label="Transaksi"><strong>{{ $candidate->transaction_number }}</strong><br><small>{{ $candidate->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB · {{ $candidate->vehicle->plate_number }}</small></td>
-                                    <td data-label="Jenis limbah">{{ $candidate->wasteType->name }}</td>
+                                    <td data-label="Nama Barang">{{ $candidate->wasteType->name }}</td>
                                     <td data-label="Biaya layanan">
                                         @if ($hasKnownCost)
                                             <span>Rp {{ number_format((float) $knownServiceCosts->get($candidate->id), 2, ',', '.') }} · biaya layanan sudah tercatat</span>

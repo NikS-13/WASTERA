@@ -54,8 +54,8 @@
                                 <label for="proposal-{{ $category }}-{{ $field }}">{{ $metadata['label'] }}</label>
                                 @if ($metadata['type'] === 'textarea')
                                     <textarea id="proposal-{{ $category }}-{{ $field }}" name="proposed_data[{{ $field }}]" rows="3" maxlength="2000" disabled>{{ old('proposed_data.'.$field) }}</textarea>
-                                @elseif (in_array($field, ['vendor_id', 'waste_type_id'], true))
-                                    @php($fieldTargets = $field === 'vendor_id' ? $targets['vendors'] : $targets['waste-types'])
+                                @elseif (in_array($field, ['company_id', 'vendor_id', 'waste_type_id'], true))
+                                    @php($fieldTargets = match ($field) { 'company_id' => $targets['companies'], 'vendor_id' => $targets['vendors'], default => $targets['waste-types'] })
                                     <select id="proposal-{{ $category }}-{{ $field }}" name="proposed_data[{{ $field }}]" disabled>
                                         <option value="">Pilih {{ mb_strtolower($metadata['label']) }}</option>
                                         @foreach ($fieldTargets as $fieldTarget)

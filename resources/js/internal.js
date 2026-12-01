@@ -349,41 +349,47 @@ const initializeImlNumberField = (form) => {
     }
 };
 
+const initializeVendorScopedOptions = (form) => {
+    const vendorInput = form.querySelector('#vendor-id');
+
+    if (!(vendorInput instanceof HTMLSelectElement)) {
+        return;
+    }
+
+    [form.querySelector('#vehicle-id'), form.querySelector('#driver-id')].forEach((select) => {
+        if (!(select instanceof HTMLSelectElement)) {
+            return;
+        }
+
+        const filterOptions = () => {
+            [...select.options].forEach((option) => {
+                if (option.value === '') {
+                    option.hidden = false;
+                    option.disabled = false;
+                    return;
+                }
+
+                const isAvailable = vendorInput.value === '' || option.dataset.vendor === vendorInput.value;
+                option.hidden = !isAvailable;
+                option.disabled = !isAvailable;
+            });
+
+            if (select.selectedOptions.item(0)?.disabled) {
+                select.value = '';
+            }
+        };
+
+        vendorInput.addEventListener('change', filterOptions);
+        filterOptions();
+    });
+};
+
 const transactionForm = document.querySelector('[data-transaction-form]');
 
 if (transactionForm instanceof HTMLFormElement) {
     initializeImlNumberField(transactionForm);
-    const vendorInput = transactionForm.querySelector('#vendor-id');
-    const vehicleInput = transactionForm.querySelector('#vehicle-id');
+    initializeVendorScopedOptions(transactionForm);
     const locationFilters = [...transactionForm.querySelectorAll('[data-location-filter]')];
-
-    const filterVehiclesByVendor = () => {
-        if (!(vendorInput instanceof HTMLSelectElement) || !(vehicleInput instanceof HTMLSelectElement)) {
-            return;
-        }
-
-        const vendorId = vendorInput.value;
-
-        [...vehicleInput.options].forEach((option) => {
-            if (option.value === '') {
-                option.hidden = false;
-                return;
-            }
-
-            const isAvailable = vendorId === '' || option.dataset.vendor === vendorId;
-            option.hidden = !isAvailable;
-            option.disabled = vendorId !== '' && !isAvailable;
-        });
-
-        const selectedOption = vehicleInput.selectedOptions.item(0);
-
-        if (selectedOption?.disabled) {
-            vehicleInput.value = '';
-        }
-    };
-
-    vendorInput?.addEventListener('change', filterVehiclesByVendor);
-    filterVehiclesByVendor();
 
     locationFilters.forEach((filter) => {
         const locationType = filter.dataset.locationFilter;
@@ -413,6 +419,7 @@ if (transactionForm instanceof HTMLFormElement) {
             const matches = [...locationSelect.options]
                 .filter((option) => option.value !== '')
                 .filter((option) => [
+                    option.dataset.locationCompany,
                     option.dataset.locationName,
                     option.dataset.locationAddress,
                     option.dataset.locationType,
@@ -426,7 +433,10 @@ if (transactionForm instanceof HTMLFormElement) {
                 button.setAttribute('aria-selected', String(locationSelect.value === option.value));
 
                 const name = document.createElement('strong');
-                name.textContent = option.dataset.locationName || option.textContent.trim();
+                name.textContent = [
+                    option.dataset.locationCompany,
+                    option.dataset.locationName || option.textContent.trim(),
+                ].filter(Boolean).join(' · ');
                 const address = document.createElement('small');
                 address.textContent = option.dataset.locationAddress || 'Alamat belum tersedia';
                 button.append(name, address);
@@ -1251,33 +1261,7 @@ const initializeInternalModalForm = (container) => {
 
     if (transactionForm instanceof HTMLFormElement) {
         initializeImlNumberField(transactionForm);
-        const vendorInput = transactionForm.querySelector('#vendor-id');
-        const vehicleInput = transactionForm.querySelector('#vehicle-id');
-
-        const filterVehiclesByVendor = () => {
-            if (!(vendorInput instanceof HTMLSelectElement) || !(vehicleInput instanceof HTMLSelectElement)) {
-                return;
-            }
-
-            [...vehicleInput.options].forEach((option) => {
-                if (option.value === '') {
-                    option.hidden = false;
-                    option.disabled = false;
-                    return;
-                }
-
-                const isAvailable = vendorInput.value === '' || option.dataset.vendor === vendorInput.value;
-                option.hidden = !isAvailable;
-                option.disabled = vendorInput.value !== '' && !isAvailable;
-            });
-
-            if (vehicleInput.selectedOptions.item(0)?.disabled) {
-                vehicleInput.value = '';
-            }
-        };
-
-        vendorInput?.addEventListener('change', filterVehiclesByVendor);
-        filterVehiclesByVendor();
+        initializeVendorScopedOptions(transactionForm);
 
         transactionForm.querySelectorAll('[data-location-filter]').forEach((filter) => {
             if (!(filter instanceof HTMLInputElement)) {
@@ -1309,6 +1293,7 @@ const initializeInternalModalForm = (container) => {
                 const matches = [...locationSelect.options]
                     .filter((option) => option.value !== '')
                     .filter((option) => [
+                        option.dataset.locationCompany,
                         option.dataset.locationName,
                         option.dataset.locationAddress,
                         option.dataset.locationType,
@@ -1320,7 +1305,14 @@ const initializeInternalModalForm = (container) => {
                     button.type = 'button';
                     button.setAttribute('role', 'option');
                     button.setAttribute('aria-selected', String(locationSelect.value === option.value));
-                    button.innerHTML = `<strong>${option.dataset.locationName || ''}</strong><small>${option.dataset.locationAddress || 'Alamat belum tersedia'}</small>`;
+                    const name = document.createElement('strong');
+                    name.textContent = [
+                        option.dataset.locationCompany,
+                        option.dataset.locationName,
+                    ].filter(Boolean).join(' · ');
+                    const address = document.createElement('small');
+                    address.textContent = option.dataset.locationAddress || 'Alamat belum tersedia';
+                    button.append(name, address);
                     button.addEventListener('click', () => {
                         locationSelect.value = option.value;
                         locationSelect.dispatchEvent(new Event('change', { bubbles: true }));

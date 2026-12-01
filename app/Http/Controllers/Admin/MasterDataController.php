@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Enums\Role;
 use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\Driver;
 use App\Models\Location;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorRate;
+use App\Models\Warehouse;
 use App\Models\WasteType;
 use App\Services\AuditTrail;
 use App\Support\AdminPermissionModules;
@@ -202,6 +205,7 @@ class MasterDataController extends Controller
     {
         return match ($resource) {
             'vendors' => DB::table('vehicles')->where('vendor_id', $record)->exists()
+                || DB::table('drivers')->where('vendor_id', $record)->exists()
                 || DB::table('vendor_rates')->where('vendor_id', $record)->exists()
                 || DB::table('transport_transactions')->where('vendor_id', $record)->exists(),
             'waste-types' => DB::table('vendor_rates')->where('waste_type_id', $record)->exists()
@@ -212,6 +216,10 @@ class MasterDataController extends Controller
                     ->where('origin_location_id', $record)
                     ->orWhere('destination_location_id', $record))
                 ->exists(),
+            'companies' => DB::table('locations')->where('company_id', $record)->exists()
+                || DB::table('warehouses')->where('company_id', $record)->exists(),
+            'drivers' => DB::table('transport_transactions')->where('driver_id', $record)->exists(),
+            'warehouses' => DB::table('transport_transactions')->where('warehouse_id', $record)->exists(),
             'vendor-rates' => false,
             default => true,
         };
@@ -225,7 +233,7 @@ class MasterDataController extends Controller
      *     columns:array<string, string>,
      *     search:list<string>,
      *     relations:list<string>,
-     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, help?:string}>
+     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, unique_with?:list<string>, help?:string}>
      * }
      */
     private function definition(string $resource): array
@@ -263,15 +271,26 @@ class MasterDataController extends Controller
                     ],
                 ],
             ],
+            'companies' => [
+                'label' => 'Perusahaan',
+                'model' => Company::class,
+                'sort' => 'name',
+                'columns' => ['name' => 'Nama perusahaan/PT'],
+                'search' => ['name'],
+                'relations' => [],
+                'fields' => [
+                    'name' => ['label' => 'Nama perusahaan/PT', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true],
+                ],
+            ],
             'waste-types' => [
-                'label' => 'Jenis limbah',
+                'label' => 'Barang/Material',
                 'model' => WasteType::class,
                 'sort' => 'name',
-                'columns' => ['name' => 'Nama jenis', 'category' => 'Kategori', 'code' => 'Kode'],
+                'columns' => ['name' => 'Nama barang', 'category' => 'Kategori', 'code' => 'Kode'],
                 'search' => ['name', 'category', 'code'],
                 'relations' => [],
                 'fields' => [
-                    'name' => ['label' => 'Nama jenis limbah', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true],
+                    'name' => ['label' => 'Nama barang/material', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true],
                     'code' => ['label' => 'Kode (opsional)', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255'], 'unique' => true],
                     'category' => ['label' => 'Kategori', 'type' => 'select', 'rules' => ['required', Rule::in(['B3', 'Non-B3'])], 'options' => ['B3' => 'B3', 'Non-B3' => 'Non-B3']],
                     'description' => ['label' => 'Keterangan', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
@@ -281,7 +300,7 @@ class MasterDataController extends Controller
                 'label' => 'Kendaraan',
                 'model' => Vehicle::class,
                 'sort' => 'plate_number',
-                'columns' => ['plate_number' => 'Nomor kendaraan', 'vehicle_type' => 'Jenis kendaraan', 'vendor.name' => 'Vendor'],
+                'columns' => ['vehicle_type' => 'Jenis kendaraan', 'plate_number' => 'Nomor polisi', 'vendor.name' => 'Vendor'],
                 'search' => ['plate_number', 'vehicle_type'],
                 'relations' => ['vendor'],
                 'fields' => [
@@ -291,31 +310,58 @@ class MasterDataController extends Controller
                     'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['nullable', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
                 ],
             ],
+            'drivers' => [
+                'label' => 'Sopir',
+                'model' => Driver::class,
+                'sort' => 'name',
+                'columns' => ['name' => 'Nama sopir', 'phone' => 'Nomor HP', 'vendor.name' => 'Vendor'],
+                'search' => ['name', 'phone'],
+                'relations' => ['vendor'],
+                'fields' => [
+                    'vendor_id' => ['label' => 'Vendor pengangkut', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'name' => ['label' => 'Nama sopir', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
+                    'phone' => ['label' => 'Nomor HP', 'type' => 'text', 'rules' => ['required', 'string', 'max:40']],
+                ],
+            ],
             'locations' => [
                 'label' => 'Lokasi',
                 'model' => Location::class,
                 'sort' => 'name',
-                'columns' => ['name' => 'Nama lokasi', 'location_type' => 'Peran lokasi', 'address' => 'Alamat'],
-                'search' => ['name', 'location_type'],
-                'relations' => [],
+                'columns' => ['company.name' => 'Perusahaan', 'name' => 'Nama lokasi', 'location_type' => 'Peran lokasi', 'address' => 'Alamat'],
+                'search' => ['name', 'location_type', 'address'],
+                'relations' => ['company'],
                 'fields' => [
+                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')], 'options' => Company::orderBy('name')->pluck('name', 'id')->all()],
                     'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
-                    'address' => ['label' => 'Alamat', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
+                    'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
                     'latitude' => ['label' => 'Latitude', 'type' => 'hidden', 'rules' => ['nullable', 'required_with:longitude', 'numeric', 'between:-90,90']],
                     'longitude' => ['label' => 'Longitude', 'type' => 'hidden', 'rules' => ['nullable', 'required_with:latitude', 'numeric', 'between:-180,180']],
+                ],
+            ],
+            'warehouses' => [
+                'label' => 'Gudang',
+                'model' => Warehouse::class,
+                'sort' => 'name',
+                'columns' => ['company.name' => 'Perusahaan', 'name' => 'Nama gudang', 'address' => 'Alamat lengkap'],
+                'search' => ['name', 'address'],
+                'relations' => ['company'],
+                'fields' => [
+                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')], 'options' => Company::orderBy('name')->pluck('name', 'id')->all()],
+                    'name' => ['label' => 'Nama gudang', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true, 'unique_with' => ['company_id']],
+                    'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
                 ],
             ],
             'vendor-rates' => [
                 'label' => 'Tarif vendor',
                 'model' => VendorRate::class,
                 'sort' => 'effective_from',
-                'columns' => ['vendor.name' => 'Vendor', 'wasteType.name' => 'Jenis limbah', 'rate' => 'Tarif (mata uang belum ditentukan)', 'effective_from' => 'Berlaku sejak'],
+                'columns' => ['vendor.name' => 'Vendor', 'wasteType.name' => 'Nama Barang', 'rate' => 'Tarif (mata uang belum ditentukan)', 'effective_from' => 'Berlaku sejak'],
                 'search' => ['rate'],
                 'relations' => ['vendor', 'wasteType'],
                 'fields' => [
                     'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
-                    'waste_type_id' => ['label' => 'Jenis limbah', 'type' => 'select', 'rules' => ['required', Rule::exists('waste_types', 'id')], 'options' => WasteType::orderBy('name')->pluck('name', 'id')->all()],
+                    'waste_type_id' => ['label' => 'Nama Barang', 'type' => 'select', 'rules' => ['required', Rule::exists('waste_types', 'id')], 'options' => WasteType::orderBy('name')->pluck('name', 'id')->all()],
                     'rate' => ['label' => 'Tarif (mata uang belum ditentukan)', 'type' => 'number', 'rules' => ['required', 'numeric', 'min:0', 'max:9999999999999.99']],
                     'effective_from' => ['label' => 'Berlaku sejak', 'type' => 'date', 'rules' => ['required', 'date']],
                     'effective_to' => ['label' => 'Berlaku sampai (opsional)', 'type' => 'date', 'rules' => ['nullable', 'date', 'after_or_equal:effective_from']],
@@ -341,6 +387,10 @@ class MasterDataController extends Controller
 
             if ($metadata['unique'] ?? false) {
                 $unique = Rule::unique($record?->getTable() ?? (new $definition['model'])->getTable(), $field);
+
+                foreach ($metadata['unique_with'] ?? [] as $column) {
+                    $unique->where($column, request()->input($column));
+                }
 
                 if ($record !== null) {
                     $unique->ignore($record->getKey());

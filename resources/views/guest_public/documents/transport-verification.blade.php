@@ -24,18 +24,28 @@
                         <dd>{{ $transaction->transaction_number }}</dd>
                         <dt>Nomor IML resmi</dt>
                         <dd>{{ $transaction->iml_number }}</dd>
-                        <dt>Vendor</dt>
-                        <dd>{{ $transaction->vendor->name }}</dd>
+                        <dt>Vendor pengangkut</dt>
+                        <dd>{{ $documentSnapshot['vendor']['name'] ?: '—' }}</dd>
                         <dt>Tanggal pengangkutan</dt>
                         <dd>{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i') }} WIB</dd>
-                        <dt>Jenis limbah</dt>
-                        <dd>{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</dd>
+                        <dt>Nama Barang</dt>
+                        <dd>{{ $documentSnapshot['waste_type']['name'] ?: '—' }} · {{ $documentSnapshot['waste_type']['category'] }}</dd>
+                        <dt>Perusahaan asal</dt>
+                        <dd>{{ $documentSnapshot['origin']['company_name'] ?: '—' }}</dd>
                         <dt>Asal pengangkutan</dt>
-                        <dd>{{ $transaction->origin->name }}</dd>
+                        <dd>{{ $documentSnapshot['origin']['name'] ?: '—' }} · {{ $documentSnapshot['origin']['address'] ?: 'Alamat belum tersedia' }}</dd>
+                        <dt>Perusahaan tujuan</dt>
+                        <dd>{{ $documentSnapshot['destination']['company_name'] ?: '—' }}</dd>
                         <dt>Tujuan pengangkutan</dt>
-                        <dd>{{ $transaction->destination->name }}</dd>
-                        <dt>Kendaraan</dt>
-                        <dd>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</dd>
+                        <dd>{{ $documentSnapshot['destination']['name'] ?: '—' }} · {{ $documentSnapshot['destination']['address'] ?: 'Alamat belum tersedia' }}</dd>
+                        <dt>Jenis kendaraan</dt>
+                        <dd>{{ $documentSnapshot['vehicle']['vehicle_type'] ?: '—' }}</dd>
+                        <dt>Nomor polisi</dt>
+                        <dd>{{ $documentSnapshot['vehicle']['plate_number'] ?: '—' }}</dd>
+                        <dt>Nama sopir</dt>
+                        <dd>{{ $documentSnapshot['driver']['name'] ?? '—' }}</dd>
+                        <dt>Gudang</dt>
+                        <dd>{{ $documentSnapshot['warehouse']['name'] ?? '—' }}</dd>
                         <dt>Status tahapan</dt>
                         <dd>{{ $transaction->status->label() }}</dd>
                     </dl>

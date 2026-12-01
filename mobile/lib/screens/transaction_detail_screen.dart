@@ -637,7 +637,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                       value: transaction['vehicle'],
                     ),
                     _DetailRow(
-                      label: 'Jenis limbah',
+                      label: 'Nama Barang',
                       value: transaction['waste_type'],
                     ),
                     _DetailRow(

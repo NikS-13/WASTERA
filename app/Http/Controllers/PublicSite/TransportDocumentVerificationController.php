@@ -2,11 +2,12 @@
 
 namespace App\Http\Controllers\PublicSite;
 
-use App\Enums\TransactionStatus;
 use App\Enums\Role;
+use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\TransportTransaction;
 use App\Services\GeneratedTransportDocumentService;
+use App\Services\TransportSnapshotService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -19,6 +20,7 @@ class TransportDocumentVerificationController extends Controller
         string $token,
         string $type,
         GeneratedTransportDocumentService $generatedDocuments,
+        TransportSnapshotService $transportSnapshots,
     ): View|RedirectResponse {
         abort_unless(in_array($type, ['iml', 'surat-jalan'], true), 404);
 
@@ -74,6 +76,9 @@ class TransportDocumentVerificationController extends Controller
 
         return view('guest_public.documents.transport-verification', [
             'transaction' => $isValid ? $transaction : null,
+            'documentSnapshot' => $isValid && $transaction !== null
+                ? $transportSnapshots->resolve($transaction)
+                : null,
             'documentType' => $type === 'iml' ? 'IML' : 'Surat Jalan',
             'isValid' => $isValid,
             'invalidReason' => $invalidReason,

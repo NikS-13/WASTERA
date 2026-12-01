@@ -131,7 +131,7 @@ class ActivityLogController extends Controller
         'type' => 'Jenis',
         'vendor_name' => 'Vendor',
         'verification_status' => 'Status dokumen',
-        'waste_type_name' => 'Jenis limbah',
+        'waste_type_name' => 'Nama Barang',
     ];
 
     private const RESOURCE_LABELS = [
@@ -140,7 +140,7 @@ class ActivityLogController extends Controller
         'vendor-rates' => 'Tarif vendor',
         'vendors' => 'Vendor',
         'vehicles' => 'Kendaraan',
-        'waste-types' => 'Jenis limbah',
+        'waste-types' => 'Barang/Material',
     ];
 
     private const VALUE_LABELS = [
@@ -210,7 +210,7 @@ class ActivityLogController extends Controller
     }
 
     /**
-     * @param array<string, mixed> $properties
+     * @param  array<string, mixed>  $properties
      * @return list<string>
      */
     private function summaryItems(array $properties): array

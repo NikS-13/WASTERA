@@ -34,7 +34,7 @@
         <dl class="internal-detail-grid">
             <div><dt>Vendor</dt><dd>{{ $transaction->vendor->name }}</dd></div>
             <div><dt>Kendaraan</dt><dd>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</dd></div>
-            <div><dt>Jenis limbah</dt><dd>{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</dd></div>
+            <div><dt>Nama Barang</dt><dd>{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</dd></div>
             <div><dt>Nomor IML</dt><dd>{{ $transaction->iml_number ?: 'Belum dicatat' }}</dd></div>
             <div><dt>Kedatangan kendaraan</dt><dd>{{ $transaction->arrived_at ? $transaction->arrived_at->timezone('Asia/Jakarta')->format('d M Y, H:i') : 'Belum dicatat' }}@if ($transaction->arrived_at)<br><small>Dicatat oleh {{ $transaction->arrivalRecorder?->name ?? 'pengguna yang tidak lagi tersedia' }} · @if ($transaction->arrival_delay_minutes > 0) terlambat {{ intdiv($transaction->arrival_delay_minutes, 60) }} jam {{ $transaction->arrival_delay_minutes % 60 }} menit @else tepat waktu atau lebih awal @endif</small>@endif</dd></div>
             <div><dt>Tonase dokumen</dt><dd>{{ $transaction->document_tonnage !== null ? number_format((float) $transaction->document_tonnage, 3, ',', '.') : 'Belum dicatat' }}</dd></div>
@@ -48,14 +48,18 @@
     @if (auth()->user()->hasPermission('documents.download'))
         <section class="internal-panel internal-section-gap">
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">DOKUMEN OTOMATIS</span><h2>IML dan Surat Jalan</h2></div></div>
-            <p class="internal-field-help">QR transaksi hanya dicetak pada PDF IML. Surat Jalan dibuat otomatis tanpa QR terpisah.</p>
+            <p class="internal-field-help">Pilih dokumen untuk membukanya di penampil PDF. Cetak dan unduh tersedia pada toolbar penampil PDF. QR transaksi hanya dicetak pada IML.</p>
             <div class="internal-action-toolbar">
-                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'iml'], false) }}" target="_blank" rel="noopener">Lihat IML</a>
-                <a class="internal-button internal-button-secondary" href="{{ route('documents.public-verification', ['token' => $transaction->qr_token, 'type' => 'iml']) }}" target="_blank" rel="noopener">Cetak IML</a>
-                <a class="internal-button internal-button-secondary" href="{{ route('documents.public-iml-download', ['token' => $transaction->qr_token]) }}">Unduh IML</a>
-                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Lihat Surat Jalan</a>
-                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Cetak Surat Jalan</a>
-                <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated.download', [$transaction, 'surat-jalan'], false) }}">Unduh Surat Jalan</a>
+                @if ($generatedDocuments['iml'])
+                    <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'iml'], false) }}" target="_blank" rel="noopener">Lihat IML</a>
+                @else
+                    <span class="internal-status-pill is-inactive">IML belum tersedia</span>
+                @endif
+                @if ($generatedDocuments['surat-jalan'])
+                    <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.generated', [$transaction, 'surat-jalan'], false) }}" target="_blank" rel="noopener">Lihat Surat Jalan</a>
+                @else
+                    <span class="internal-status-pill is-inactive">Surat Jalan belum tersedia</span>
+                @endif
                 @if (auth()->user()->hasPermission('transport.update') && ! $generatedDocuments['iml'])
                     <form method="POST" action="{{ route('transactions.documents.generated.regenerate', [$transaction, 'iml']) }}">
                         @csrf

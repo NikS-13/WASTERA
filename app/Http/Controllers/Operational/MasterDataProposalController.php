@@ -3,14 +3,15 @@
 namespace App\Http\Controllers\Operational;
 
 use App\Http\Controllers\Controller;
-use App\Models\MasterDataProposal;
+use App\Models\Company;
 use App\Models\Location;
+use App\Models\MasterDataProposal;
+use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorRate;
-use App\Services\MasterDataProposalService;
-use App\Services\AuditTrail;
-use App\Models\Vehicle;
 use App\Models\WasteType;
+use App\Services\AuditTrail;
+use App\Services\MasterDataProposalService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -37,6 +38,7 @@ class MasterDataProposalController extends Controller
                     $category => $proposalService->definition($category),
                 ]),
             'targets' => [
+                'companies' => Company::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
                 'vendors' => Vendor::query()->orderBy('name')->get(['id', 'name']),
                 'vehicles' => Vehicle::query()->orderBy('plate_number')->get(['id', 'plate_number']),
                 'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
@@ -99,6 +101,12 @@ class MasterDataProposalController extends Controller
                 ),
             ),
         ])->validate();
+
+        if ($categoryData['category'] === 'locations' && $categoryData['type'] === 'add') {
+            Validator::make($validated, [
+                'proposed_data.company_id' => ['required', 'integer', Rule::exists('companies', 'id')->where('is_active', true)],
+            ])->validate();
+        }
 
         if ($categoryData['category'] === 'locations') {
             $hasLatitude = isset($validated['proposed_data']['latitude']);

@@ -16,7 +16,6 @@ use App\Models\WeighingRecord;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -27,10 +26,11 @@ class TransportWorkflow
         private readonly VendorInvoiceAutomationService $vendorInvoiceAutomation,
         private readonly ImlNumberRegistry $imlNumberRegistry,
         private readonly GeneratedTransportDocumentService $generatedDocuments,
+        private readonly TransportSnapshotService $transportSnapshots,
     ) {}
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      */
     public function createTransaction(array $data, User $actor): TransportTransaction
     {
@@ -64,6 +64,9 @@ class TransportWorkflow
                 'created_by' => $actor->id,
                 'updated_by' => $actor->id,
             ]);
+            $transaction->update([
+                'document_snapshot' => $this->transportSnapshots->capture($transaction),
+            ]);
 
             $this->imlNumberRegistry->reserve($imlNumber, (int) $transaction->getKey());
             $this->auditTrail->record('transport.created', $transaction, $this->safeTransactionSnapshot($transaction), actor: $actor);
@@ -73,7 +76,7 @@ class TransportWorkflow
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      */
     public function updateTransaction(TransportTransaction $transaction, array $data, User $actor): TransportTransaction
     {
@@ -139,6 +142,10 @@ class TransportWorkflow
                 ] : []),
                 'updated_by' => $actor->id,
             ]);
+            $locked->unsetRelations();
+            $locked->update([
+                'document_snapshot' => $this->transportSnapshots->capture($locked),
+            ]);
 
             $this->auditTrail->record('transport.updated', $locked, [
                 'before' => $before,
@@ -165,8 +172,7 @@ class TransportWorkflow
         TransportTransaction $transaction,
         User $actor,
         DateTimeInterface|string|null $actualArrivalAt = null,
-    ): void
-    {
+    ): void {
         DB::transaction(function () use ($transaction, $actor, $actualArrivalAt): void {
             $locked = TransportTransaction::whereKey($transaction->getKey())->lockForUpdate()->firstOrFail();
 
@@ -251,7 +257,7 @@ class TransportWorkflow
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      */
     public function recordTare(TransportTransaction $transaction, array $data, User $actor): WeighingRecord
     {
@@ -333,7 +339,7 @@ class TransportWorkflow
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      */
     public function recordGross(TransportTransaction $transaction, array $data, User $actor): WeighingRecord
     {
@@ -788,7 +794,7 @@ class TransportWorkflow
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      */
     private function recordInitialEvidenceVersion(
         WeighingRecord $record,
@@ -835,9 +841,11 @@ class TransportWorkflow
             'scheduled_at' => $transaction->scheduled_at?->toIso8601String(),
             'vendor_id' => $transaction->vendor_id,
             'vehicle_id' => $transaction->vehicle_id,
+            'driver_id' => $transaction->driver_id,
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'warehouse_id' => $transaction->warehouse_id,
             'document_tonnage' => $transaction->document_tonnage,
             'status' => $transaction->status->value,
         ];

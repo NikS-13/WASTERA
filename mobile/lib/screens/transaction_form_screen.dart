@@ -28,9 +28,11 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   Map<String, dynamic>? _transaction;
   String? _vendorId;
   String? _vehicleId;
+  String? _driverId;
   String? _wasteTypeId;
   String? _originId;
   String? _destinationId;
+  String? _warehouseId;
   String? _errorMessage;
   bool _isLoading = true;
   bool _isSaving = false;
@@ -104,16 +106,18 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     _notesController.text = transaction['notes']?.toString() ?? '';
     _vendorId = transaction['vendor_id']?.toString();
     _vehicleId = transaction['vehicle_id']?.toString();
+    _driverId = transaction['driver_id']?.toString();
     _wasteTypeId = transaction['waste_type_id']?.toString();
     _originId = transaction['origin_location_id']?.toString();
     _destinationId = transaction['destination_location_id']?.toString();
+    _warehouseId = transaction['warehouse_id']?.toString();
   }
 
   String _formatDateTime(DateTime value) {
-    final local = value.toLocal();
+    final jakarta = value.toUtc().add(const Duration(hours: 7));
     String twoDigits(int number) => number.toString().padLeft(2, '0');
-    return '${local.year}-${twoDigits(local.month)}-${twoDigits(local.day)}'
-        'T${twoDigits(local.hour)}:${twoDigits(local.minute)}';
+    return '${jakarta.year}-${twoDigits(jakarta.month)}-${twoDigits(jakarta.day)}'
+        'T${twoDigits(jakarta.hour)}:${twoDigits(jakarta.minute)}';
   }
 
   List<Map<String, dynamic>> _items(String key) {
@@ -140,9 +144,11 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       'scheduled_at': _scheduleController.text.trim(),
       'vendor_id': _vendorId,
       'vehicle_id': _vehicleId,
+      'driver_id': _driverId,
       'waste_type_id': _wasteTypeId,
       'origin_location_id': _originId,
       'destination_location_id': _destinationId,
+      'warehouse_id': _warehouseId,
       'document_tonnage': _tonnageController.text.trim().isEmpty
           ? null
           : _tonnageController.text.trim(),
@@ -246,9 +252,26 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     label: 'Jadwal',
                     helperText: 'Pilih tanggal dan waktu pengangkutan.',
                     validator: (value) {
-                      if (value == null ||
-                          DateTime.tryParse(value.trim()) == null) {
+                      final scheduled = value == null
+                          ? null
+                          : DateTime.tryParse(value.trim());
+                      if (scheduled == null) {
                         return 'Masukkan jadwal yang valid.';
+                      }
+                      final jakartaNow = DateTime.now().toUtc().add(
+                        const Duration(hours: 7),
+                      );
+                      final jakartaToday = DateTime(
+                        jakartaNow.year,
+                        jakartaNow.month,
+                        jakartaNow.day,
+                      );
+                      if (DateTime(
+                        scheduled.year,
+                        scheduled.month,
+                        scheduled.day,
+                      ).isBefore(jakartaToday)) {
+                        return 'Tanggal jadwal tidak boleh sebelum hari ini (WIB).';
                       }
                       return null;
                     },
@@ -292,6 +315,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       )) {
                         _vehicleId = null;
                       }
+                      if (!_items('drivers').any(
+                        (driver) =>
+                            driver['id'].toString() == _driverId &&
+                            driver['vendor_id'].toString() == value,
+                      )) {
+                        _driverId = null;
+                      }
                     }),
                   ),
                   const SizedBox(height: 12),
@@ -304,13 +334,27 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                               vehicle['vendor_id'].toString() == _vendorId,
                         )
                         .toList(),
-                    itemLabel: 'plate_number',
+                    itemLabel: 'label',
                     onChanged: (value) => setState(() => _vehicleId = value),
                     enabled: _vendorId != null,
                   ),
                   const SizedBox(height: 12),
                   _dropdown(
-                    label: 'Jenis limbah',
+                    label: 'Sopir',
+                    value: _driverId,
+                    items: _items('drivers')
+                        .where(
+                          (driver) =>
+                              driver['vendor_id'].toString() == _vendorId,
+                        )
+                        .toList(),
+                    itemLabel: 'label',
+                    onChanged: (value) => setState(() => _driverId = value),
+                    enabled: _vendorId != null,
+                  ),
+                  const SizedBox(height: 12),
+                  _dropdown(
+                    label: 'Nama Barang',
                     value: _wasteTypeId,
                     items: _items('waste_types'),
                     itemLabel: 'name',
@@ -336,6 +380,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     itemLabel: 'name',
                     onChanged: (value) =>
                         setState(() => _destinationId = value),
+                  ),
+                  const SizedBox(height: 12),
+                  _dropdown(
+                    label: 'Nama Gudang',
+                    value: _warehouseId,
+                    items: _items('warehouses'),
+                    itemLabel: 'label',
+                    onChanged: (value) => setState(() => _warehouseId = value),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(

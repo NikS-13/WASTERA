@@ -50,7 +50,7 @@ class MasterDataProposal extends Model
             'vendors' => 'Vendor',
             'vehicles' => 'Kendaraan',
             'locations' => 'Lokasi',
-            'waste-types' => 'Jenis limbah',
+            'waste-types' => 'Barang/Material',
             'vendor-rates' => 'Tarif vendor',
             default => 'Data referensi',
         };

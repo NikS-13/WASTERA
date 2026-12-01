@@ -14,6 +14,10 @@
     </style>
 </head>
 <body>
+    @php($transportSnapshot = $transport_snapshot)
+    @php($origin = $transportSnapshot['origin'])
+    @php($destination = $transportSnapshot['destination'])
+    @php($warehouse = $transportSnapshot['warehouse'])
     <h1>Bukti Penimbangan</h1>
     <p>Dokumen dibuat otomatis dari catatan penimbangan WASTERA.</p>
 
@@ -21,10 +25,19 @@
     <table>
         <tr><th>Nomor transaksi</th><td>{{ $transaction->transaction_number }}</td></tr>
         <tr><th>Nomor IML resmi</th><td>{{ $transaction->iml_number }}</td></tr>
-        <tr><th>Vendor</th><td>{{ $transaction->vendor->name }}</td></tr>
-        <tr><th>Kendaraan</th><td>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</td></tr>
-        <tr><th>Jenis limbah</th><td>{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</td></tr>
-        <tr><th>Asal dan tujuan</th><td>{{ $transaction->origin->name }} → {{ $transaction->destination->name }}</td></tr>
+        <tr><th>Vendor pengangkut</th><td>{{ $transportSnapshot['vendor']['name'] ?: '—' }}</td></tr>
+        <tr><th>Jenis kendaraan</th><td>{{ $transportSnapshot['vehicle']['vehicle_type'] ?: '—' }}</td></tr>
+        <tr><th>Nomor polisi</th><td>{{ $transportSnapshot['vehicle']['plate_number'] ?: '—' }}</td></tr>
+        <tr><th>Nama sopir</th><td>{{ $transportSnapshot['driver']['name'] ?? '—' }}</td></tr>
+        @if ($transportSnapshot['driver']['phone'] ?? false)
+            <tr><th>Nomor HP sopir</th><td>{{ $transportSnapshot['driver']['phone'] }}</td></tr>
+        @endif
+        <tr><th>Nama Barang</th><td>{{ $transportSnapshot['waste_type']['name'] ?: '—' }}{{ $transportSnapshot['waste_type']['category'] ? ' · '.$transportSnapshot['waste_type']['category'] : '' }}</td></tr>
+        <tr><th>Perusahaan asal</th><td>{{ $origin['company_name'] ?: '—' }}</td></tr>
+        <tr><th>Lokasi asal</th><td>{{ $origin['name'] ?: '—' }}{{ $origin['address'] ? ' · '.$origin['address'] : '' }}</td></tr>
+        <tr><th>Perusahaan tujuan</th><td>{{ $destination['company_name'] ?: '—' }}</td></tr>
+        <tr><th>Lokasi tujuan</th><td>{{ $destination['name'] ?: '—' }}{{ $destination['address'] ? ' · '.$destination['address'] : '' }}</td></tr>
+        <tr><th>Gudang</th><td>{{ $warehouse['name'] ?? '—' }}{{ ($warehouse['address'] ?? null) ? ' · '.$warehouse['address'] : '' }}{{ ($warehouse['company_name'] ?? null) ? ' · '.$warehouse['company_name'] : '' }}</td></tr>
         <tr><th>Versi dokumen</th><td>{{ $document_version }}</td></tr>
         <tr><th>Tahap dokumen</th><td>{{ $stage === 'tare' ? 'Tara — belum lengkap' : ($stage === 'gross' ? 'Tara, Bruto, dan Netto' : ($stage === 'approval' ? 'Keputusan Supervisor' : 'Persetujuan koreksi Supervisor')) }}</td></tr>
         <tr><th>Versi catatan timbang</th><td>{{ $record->version }} · {{ $record->status->value === 'current' ? 'Aktif' : 'Digantikan' }}</td></tr>

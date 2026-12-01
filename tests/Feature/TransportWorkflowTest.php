@@ -8,6 +8,8 @@ use App\Enums\TransactionStatus;
 use App\Enums\WeighingRecordStatus;
 use App\Models\AccessPermission;
 use App\Models\AuditLog;
+use App\Models\Company;
+use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportTransaction;
 use App\Models\User;
@@ -17,6 +19,7 @@ use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
 use App\Models\VendorInvoicePayment;
 use App\Models\VendorRate;
+use App\Models\Warehouse;
 use App\Models\WasteType;
 use App\Models\WeighingRecord;
 use App\Services\GeneratedTransportDocumentService;
@@ -24,6 +27,7 @@ use App\Services\ImlNumberRegistry;
 use App\Services\OperationalTonnageSummary;
 use App\Services\TransportProgressTimeline;
 use App\Services\TransportQrCodeService;
+use App\Services\TransportSnapshotService;
 use App\Services\TransportWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -83,8 +87,10 @@ class TransportWorkflowTest extends TestCase
             'generated/'.$transaction->id.'/surat-jalan.pdf',
         ]);
 
+        $documentSnapshot = app(TransportSnapshotService::class)->resolve($transaction);
         $imlPdfView = view('workspace.documents.transport', [
             'transaction' => $transaction,
+            'documentSnapshot' => $documentSnapshot,
             'documentType' => 'IML',
             'qrCodeDataUri' => 'data:image/svg+xml;base64,',
         ])->render();
@@ -93,6 +99,7 @@ class TransportWorkflowTest extends TestCase
 
         $waybillPdfView = view('workspace.documents.transport', [
             'transaction' => $transaction,
+            'documentSnapshot' => $documentSnapshot,
             'documentType' => 'Surat Jalan',
             'qrCodeDataUri' => null,
         ])->render();
@@ -108,6 +115,9 @@ class TransportWorkflowTest extends TestCase
     {
         Storage::fake('transport_documents');
         [$operator, , , $transaction] = $this->createWorkflowFixture();
+        $documents = app(GeneratedTransportDocumentService::class);
+        $this->assertTrue($documents->regenerate($transaction, 'iml'));
+        $this->assertTrue($documents->regenerate($transaction, 'surat-jalan'));
         $context = 'w00000000-0000-4000-8000-000000000099';
 
         $this->post(route('login.store'), [
@@ -125,7 +135,11 @@ class TransportWorkflowTest extends TestCase
         $response->assertDontSee('data:image/svg+xml;base64,', false)
             ->assertDontSee('QR Code IML')
             ->assertSee('Lihat IML')
-            ->assertSee('Cetak Surat Jalan');
+            ->assertSee('Lihat Surat Jalan')
+            ->assertDontSee('Cetak IML')
+            ->assertDontSee('Unduh IML')
+            ->assertDontSee('Cetak Surat Jalan')
+            ->assertDontSee('Unduh Surat Jalan');
     }
 
     public function test_document_qr_opens_public_verification_without_login_or_operational_side_effects(): void
@@ -279,9 +293,11 @@ class TransportWorkflowTest extends TestCase
                 'scheduled_at' => now('Asia/Jakarta')->addDays(2)->format('Y-m-d\TH:i'),
                 'vendor_id' => $existingTransaction->vendor_id,
                 'vehicle_id' => $existingTransaction->vehicle_id,
+                'driver_id' => $existingTransaction->driver_id,
                 'waste_type_id' => $existingTransaction->waste_type_id,
                 'origin_location_id' => $existingTransaction->origin_location_id,
                 'destination_location_id' => $existingTransaction->destination_location_id,
+                'warehouse_id' => $existingTransaction->warehouse_id,
             ])
             ->assertRedirect();
 
@@ -290,11 +306,14 @@ class TransportWorkflowTest extends TestCase
             'generated/'.$created->id.'/iml.pdf',
             'generated/'.$created->id.'/surat-jalan.pdf',
         ]);
+        $generatedDocuments = app(GeneratedTransportDocumentService::class);
+        $this->assertTrue($generatedDocuments->exists($created, 'iml'));
+        $this->assertTrue($generatedDocuments->exists($created, 'surat-jalan'));
         $detail = $this->actingAs($operator, 'web')
             ->get(route('transactions.show', $created))
             ->assertOk()
             ->assertSee('PDF IML tersedia dan dapat dibuka.')
-            ->assertSee('PDF Surat Jalan sistem tersedia.')
+            ->assertSee('PDF Surat Jalan sistem tersedia dan dibuat')
             ->assertSee('Buka PDF IML')
             ->assertSee('Buka PDF Surat Jalan')
             ->assertDontSee('Unggah Surat Jalan')
@@ -306,8 +325,8 @@ class TransportWorkflowTest extends TestCase
             route('transactions.documents.generated', [$created, 'surat-jalan'], false),
             $timeline[2]['action_url'],
         );
-        $this->assertSame('completed', $timeline[0]['status']);
-        $this->assertSame('Buka PDF IML', $timeline[0]['action_label']);
+        $this->assertSame('completed', $timeline[1]['status']);
+        $this->assertSame('Buka PDF IML', $timeline[1]['action_label']);
         $this->assertSame(TransactionStatus::Scheduled, $created->fresh()->status);
         $this->assertNull($created->fresh()->arrived_at);
 
@@ -322,6 +341,53 @@ class TransportWorkflowTest extends TestCase
         }
     }
 
+    public function test_schedule_snapshots_master_data_for_documents_and_keeps_it_unchanged_after_master_edits(): void
+    {
+        Storage::fake('transport_documents');
+        [, , , $transaction] = $this->createWorkflowFixture();
+        $transaction = $transaction->fresh([
+            'vehicle',
+            'driver',
+            'wasteType',
+            'origin.company',
+            'destination.company',
+            'warehouse.company',
+        ]);
+        $snapshot = $transaction->document_snapshot;
+        $documents = app(GeneratedTransportDocumentService::class);
+
+        $this->assertSame($transaction->driver_id, $transaction->driver->id);
+        $this->assertSame($transaction->warehouse_id, $transaction->warehouse->id);
+        $this->assertSame(2, $transaction->origin->company->locations()->count());
+        $this->assertSame('Sopir Uji', $snapshot['driver']['name']);
+        $this->assertSame('08123456789', $snapshot['driver']['phone']);
+        $this->assertSame('Gudang Uji', $snapshot['warehouse']['name']);
+        $this->assertSame('Alamat Asal Uji', $snapshot['origin']['address']);
+        $this->assertTrue($documents->regenerate($transaction, 'iml'));
+        $originalPdf = $documents->contents($transaction, 'iml');
+
+        $transaction->vehicle->update(['plate_number' => 'B 1234 XYZ']);
+        $transaction->driver->update(['name' => 'Sopir Baru', 'phone' => '08999999999']);
+        $transaction->wasteType->update(['name' => 'Barang Baru']);
+        $transaction->origin->company->update(['name' => 'PT Baru']);
+        $transaction->warehouse->update(['name' => 'Gudang Baru', 'address' => 'Alamat Baru']);
+
+        $this->assertSame($snapshot, $transaction->fresh()->document_snapshot);
+        $this->assertSame($originalPdf, $documents->contents($transaction->fresh(), 'iml'));
+
+        $renderedDocument = view('workspace.documents.transport', [
+            'transaction' => $transaction,
+            'documentSnapshot' => $snapshot,
+            'documentType' => 'IML',
+            'qrCodeDataUri' => null,
+        ])->render();
+        $this->assertStringContainsString('Sopir Uji', $renderedDocument);
+        $this->assertStringContainsString('08123456789', $renderedDocument);
+        $this->assertStringContainsString('TEST-001', $renderedDocument);
+        $this->assertStringContainsString('Gudang Uji', $renderedDocument);
+        $this->assertStringNotContainsString('Sopir Baru', $renderedDocument);
+    }
+
     public function test_iml_timeline_requires_an_official_eight_digit_number_and_a_generated_pdf(): void
     {
         Storage::fake('transport_documents');
@@ -331,7 +397,7 @@ class TransportWorkflowTest extends TestCase
 
         $transaction->update(['iml_number' => 'INVALID1']);
         $this->assertTrue($documents->regenerate($transaction->fresh(), 'iml'));
-        $imlStage = $timeline->for($transaction->fresh())[0];
+        $imlStage = $timeline->for($transaction->fresh())[1];
 
         $this->assertSame('issue', $imlStage['status']);
         $this->assertNull($imlStage['action_url']);
@@ -339,7 +405,7 @@ class TransportWorkflowTest extends TestCase
 
         $transaction->update(['iml_number' => null, 'iml_recorded_at' => null]);
         $this->assertTrue($documents->regenerate($transaction->fresh(), 'iml'));
-        $imlStage = $timeline->for($transaction->fresh())[0];
+        $imlStage = $timeline->for($transaction->fresh())[1];
 
         $this->assertSame('waiting', $imlStage['status']);
         $this->assertNull($imlStage['action_url']);
@@ -444,9 +510,11 @@ class TransportWorkflowTest extends TestCase
             'scheduled_at' => now('Asia/Jakarta')->addDays(2)->format('Y-m-d\TH:i'),
             'vendor_id' => $transaction->vendor_id,
             'vehicle_id' => $transaction->vehicle_id,
+            'driver_id' => $transaction->driver_id,
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'warehouse_id' => $transaction->warehouse_id,
         ];
 
         foreach ([
@@ -542,9 +610,11 @@ class TransportWorkflowTest extends TestCase
             'scheduled_at' => now(),
             'vendor_id' => $transaction->vendor_id,
             'vehicle_id' => $transaction->vehicle_id,
+            'driver_id' => $transaction->driver_id,
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'warehouse_id' => $transaction->warehouse_id,
             'iml_number' => $legacyNumber,
             'status' => TransactionStatus::Cancelled,
             'created_by' => $operator->id,
@@ -606,7 +676,7 @@ class TransportWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('id="vehicle-id"', false)
             ->assertSee('value="'.$transaction->vehicle_id.'" data-vendor="'.$transaction->vendor_id.'"', false)
-            ->assertSee('Kendaraan aktif ditampilkan sebelum vendor dipilih');
+            ->assertSee('Pilih kendaraan dari vendor yang sama');
     }
 
     public function test_schedule_forms_hide_document_tonnage_and_edit_preserves_existing_value(): void
@@ -629,9 +699,11 @@ class TransportWorkflowTest extends TestCase
                 'scheduled_at' => $transaction->scheduled_at->timezone('Asia/Jakarta')->format('Y-m-d\TH:i:s'),
                 'vendor_id' => $transaction->vendor_id,
                 'vehicle_id' => $transaction->vehicle_id,
+                'driver_id' => $transaction->driver_id,
                 'waste_type_id' => $transaction->waste_type_id,
                 'origin_location_id' => $transaction->origin_location_id,
                 'destination_location_id' => $transaction->destination_location_id,
+                'warehouse_id' => $transaction->warehouse_id,
                 'notes' => '',
             ])
             ->assertRedirect(route('transactions.show', $transaction));
@@ -1242,7 +1314,8 @@ class TransportWorkflowTest extends TestCase
         $this->actingAs($supervisor, 'web')
             ->get(route('transactions.show', $transaction))
             ->assertOk()
-            ->assertSee('Tonase Netto tersedia di rekapitulasi.');
+            ->assertSee('Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.')
+            ->assertDontSee('Tonase Netto tersedia di rekapitulasi.');
     }
 
     public function test_weight_correction_is_separate_from_normal_transport_progress(): void
@@ -1487,7 +1560,8 @@ class TransportWorkflowTest extends TestCase
             ->assertSee('Invoice belum dicatat')
             ->assertSee('vendor mengirim invoice atau surat tagihan')
             ->assertSee('Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.')
-            ->assertSee('Tonase Netto tersedia di rekapitulasi.');
+            ->assertSee('Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.')
+            ->assertDontSee('Tonase Netto tersedia di rekapitulasi.');
     }
 
     public function test_weighing_result_pdf_is_generated_from_versioned_measurements_and_is_permission_protected(): void
@@ -1524,6 +1598,7 @@ class TransportWorkflowTest extends TestCase
             'recorded_at' => $record->updated_at,
             'generated_at' => now(),
             'is_tare_snapshot' => false,
+            'transport_snapshot' => app(TransportSnapshotService::class)->resolve($transaction),
             'verification_status' => 'Belum diverifikasi Supervisor',
             'verificationStatus' => 'Belum diverifikasi Supervisor',
         ])->render();
@@ -1687,9 +1762,11 @@ class TransportWorkflowTest extends TestCase
             'iml_number' => $transaction->iml_number,
             'vendor_id' => $transaction->vendor_id,
             'vehicle_id' => $transaction->vehicle_id,
+            'driver_id' => $transaction->driver_id,
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'warehouse_id' => $transaction->warehouse_id,
             'document_tonnage' => $transaction->document_tonnage,
             'notes' => $transaction->notes,
         ];
@@ -1745,9 +1822,11 @@ class TransportWorkflowTest extends TestCase
             'iml_number' => $transaction->iml_number,
             'vendor_id' => $transaction->vendor_id,
             'vehicle_id' => $transaction->vehicle_id,
+            'driver_id' => $transaction->driver_id,
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'warehouse_id' => $transaction->warehouse_id,
             'document_tonnage' => $transaction->document_tonnage,
             'notes' => $transaction->notes,
         ];
@@ -2081,9 +2160,22 @@ class TransportWorkflowTest extends TestCase
         $weigher = User::factory()->create(['role' => Role::Weighing, 'is_active' => true]);
         $supervisor = User::factory()->create(['role' => Role::Supervisor, 'is_active' => true]);
         $vendor = Vendor::create(['name' => 'Vendor Uji', 'is_active' => true]);
+        $company = Company::create(['name' => 'Perusahaan Uji', 'is_active' => true]);
         $vehicle = Vehicle::create([
             'vendor_id' => $vendor->id,
             'plate_number' => 'TEST-001',
+            'is_active' => true,
+        ]);
+        $driver = Driver::create([
+            'vendor_id' => $vendor->id,
+            'name' => 'Sopir Uji',
+            'phone' => '08123456789',
+            'is_active' => true,
+        ]);
+        $warehouse = Warehouse::create([
+            'company_id' => $company->id,
+            'name' => 'Gudang Uji',
+            'address' => 'Alamat Gudang Uji',
             'is_active' => true,
         ]);
         $wasteType = WasteType::create([
@@ -2093,12 +2185,16 @@ class TransportWorkflowTest extends TestCase
             'is_active' => true,
         ]);
         $origin = Location::create([
+            'company_id' => $company->id,
             'name' => 'Lokasi Asal Uji',
+            'address' => 'Alamat Asal Uji',
             'location_type' => 'asal',
             'is_active' => true,
         ]);
         $destination = Location::create([
+            'company_id' => $company->id,
             'name' => 'Lokasi Tujuan Uji',
+            'address' => 'Alamat Tujuan Uji',
             'location_type' => 'tujuan',
             'is_active' => true,
         ]);
@@ -2107,9 +2203,11 @@ class TransportWorkflowTest extends TestCase
             'iml_number' => '44189761',
             'vendor_id' => $vendor->id,
             'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $origin->id,
             'destination_location_id' => $destination->id,
+            'warehouse_id' => $warehouse->id,
             'document_tonnage' => '900.000',
             'notes' => null,
         ], $operator);

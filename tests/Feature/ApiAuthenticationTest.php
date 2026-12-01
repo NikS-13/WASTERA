@@ -6,11 +6,14 @@ use App\Enums\Role;
 use App\Enums\TransactionStatus;
 use App\Http\Middleware\EnsureApiAccountIsActive;
 use App\Models\AccessPermission;
+use App\Models\Company;
+use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\Vendor;
+use App\Models\Warehouse;
 use App\Models\WasteType;
 use App\Services\TransportWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -293,6 +296,20 @@ class ApiAuthenticationTest extends TestCase
         $vehicle = Vehicle::create([
             'vendor_id' => $vendor->id,
             'plate_number' => 'MOB-001',
+            'vehicle_type' => 'Dump Truck',
+            'is_active' => true,
+        ]);
+        $driver = Driver::create([
+            'vendor_id' => $vendor->id,
+            'name' => 'Sopir API',
+            'phone' => '08123456789',
+            'is_active' => true,
+        ]);
+        $company = Company::create(['name' => 'PT API', 'is_active' => true]);
+        $warehouse = Warehouse::create([
+            'company_id' => $company->id,
+            'name' => 'Gudang API',
+            'address' => 'Alamat Gudang API',
             'is_active' => true,
         ]);
         $wasteType = WasteType::create([
@@ -302,12 +319,16 @@ class ApiAuthenticationTest extends TestCase
             'is_active' => true,
         ]);
         $origin = Location::create([
+            'company_id' => $company->id,
             'name' => 'Asal API',
+            'address' => 'Alamat Asal API',
             'location_type' => 'asal',
             'is_active' => true,
         ]);
         $destination = Location::create([
+            'company_id' => $company->id,
             'name' => 'Tujuan API',
+            'address' => 'Alamat Tujuan API',
             'location_type' => 'tujuan',
             'is_active' => true,
         ]);
@@ -316,9 +337,11 @@ class ApiAuthenticationTest extends TestCase
             'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
             'vendor_id' => $vendor->id,
             'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $origin->id,
             'destination_location_id' => $destination->id,
+            'warehouse_id' => $warehouse->id,
             'document_tonnage' => '12.500',
             'notes' => 'Dibuat melalui client mobile',
         ];
@@ -327,13 +350,18 @@ class ApiAuthenticationTest extends TestCase
             ->getJson(route('api.v1.transactions.options'))
             ->assertOk()
             ->assertJsonPath('data.vendors.0.name', 'Vendor API')
-            ->assertJsonPath('data.vehicles.0.plate_number', 'MOB-001');
+            ->assertJsonPath('data.vehicles.0.plate_number', 'MOB-001')
+            ->assertJsonPath('data.vehicles.0.vehicle_type', 'Dump Truck')
+            ->assertJsonPath('data.drivers.0.name', 'Sopir API')
+            ->assertJsonPath('data.warehouses.0.name', 'Gudang API');
 
         $created = $this->withToken($token)
             ->postJson(route('api.v1.transactions.store'), $payload)
             ->assertCreated()
             ->assertJsonPath('data.transaction.status', TransactionStatus::Scheduled->value)
             ->assertJsonPath('data.transaction.iml_number', '55000100')
+            ->assertJsonPath('data.transaction.driver_id', $driver->id)
+            ->assertJsonPath('data.transaction.warehouse_id', $warehouse->id)
             ->assertJsonPath('document_generation_failures', []);
         $transactionId = $created->json('data.transaction.id');
         $transaction = TransportTransaction::query()->findOrFail($transactionId);

@@ -2,10 +2,13 @@
 
 namespace App\Services;
 
+use App\Enums\ApprovalDecision;
 use App\Enums\TransactionStatus;
+use App\Models\Approval;
 use App\Models\AuditLog;
 use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
+use App\Models\WeighingCorrectionRequest;
 use Illuminate\Support\Carbon;
 
 class TransportProgressTimeline
@@ -61,13 +64,88 @@ class TransportProgressTimeline
                 ? 'Biaya/invoice lama tercatat'.($legacyInvoice->invoice_number ? ' · '.$legacyInvoice->invoice_number : '').' · '.$legacyInvoice->created_at?->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB'
                 : 'Invoice belum dicatat · catat setelah vendor mengirim invoice atau surat tagihan (tidak menghalangi penyelesaian pengangkutan)');
         $inTransitEvent = $events->get('transport.marked_in_transit');
+        $createdEvent = $events->get('transport.created');
+        $monitoringEvent = $events->get('transport.submitted_for_monitoring');
+        $completionEvent = $events->get('transport.completed');
+        $generatedImlAt = $this->generatedDocuments->generatedAt($transaction, 'iml');
+        $generatedWaybillAt = $this->generatedDocuments->generatedAt($transaction, 'surat-jalan');
+        $latestApproval = $transaction->approvals()->with('approver')->latest('id')->first();
+        $latestCorrection = $transaction->correctionRequests()
+            ->with(['requester', 'decider'])
+            ->latest('id')
+            ->first();
+        $latestCorrectionAt = $latestCorrection?->decided_at ?? $latestCorrection?->created_at;
+        $correctionIsLatest = $latestCorrection !== null
+            && ($latestApproval === null
+                || ($latestCorrectionAt !== null
+                    && $latestApproval->created_at !== null
+                    && $latestCorrectionAt->greaterThan($latestApproval->created_at)));
+        $supervisorEventAt = null;
+        $supervisorActor = null;
+        $supervisorStatus = 'not-required';
+        $supervisorDetails = [
+            'Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.',
+            'Rekapitulasi tonase hanya memasukkan transaksi yang memenuhi status persetujuan Supervisor.',
+        ];
+
+        if ($correctionIsLatest && $latestCorrection instanceof WeighingCorrectionRequest) {
+            $supervisorEventAt = $latestCorrectionAt;
+            $supervisorActor = $latestCorrection->decider?->name ?? $latestCorrection->requester?->name;
+            $supervisorStatus = match ($latestCorrection->status) {
+                'approved' => 'completed',
+                'rejected' => 'issue',
+                default => 'active',
+            };
+            $supervisorDetails = [
+                'Permintaan koreksi: '.$latestCorrection->request_reason,
+                match ($latestCorrection->status) {
+                    'approved' => 'Koreksi disetujui Supervisor; penimbangan ulang mengikuti alur yang tersedia.',
+                    'rejected' => 'Permintaan koreksi ditolak Supervisor.',
+                    default => 'Permintaan koreksi menunggu keputusan Supervisor.',
+                },
+                $latestCorrection->decision_note ? 'Catatan Supervisor: '.$latestCorrection->decision_note : 'Belum ada catatan keputusan Supervisor.',
+            ];
+        } elseif ($latestApproval instanceof Approval) {
+            $supervisorEventAt = $latestApproval->created_at;
+            $supervisorActor = $latestApproval->approver?->name;
+            $supervisorStatus = match ($latestApproval->decision) {
+                ApprovalDecision::Approved => 'completed',
+                ApprovalDecision::Rejected, ApprovalDecision::RevisionRequired => 'issue',
+            };
+            $supervisorDetails = [
+                'Keputusan Supervisor: '.$latestApproval->decision->label(),
+                $latestApproval->note ? 'Catatan Supervisor: '.$latestApproval->note : 'Tidak ada catatan keputusan.',
+                'Keputusan dan aktor tersimpan pada riwayat persetujuan.',
+            ];
+        } elseif ($status === TransactionStatus::AwaitingApproval) {
+            $supervisorEventAt = $monitoringEvent?->created_at ?? $weighing?->gross_weighed_at;
+            $supervisorActor = $monitoringEvent?->user?->name ?? $weighing?->grossWeigher?->name;
+            $supervisorStatus = 'active';
+            $supervisorDetails = [
+                'Hasil timbang menunggu keputusan Supervisor.',
+                'Dilakukan oleh: Supervisor sesuai hak akses persetujuan.',
+            ];
+        }
         $cancelled = in_array($status, [TransactionStatus::Cancelled, TransactionStatus::Rejected], true);
 
         return [
             $this->stage(
                 1,
-                'Informasi IML',
-                'Nomor referensi izin masuk dicatat berdasarkan daftar dari DCO dan PDF diterbitkan oleh sistem.',
+                'Jadwal pengangkutan dibuat',
+                'Petugas Operasional menyimpan jadwal dan identitas transaksi.',
+                'completed',
+                $createdEvent?->created_at ?? $transaction->created_at,
+                $createdEvent?->user?->name ?? $transaction->creator?->name,
+                [
+                    'Nomor transaksi: '.$transaction->transaction_number,
+                    'Tanggal jadwal: '.$transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB.',
+                    'Data jadwal disimpan sebagai snapshot untuk dokumen transaksi.',
+                ],
+            ),
+            $this->stage(
+                2,
+                'Dokumen IML tersedia',
+                'Nomor IML resmi dicatat dan dokumen dibuat otomatis berdasarkan jadwal.',
                 $imlStatus,
                 $transaction->iml_recorded_at,
                 $transaction->imlRecorder?->name,
@@ -80,7 +158,9 @@ class TransportProgressTimeline
                         : ($imlIssued
                             ? 'PDF IML belum tersedia; gunakan tindakan pembuatan ulang pada bagian dokumen.'
                             : 'PDF IML belum dapat diverifikasi karena nomor resmi belum diterbitkan.'),
-                    'Nomor dan PDF IML dibuat berdasarkan data transaksi.',
+                    $generatedImlAt
+                        ? 'PDF IML dibuat '.$generatedImlAt->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB.'
+                        : 'PDF IML belum berhasil dibuat.',
                 ],
                 $imlIssued && $generatedImlAvailable
                     ? route('transactions.documents.generated', [$transaction, 'iml'], false)
@@ -88,28 +168,17 @@ class TransportProgressTimeline
                 $imlIssued && $generatedImlAvailable ? 'Buka PDF IML' : null,
             ),
             $this->stage(
-                2,
-                'Data pengangkutan dibuat',
-                'Jenis limbah, vendor, kendaraan, lokasi, dan jadwal disimpan dalam transaksi.',
-                'completed',
-                $transaction->created_at,
-                $transaction->creator?->name,
-                [
-                    'Nomor transaksi: '.$transaction->transaction_number,
-                    'Dilakukan oleh: Petugas Operasional.',
-                    'Tahap berikutnya: tandai kendaraan dalam perjalanan.',
-                ],
-            ),
-            $this->stage(
                 3,
                 'PDF Surat Jalan dibuat',
                 'Surat Jalan dibuat otomatis oleh sistem saat jadwal pengangkutan disimpan.',
                 $generatedWaybillAvailable ? 'completed' : 'issue',
-                $generatedWaybillAvailable ? $transaction->created_at : $waybill?->created_at,
-                $generatedWaybillAvailable ? $transaction->creator?->name : $waybill?->uploader?->name,
+                $generatedWaybillAt ?? $waybill?->created_at,
+                $generatedWaybillAvailable ? 'Sistem WASTERA' : $waybill?->uploader?->name,
                 [
                     $generatedWaybillAvailable
-                        ? 'PDF Surat Jalan sistem tersedia.'
+                        ? 'PDF Surat Jalan sistem tersedia dan dibuat '.($generatedWaybillAt
+                            ? $generatedWaybillAt->timezone('Asia/Jakarta')->format('d M Y, H:i').' WIB'
+                            : 'pada waktu yang tercatat dalam metadata dokumen').'.'
                         : ($waybill ? 'Dokumen Surat Jalan lama tersedia · '.$waybill->original_name : 'PDF Surat Jalan gagal dibuat atau belum tersedia.'),
                     'PDF dapat dibuat ulang tanpa membuat dokumen duplikat.',
                 ],
@@ -188,11 +257,34 @@ class TransportProgressTimeline
             ),
             $this->stage(
                 8,
+                'Netto dihitung',
+                'Netto dihitung otomatis dari berat Bruto dikurangi berat Tara.',
+                $grossRecorded ? 'completed' : ($weighing?->net_weight !== null ? 'issue' : 'pending'),
+                $grossRecorded ? $weighing?->gross_weighed_at : null,
+                $grossRecorded ? ($weighing?->grossWeigher?->name ?? $weighing?->weigher?->name) : null,
+                [
+                    $grossRecorded
+                        ? 'Netto: '.number_format((float) $weighing->net_weight, 3, ',', '.').' · dihitung dari Bruto '.number_format((float) $weighing->gross_weight, 3, ',', '.').' dikurangi Tara '.number_format((float) $weighing->tare_weight, 3, ',', '.').'.'
+                        : 'Netto belum dihitung karena Bruto belum tercatat.',
+                    $grossRecorded ? 'Perhitungan tersimpan bersama pencatatan Bruto.' : 'Tindakan berikutnya: catat Bruto setelah pemuatan selesai.',
+                ],
+            ),
+            $this->stage(
+                9,
+                'Verifikasi Supervisor',
+                'Keputusan persetujuan atau koreksi ditampilkan hanya jika tindakan Supervisor benar-benar tercatat.',
+                $supervisorStatus,
+                $supervisorEventAt,
+                $supervisorActor,
+                $supervisorDetails,
+            ),
+            $this->stage(
+                10,
                 'Penyelesaian pengangkutan',
                 'Pengangkutan selesai setelah pemuatan, penimbangan Bruto/Netto, dan Surat Jalan tersedia.',
                 $status === TransactionStatus::Completed ? 'completed' : ($cancelled ? 'issue' : ($status === TransactionStatus::AwaitingAdministration ? 'active' : 'waiting')),
-                $transaction->completed_at,
-                $transaction->completer?->name,
+                $completionEvent?->created_at ?? $transaction->completed_at,
+                $completionEvent?->user?->name ?? $transaction->completer?->name,
                 [
                     $transaction->loading_completed_at ? 'Pemuatan: selesai.' : 'Pemuatan: belum ditandai selesai.',
                     $grossRecorded ? 'Penimbangan: Bruto dan Netto sudah tercatat.' : 'Penimbangan: menunggu Bruto dan perhitungan Netto.',
@@ -204,7 +296,7 @@ class TransportProgressTimeline
                 ],
             ),
             $this->stage(
-                9,
+                11,
                 'Invoice dan pembayaran vendor',
                 'Catat invoice setelah vendor mengirim tagihan. Catat pembayaran terpisah setelah ada informasi pembayaran aktual.',
                 $invoiceRecordedAt ? 'completed' : ($status === TransactionStatus::Completed ? 'active' : 'pending'),
@@ -217,23 +309,6 @@ class TransportProgressTimeline
                     'Biaya layanan dicatat terpisah untuk analisis biaya vendor; tidak otomatis ditambahkan lagi ke total invoice.',
                     'Status lunas hanya berdasarkan riwayat pembayaran yang dicatat, bukan karena pengangkutan selesai.',
                     'Langkah ini tidak menahan penyelesaian pengangkutan.',
-                ],
-            ),
-            $this->stage(
-                10,
-                'Pemantauan Supervisor dan rekapitulasi',
-                'Supervisor dapat memantau status serta hasil pengangkutan. Netto masuk rekapitulasi setelah pengangkutan selesai.',
-                $status === TransactionStatus::Completed ? 'completed' : ($cancelled ? 'issue' : 'active'),
-                $transaction->completed_at,
-                $transaction->completer?->name,
-                [
-                    $status === TransactionStatus::Completed
-                        ? 'Tonase Netto tersedia di rekapitulasi.'
-                        : ($status === TransactionStatus::Approved
-                            ? 'Status disetujui berasal dari alur lama; riwayat tidak diubah otomatis.'
-                            : ($cancelled ? 'Transaksi berstatus '.$status->label().'.' : 'Pemantauan tersedia selama transaksi berjalan.')),
-                    'Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.',
-                    'Permintaan koreksi timbang tetap ditangani Supervisor melalui Verifikasi dan Persetujuan.',
                 ],
             ),
         ];

@@ -53,7 +53,7 @@
     <div class="table-wrap">
         <table>
             <thead>
-                <tr><th>Nomor transaksi</th><th>Jadwal</th><th>Jenis limbah</th><th class="right">Biaya layanan</th><th class="right">Porsi tagihan</th></tr>
+                <tr><th>Nomor transaksi</th><th>Jadwal</th><th>Nama Barang</th><th class="right">Biaya layanan</th><th class="right">Porsi tagihan</th></tr>
             </thead>
             <tbody>
                 @foreach ($invoice->transactions as $transaction)

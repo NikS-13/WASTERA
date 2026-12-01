@@ -8,6 +8,7 @@ use App\Models\AccessPermission;
 use App\Models\AccessRole;
 use App\Models\AdminAccessChangeRequest;
 use App\Models\AuditLog;
+use App\Models\Company;
 use App\Models\Location;
 use App\Models\TransportTransaction;
 use App\Models\User;
@@ -656,7 +657,9 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
+        $company = Company::query()->create(['name' => 'PT Kawasan Uji', 'is_active' => true]);
         Location::create([
+            'company_id' => $company->id,
             'name' => 'Kawasan Industri Uji',
             'location_type' => 'keduanya',
             'address' => 'Jalan Industri, Cikarang',
@@ -1277,10 +1280,13 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
+        $company = Company::query()->create(['name' => 'Perusahaan Tujuan Uji', 'is_active' => true]);
 
         $this->actingAs($operator, 'web')
             ->get(route('operasional.master-data-proposals.create'))
             ->assertOk()
+            ->assertSee('proposal-locations-company_id', false)
+            ->assertSee('Perusahaan Tujuan Uji')
             ->assertSee('proposal-locations-name', false)
             ->assertSee('proposal-locations-location_type', false)
             ->assertSee('proposal-locations-latitude', false)
@@ -1307,6 +1313,97 @@ class PermissionAccessTest extends TestCase
             ->assertSee('data-reverse-url="'.route('admin.master-data.geocode.reverse').'"', false);
     }
 
+    public function test_administrator_can_manage_linked_transport_master_data_without_deleting_referenced_records(): void
+    {
+        $administrator = User::factory()->create([
+            'role' => Role::Admin,
+            'is_active' => true,
+        ]);
+        $permissions = AccessPermission::query()
+            ->whereIn('key', ['master-data.locations.manage', 'master-data.vehicles.manage'])
+            ->pluck('id')
+            ->mapWithKeys(fn (int $id): array => [$id => ['is_granted' => true]])
+            ->all();
+        $administrator->permissionOverrides()->sync($permissions);
+        $administrator->clearPermissionCache();
+        $vendor = Vendor::create(['name' => 'Vendor Master Data', 'is_active' => true]);
+
+        $this->actingAs($administrator, 'admin')
+            ->post(route('admin.master-data.store', 'companies'), ['name' => 'PT Master Data'])
+            ->assertRedirect(route('admin.master-data.index', 'companies'));
+
+        $companyId = DB::table('companies')->where('name', 'PT Master Data')->value('id');
+        $locationPayload = [
+            'company_id' => $companyId,
+            'location_type' => 'keduanya',
+            'address' => 'Alamat lengkap Master Data',
+        ];
+
+        $this->post(route('admin.master-data.store', 'locations'), [
+            ...$locationPayload,
+            'name' => 'Lokasi Master Data Satu',
+        ])->assertRedirect(route('admin.master-data.index', 'locations'));
+        $this->post(route('admin.master-data.store', 'locations'), [
+            ...$locationPayload,
+            'name' => 'Lokasi Master Data Dua',
+        ])->assertRedirect(route('admin.master-data.index', 'locations'));
+
+        $this->post(route('admin.master-data.store', 'warehouses'), [
+            'company_id' => $companyId,
+            'name' => 'Gudang Master Data',
+            'address' => 'Alamat gudang Master Data',
+        ])->assertRedirect(route('admin.master-data.index', 'warehouses'));
+        $this->post(route('admin.master-data.store', 'drivers'), [
+            'vendor_id' => $vendor->id,
+            'name' => 'Sopir Master Data',
+            'phone' => '08123456789',
+        ])->assertRedirect(route('admin.master-data.index', 'drivers'));
+        $this->post(route('admin.master-data.store', 'vehicles'), [
+            'vendor_id' => $vendor->id,
+            'vehicle_type' => 'Dump Truck',
+            'plate_number' => 'B 1234 XYZ',
+        ])->assertRedirect(route('admin.master-data.index', 'vehicles'));
+
+        $this->assertSame(
+            2,
+            DB::table('locations')->where('company_id', $companyId)->count(),
+        );
+        $this->assertDatabaseHas('warehouses', [
+            'company_id' => $companyId,
+            'name' => 'Gudang Master Data',
+            'address' => 'Alamat gudang Master Data',
+        ]);
+        $this->assertDatabaseHas('drivers', [
+            'vendor_id' => $vendor->id,
+            'name' => 'Sopir Master Data',
+            'phone' => '08123456789',
+        ]);
+        $this->assertDatabaseHas('vehicles', [
+            'vendor_id' => $vendor->id,
+            'vehicle_type' => 'Dump Truck',
+            'plate_number' => 'B 1234 XYZ',
+        ]);
+
+        $warehouseId = DB::table('warehouses')->where('name', 'Gudang Master Data')->value('id');
+        $this->put(route('admin.master-data.update', ['warehouses', $warehouseId]), [
+            'company_id' => $companyId,
+            'name' => 'Gudang Master Data Diperbarui',
+            'address' => 'Alamat gudang diperbarui',
+        ])->assertRedirect(route('admin.master-data.index', 'warehouses'));
+        $this->patch(route('admin.master-data.status', ['warehouses', $warehouseId]))
+            ->assertRedirect();
+        $this->assertDatabaseHas('warehouses', [
+            'id' => $warehouseId,
+            'is_active' => false,
+        ]);
+
+        $this->delete(route('admin.master-data.destroy', ['companies', $companyId]))
+            ->assertSessionHasErrors('master_data');
+        $this->delete(route('admin.master-data.destroy', ['warehouses', $warehouseId]))
+            ->assertRedirect(route('admin.master-data.index', 'warehouses'));
+        $this->assertDatabaseMissing('warehouses', ['id' => $warehouseId]);
+    }
+
     public function test_location_submission_is_stored_as_a_proposal_until_admin_processing(): void
     {
         User::factory()->create([
@@ -1317,12 +1414,14 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
+        $company = Company::query()->create(['name' => 'Perusahaan Tujuan Uji', 'is_active' => true]);
 
         $this->actingAs($operator, 'web')
             ->post(route('operasional.master-data-proposals.store'), [
                 'category' => 'locations',
                 'type' => 'add',
                 'proposed_data' => [
+                    'company_id' => $company->id,
                     'name' => 'Lokasi Tujuan Uji',
                     'location_type' => 'tujuan',
                     'address' => 'Jalan Contoh, Jakarta',
@@ -1348,6 +1447,7 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
+        $company = Company::query()->create(['name' => 'Perusahaan Koordinat Uji', 'is_active' => true]);
 
         $this->actingAs($operator, 'web')
             ->from(route('operasional.master-data-proposals.create'))
@@ -1355,6 +1455,7 @@ class PermissionAccessTest extends TestCase
                 'category' => 'locations',
                 'type' => 'add',
                 'proposed_data' => [
+                    'company_id' => $company->id,
                     'name' => 'Lokasi Tidak Valid',
                     'location_type' => 'tujuan',
                     'address' => 'Alamat Uji',
@@ -1374,6 +1475,7 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
+        $company = Company::query()->create(['name' => 'Perusahaan Titik Uji', 'is_active' => true]);
 
         $this->actingAs($operator, 'web')
             ->from(route('operasional.master-data-proposals.create'))
@@ -1381,6 +1483,7 @@ class PermissionAccessTest extends TestCase
                 'category' => 'locations',
                 'type' => 'add',
                 'proposed_data' => [
+                    'company_id' => $company->id,
                     'name' => 'Lokasi Titik Parsial',
                     'location_type' => 'tujuan',
                     'address' => 'Alamat Uji',

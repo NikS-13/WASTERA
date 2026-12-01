@@ -2,20 +2,23 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Http\Controllers\Controller;
-use App\Enums\TransactionStatus;
 use App\Enums\Role;
+use App\Enums\TransactionStatus;
+use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\Company;
+use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\User;
-use App\Models\Vendor;
-use App\Models\VendorRate;
-use App\Models\VendorInvoice;
 use App\Models\Vehicle;
-use App\Models\WeighingCorrectionRequest;
+use App\Models\Vendor;
+use App\Models\VendorInvoice;
+use App\Models\VendorRate;
+use App\Models\Warehouse;
 use App\Models\WasteType;
+use App\Models\WeighingCorrectionRequest;
 use App\Services\OperationalTonnageSummary;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -54,7 +57,7 @@ class DashboardController extends Controller
 
         foreach ([
             'master-data.vendors.manage' => ['Vendor', Vendor::class],
-            'master-data.waste-types.manage' => ['Jenis limbah', WasteType::class],
+            'master-data.waste-types.manage' => ['Barang/Material', WasteType::class],
             'master-data.vehicles.manage' => ['Kendaraan', Vehicle::class],
             'master-data.locations.manage' => ['Lokasi', Location::class],
             'master-data.vendor-rates.manage' => ['Tarif vendor', VendorRate::class],
@@ -62,6 +65,15 @@ class DashboardController extends Controller
             if ($user->hasPermission($permission)) {
                 $metrics[] = ['label' => $label, 'value' => $model::count(), 'note' => 'Data referensi'];
             }
+        }
+
+        if ($user->hasPermission('master-data.vehicles.manage')) {
+            $metrics[] = ['label' => 'Sopir', 'value' => Driver::count(), 'note' => 'Data referensi'];
+        }
+
+        if ($user->hasPermission('master-data.locations.manage')) {
+            $metrics[] = ['label' => 'Perusahaan', 'value' => Company::count(), 'note' => 'Data referensi'];
+            $metrics[] = ['label' => 'Gudang', 'value' => Warehouse::count(), 'note' => 'Data referensi'];
         }
 
         if ($canViewTransactions) {
