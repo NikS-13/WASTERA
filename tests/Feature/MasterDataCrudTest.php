@@ -114,7 +114,7 @@ class MasterDataCrudTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->get(route('admin.master-data.create', 'locations'))
+        $createResponse = $this->get(route('admin.master-data.create', 'locations'))
             ->assertOk()
             ->assertSee('name="company_id"', false)
             ->assertSee('name="location_type"', false)
@@ -122,6 +122,7 @@ class MasterDataCrudTest extends TestCase
             ->assertSee('data-location-warehouse-field', false)
             ->assertSee('PT Lokasi Uji')
             ->assertSee('Gudang Lokasi Uji');
+        $this->assertLocationWarehouseFieldVisibility($createResponse->getContent(), true);
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
@@ -137,6 +138,10 @@ class MasterDataCrudTest extends TestCase
         $this->assertSame($warehouse->getKey(), $location->warehouse_id);
         $this->assertSame('PT Lokasi Uji', $location->company->name);
         $location->update($coordinates);
+        $this->assertLocationWarehouseFieldVisibility(
+            $this->get(route('admin.master-data.edit', ['locations', $location->getKey()]))->getContent(),
+            false,
+        );
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
@@ -181,12 +186,13 @@ class MasterDataCrudTest extends TestCase
             ...$coordinates,
         ]);
 
-        $this->get(route('admin.master-data.edit', ['locations', $location->getKey()]))
+        $destinationEditResponse = $this->get(route('admin.master-data.edit', ['locations', $location->getKey()]))
             ->assertOk()
             ->assertSee('name="company_id"', false)
             ->assertSee('value="'.$company->getKey().'"', false)
             ->assertSee('selected', false)
             ->assertSee('value="WWT"', false);
+        $this->assertLocationWarehouseFieldVisibility($destinationEditResponse->getContent(), true);
     }
 
     public function test_warehouse_create_refreshes_list_and_names_are_unique_per_company(): void
@@ -575,5 +581,17 @@ class MasterDataCrudTest extends TestCase
             'is_super_admin' => true,
             'is_primary_admin' => true,
         ]);
+    }
+
+    private function assertLocationWarehouseFieldVisibility(string $html, bool $hidden): void
+    {
+        $matched = preg_match(
+            '/<div class="internal-field"\s+data-location-warehouse-field(?<hidden>\s+hidden)?\s*>/s',
+            $html,
+            $matches,
+        );
+
+        $this->assertSame(1, $matched);
+        $this->assertSame($hidden, isset($matches['hidden']) && trim($matches['hidden']) !== '');
     }
 }

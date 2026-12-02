@@ -25,7 +25,7 @@
             <div class="internal-field"
                 @if ($resource === 'locations' && $field === 'warehouse_id')
                     data-location-warehouse-field
-                    @if (old('location_type', $record->location_type) === 'tujuan') hidden @endif
+                    @if (old('location_type', $record->location_type) !== 'asal') hidden @endif
                 @endif
             >
                 <label for="{{ $fieldId }}">{{ $metadata['label'] }}</label>

@@ -416,6 +416,16 @@ class TransportWorkflowTest extends TestCase
             'warehouse_id' => null,
         ];
 
+        $createForm = $this->actingAs($operator, 'web')
+            ->get(route('transactions.create'))
+            ->assertOk()
+            ->assertSee('PT Pindo Deli — WWT')
+            ->assertSee('PT Pindo Deli — Power Plant')
+            ->assertSee('name="origin_location_id"', false)
+            ->assertDontSee('name="destination_company_id"', false)
+            ->assertDontSee('name="warehouse_id"', false);
+        $this->assertStringNotContainsString('Alamat Power Plant', $createForm->getContent());
+
         foreach ([
             ['iml_number' => '55000103', 'origin_location_id' => $fixtureTransaction->origin_location_id],
             ['iml_number' => '55000104', 'origin_location_id' => $powerPlant->id],

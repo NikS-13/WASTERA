@@ -71,7 +71,9 @@ class TransportTransactionController extends Controller
             'company_id' => $location->company_id,
             'company' => $location->company?->name,
             'location_type' => $location->location_type,
-            'label' => $location->name.' · '.$location->company?->name,
+            'label' => $location->company?->name
+                ? $location->company->name.' — '.$location->name
+                : $location->name,
             'warehouse_id' => $location->warehouse_id,
             'warehouse' => $location->warehouse === null ? null : [
                 'id' => $location->warehouse->id,

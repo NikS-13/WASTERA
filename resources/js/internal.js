@@ -397,7 +397,7 @@ const initializeLocationWarehouseOptions = (container) => {
         }
 
         const updateOptions = () => {
-            const isOrigin = roleSelect.value === 'asal' || roleSelect.value === 'keduanya';
+            const isOrigin = roleSelect.value === 'asal';
             field.hidden = !isOrigin;
             warehouseSelect.disabled = !isOrigin;
             let availableCount = 0;
@@ -506,12 +506,15 @@ if (transactionForm instanceof HTMLFormElement) {
                 name.textContent = [
                     option.dataset.locationCompany,
                     option.dataset.locationName || option.textContent.trim(),
-                ].filter(Boolean).join(' · ');
+                ].filter(Boolean).join(' — ');
                 button.append(name);
                 button.addEventListener('click', () => {
                     locationSelect.value = option.value;
                     locationSelect.dispatchEvent(new Event('change', { bubbles: true }));
-                    filter.value = option.dataset.locationName || '';
+                    filter.value = [
+                        option.dataset.locationCompany,
+                        option.dataset.locationName,
+                    ].filter(Boolean).join(' — ');
                     clearLocationOptions();
                 });
                 optionsContainer.append(button);
@@ -549,7 +552,10 @@ if (transactionForm instanceof HTMLFormElement) {
         const selectedOption = locationSelect.selectedOptions.item(0);
 
         if (selectedOption?.value) {
-            filter.value = selectedOption.dataset.locationName || '';
+            filter.value = [
+                selectedOption.dataset.locationCompany,
+                selectedOption.dataset.locationName,
+            ].filter(Boolean).join(' — ');
         }
     });
 }

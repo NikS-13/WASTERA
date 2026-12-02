@@ -341,6 +341,13 @@ class ApiAuthenticationTest extends TestCase
             'location_type' => 'tujuan',
             'is_active' => true,
         ]);
+        Location::create([
+            'company_id' => $receiverCompany->id,
+            'name' => 'Zona Kedua API',
+            'address' => 'Alamat Zona Kedua API',
+            'location_type' => 'tujuan',
+            'is_active' => true,
+        ]);
         $payload = [
             'iml_number' => '55000100',
             'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
@@ -370,12 +377,15 @@ class ApiAuthenticationTest extends TestCase
                 'location_type' => 'asal',
             ])
             ->assertJsonPath('data.origin_locations.1.id', $origin->id)
+            ->assertJsonPath('data.origin_locations.0.label', 'PT Indah Kiat Karawang — Power Plant API')
             ->assertJsonFragment([
                 'id' => $destination->id,
                 'company_id' => $receiverCompany->id,
                 'location_type' => 'tujuan',
             ])
             ->assertJsonPath('data.destination_locations.0.id', $destination->id)
+            ->assertJsonPath('data.destination_locations.0.label', 'PT Penerima API — Tujuan API')
+            ->assertJsonPath('data.destination_locations.1.label', 'PT Penerima API — Zona Kedua API')
             ->assertJsonMissingPath('data.warehouses');
 
         $created = $this->withToken($token)
