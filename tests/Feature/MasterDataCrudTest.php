@@ -4,12 +4,15 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Models\Company;
+use App\Models\Driver;
 use App\Models\Location;
+use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\Warehouse;
 use App\Models\WasteType;
+use App\Services\TransportWorkflow;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -277,6 +280,213 @@ class MasterDataCrudTest extends TestCase
 
         $this->assertDatabaseHas('companies', ['name' => 'PT Indah Kiat Karawang']);
         $this->assertDatabaseCount('locations', 0);
+    }
+
+    public function test_driver_crud_creates_once_validates_updates_and_deletes_by_driver_id(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Sopir CRUD', 'is_active' => true]);
+        $storeUrl = route('admin.master-data.store', 'drivers');
+
+        $this->postJson($storeUrl, [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['vendor_id', 'name', 'phone']);
+
+        $this->postJson($storeUrl, [
+            'vendor_id' => $vendor->getKey(),
+            'name' => 'Sopir CRUD Uji',
+            'phone' => '08123456789',
+        ])->assertCreated()
+            ->assertJsonPath('message', 'Sopir berhasil ditambahkan.');
+
+        $driver = Driver::query()->sole();
+        $this->assertDatabaseCount('drivers', 1);
+        $indexResponse = $this->get(route('admin.master-data.index', 'drivers'))->assertOk();
+        $this->assertSame(1, substr_count($indexResponse->getContent(), 'Sopir CRUD Uji'));
+
+        $updateUrl = route('admin.master-data.update', ['drivers', $driver->getKey()]);
+        $this->putJson($updateUrl, [
+            'vendor_id' => $vendor->getKey(),
+            'name' => 'Sopir CRUD Diperbarui',
+            'phone' => '08987654321',
+        ])->assertOk()
+            ->assertJsonPath('message', 'Sopir berhasil diperbarui.');
+
+        $this->assertDatabaseHas('drivers', [
+            'id' => $driver->getKey(),
+            'name' => 'Sopir CRUD Diperbarui',
+            'phone' => '08987654321',
+        ]);
+
+        $destroyUrl = route('admin.master-data.destroy', ['drivers', $driver->getKey()]);
+        $this->delete($destroyUrl)
+            ->assertRedirect(route('admin.master-data.index', 'drivers'));
+        $this->assertDatabaseMissing('drivers', ['id' => $driver->getKey()]);
+        $this->delete($destroyUrl)->assertNotFound();
+    }
+
+    public function test_driver_used_by_a_transaction_cannot_be_deleted(): void
+    {
+        $administrator = $this->administrator();
+        $this->actingAs($administrator, 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Sopir Terpakai', 'is_active' => true]);
+        $driver = Driver::query()->create([
+            'vendor_id' => $vendor->getKey(),
+            'name' => 'Sopir Transaksi',
+            'phone' => '08123456789',
+            'is_active' => true,
+        ]);
+        $vehicle = Vehicle::query()->create([
+            'vendor_id' => $vendor->getKey(),
+            'vehicle_type' => 'Dump Truck',
+            'plate_number' => 'B 1234 XYZ',
+            'is_active' => true,
+        ]);
+        $wasteType = WasteType::query()->create([
+            'name' => 'Material Sopir',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $origin = Location::query()->create([
+            'name' => 'Lokasi Asal Sopir',
+            'location_type' => 'asal',
+            'is_active' => true,
+        ]);
+        $destination = Location::query()->create([
+            'name' => 'Lokasi Tujuan Sopir',
+            'location_type' => 'tujuan',
+            'is_active' => true,
+        ]);
+        $transaction = app(TransportWorkflow::class)->createTransaction([
+            'scheduled_at' => now()->addHour(),
+            'iml_number' => '55000102',
+            'vendor_id' => $vendor->getKey(),
+            'vehicle_id' => $vehicle->getKey(),
+            'driver_id' => $driver->getKey(),
+            'waste_type_id' => $wasteType->getKey(),
+            'origin_location_id' => $origin->getKey(),
+            'destination_location_id' => $destination->getKey(),
+            'document_tonnage' => '900.000',
+            'notes' => null,
+        ], $administrator);
+
+        $this->assertInstanceOf(TransportTransaction::class, $transaction);
+        $this->delete(route('admin.master-data.destroy', ['drivers', $driver->getKey()]))
+            ->assertSessionHasErrors('master_data');
+        $this->assertDatabaseHas('drivers', ['id' => $driver->getKey()]);
+        $this->assertDatabaseHas('transport_transactions', [
+            'id' => $transaction->getKey(),
+            'driver_id' => $driver->getKey(),
+        ]);
+    }
+
+    public function test_all_admin_master_data_resources_support_list_update_and_delete(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $tables = [
+            'companies' => 'companies',
+            'vendors' => 'vendors',
+            'waste-types' => 'waste_types',
+            'vehicles' => 'vehicles',
+            'drivers' => 'drivers',
+            'locations' => 'locations',
+            'warehouses' => 'warehouses',
+            'vendor-rates' => 'vendor_rates',
+        ];
+        $create = function (string $resource, array $data) use ($tables): int {
+            $this->postJson(route('admin.master-data.store', $resource), $data)->assertCreated();
+
+            return (int) DB::table($tables[$resource])->orderByDesc('id')->value('id');
+        };
+
+        $companyId = $create('companies', ['name' => 'PT CRUD Sebelum']);
+        $vendorId = $create('vendors', ['name' => 'Vendor CRUD Sebelum']);
+        $wasteTypeId = $create('waste-types', [
+            'name' => 'Material CRUD Sebelum',
+            'category' => 'B3',
+        ]);
+        $vehicleId = $create('vehicles', [
+            'vendor_id' => $vendorId,
+            'vehicle_type' => 'Dump Truck',
+            'plate_number' => 'B 1234 CRUD',
+        ]);
+        $driverId = $create('drivers', [
+            'vendor_id' => $vendorId,
+            'name' => 'Sopir CRUD Sebelum',
+            'phone' => '08123456789',
+        ]);
+        $locationId = $create('locations', [
+            'company_id' => $companyId,
+            'name' => 'Lokasi CRUD Sebelum',
+            'location_type' => 'keduanya',
+            'address' => 'Alamat Lokasi CRUD',
+        ]);
+        $warehouseId = $create('warehouses', [
+            'company_id' => $companyId,
+            'name' => 'Gudang CRUD Sebelum',
+            'address' => 'Alamat Gudang CRUD',
+        ]);
+        $vendorRateId = $create('vendor-rates', [
+            'vendor_id' => $vendorId,
+            'waste_type_id' => $wasteTypeId,
+            'rate' => '10000',
+            'effective_from' => '2026-01-01',
+        ]);
+
+        $updates = [
+            'companies' => [$companyId, ['name' => 'PT CRUD Sesudah'], 'PT CRUD Sesudah'],
+            'vendors' => [$vendorId, ['name' => 'Vendor CRUD Sesudah'], 'Vendor CRUD Sesudah'],
+            'waste-types' => [$wasteTypeId, ['name' => 'Material CRUD Sesudah', 'category' => 'B3'], 'Material CRUD Sesudah'],
+            'vehicles' => [$vehicleId, [
+                'vendor_id' => $vendorId,
+                'vehicle_type' => 'Wing Box',
+                'plate_number' => 'B 5678 CRUD',
+            ], 'B 5678 CRUD'],
+            'drivers' => [$driverId, [
+                'vendor_id' => $vendorId,
+                'name' => 'Sopir CRUD Sesudah',
+                'phone' => '08987654321',
+            ], 'Sopir CRUD Sesudah'],
+            'locations' => [$locationId, [
+                'company_id' => $companyId,
+                'name' => 'Lokasi CRUD Sesudah',
+                'location_type' => 'asal',
+                'address' => 'Alamat Lokasi CRUD Diperbarui',
+            ], 'Lokasi CRUD Sesudah'],
+            'warehouses' => [$warehouseId, [
+                'company_id' => $companyId,
+                'name' => 'Gudang CRUD Sesudah',
+                'address' => 'Alamat Gudang CRUD Diperbarui',
+            ], 'Gudang CRUD Sesudah'],
+            'vendor-rates' => [$vendorRateId, [
+                'vendor_id' => $vendorId,
+                'waste_type_id' => $wasteTypeId,
+                'rate' => '12000',
+                'effective_from' => '2026-01-01',
+            ], '12000.00'],
+        ];
+
+        foreach ($updates as $resource => [$recordId, $data, $expectedListValue]) {
+            $this->putJson(route('admin.master-data.update', [$resource, $recordId]), $data)->assertOk();
+            $this->get(route('admin.master-data.index', $resource))
+                ->assertOk()
+                ->assertSee($expectedListValue);
+        }
+
+        foreach ([
+            'vendor-rates' => $vendorRateId,
+            'drivers' => $driverId,
+            'vehicles' => $vehicleId,
+            'locations' => $locationId,
+            'warehouses' => $warehouseId,
+            'waste-types' => $wasteTypeId,
+            'companies' => $companyId,
+            'vendors' => $vendorId,
+        ] as $resource => $recordId) {
+            $this->delete(route('admin.master-data.destroy', [$resource, $recordId]))
+                ->assertRedirect(route('admin.master-data.index', $resource));
+            $this->assertDatabaseMissing($tables[$resource], ['id' => $recordId]);
+        }
     }
 
     public function test_vendor_legacy_account_is_not_shown_and_material_classification_is_visible_in_tariff_options(): void

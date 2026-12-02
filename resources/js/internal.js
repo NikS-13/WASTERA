@@ -1053,6 +1053,10 @@ const submitAsyncInternalAction = async (form, submitter) => {
 
     const formData = new FormData(form);
 
+    if (workspaceTabAuthContext && !formData.has('context')) {
+        formData.append('context', workspaceTabAuthContext);
+    }
+
     if ((submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement)
         && submitter.name
         && !formData.has(submitter.name)) {
@@ -1089,6 +1093,7 @@ const submitAsyncInternalAction = async (form, submitter) => {
         });
         const responseText = await response.text();
         const redirectedToLogin = response.url.includes('/masuk');
+        const notFoundMessage = response.status === 404 ? 'Data tidak ditemukan atau sudah dihapus.' : null;
         let jsonResponse = null;
 
         if (expectsJsonResponse && response.headers.get('content-type')?.includes('application/json')) {
@@ -1107,7 +1112,7 @@ const submitAsyncInternalAction = async (form, submitter) => {
 
         if (isMasterDataForm) {
             if (!response.ok || redirectedToLogin) {
-                throw new Error(jsonResponse?.message || `Penyimpanan tidak berhasil (HTTP ${response.status}).`);
+                throw new Error(jsonResponse?.message || notFoundMessage || `Penyimpanan tidak berhasil (HTTP ${response.status}).`);
             }
 
             if (typeof jsonResponse?.message !== 'string') {
@@ -1132,7 +1137,7 @@ const submitAsyncInternalAction = async (form, submitter) => {
         const errorMessage = responseDocument.querySelector('.internal-alert.is-error, .internal-field-error')?.textContent?.trim();
 
         if (!response.ok || redirectedToLogin || (!successMessage && (!response.redirected || errorMessage))) {
-            throw new Error(errorMessage || `Tindakan tidak dapat diselesaikan (HTTP ${response.status}).`);
+            throw new Error(errorMessage || notFoundMessage || `Tindakan tidak dapat diselesaikan (HTTP ${response.status}).`);
         }
 
         const notificationMessage = successMessage || 'Perubahan berhasil disimpan.';

@@ -166,6 +166,7 @@ document.addEventListener('submit', (event) => {
         event.defaultPrevented
         || !(form instanceof HTMLFormElement)
         || form.hasAttribute('data-local-form')
+        || form.dataset.asyncInternalAction === '1'
         || (form.hasAttribute('data-confirm') && form.dataset.confirmBypass !== '1')
         || form.target !== ''
     ) {
