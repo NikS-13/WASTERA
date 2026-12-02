@@ -87,37 +87,32 @@ class MasterDataProposalController extends Controller
             );
         }
 
-        $validated = Validator::make(['proposed_data' => $proposedData], [
-            'proposed_data' => ['required', 'array:'.implode(',', $allowedFields)],
-            ...array_combine(
-                array_map(static fn (string $field): string => 'proposed_data.'.$field, $allowedFields),
-                array_map(
-                    static fn (string $field): array => $proposalService->validationRules(
-                        $categoryData['category'],
-                        $categoryData['type'],
-                        $targetId,
-                        $proposedData,
-                    )[$field],
-                    $allowedFields,
+        $validated = Validator::make(
+            ['proposed_data' => $proposedData],
+            [
+                'proposed_data' => ['required', 'array:'.implode(',', $allowedFields)],
+                ...array_combine(
+                    array_map(static fn (string $field): string => 'proposed_data.'.$field, $allowedFields),
+                    array_map(
+                        static fn (string $field): array => $proposalService->validationRules(
+                            $categoryData['category'],
+                            $categoryData['type'],
+                            $targetId,
+                            $proposedData,
+                        )[$field],
+                        $allowedFields,
+                    ),
                 ),
-            ),
-        ])->validate();
+            ],
+            $categoryData['category'] === 'locations'
+                ? ['proposed_data.address.required' => 'Alamat lengkap lokasi wajib diisi.']
+                : [],
+        )->validate();
 
         if ($categoryData['category'] === 'locations' && $categoryData['type'] === 'add') {
             Validator::make($validated, [
                 'proposed_data.company_id' => ['required', 'integer', Rule::exists('companies', 'id')->where('is_active', true)],
             ])->validate();
-        }
-
-        if ($categoryData['category'] === 'locations') {
-            $hasLatitude = isset($validated['proposed_data']['latitude']);
-            $hasLongitude = isset($validated['proposed_data']['longitude']);
-
-            if ($hasLatitude !== $hasLongitude) {
-                return back()
-                    ->withInput()
-                    ->withErrors(['proposed_data.longitude' => 'Isi latitude dan longitude secara bersamaan.']);
-            }
         }
 
         if ($categoryData['type'] === 'update' && $validated['proposed_data'] === []) {

@@ -148,7 +148,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       'waste_type_id': _wasteTypeId,
       'origin_location_id': _originId,
       'destination_location_id': _destinationId,
-      'warehouse_id': _warehouseId,
+      'warehouse_id': _warehouseId?.isEmpty == true ? null : _warehouseId,
       'document_tonnage': _tonnageController.text.trim().isEmpty
           ? null
           : _tonnageController.text.trim(),
@@ -196,22 +196,36 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     required List<Map<String, dynamic>> items,
     required String itemLabel,
     required ValueChanged<String?> onChanged,
+    bool required = true,
     bool enabled = true,
   }) {
     final values = items.map((item) => item['id'].toString()).toSet();
-    final selectedValue = values.contains(value) ? value : null;
+    if (!required) {
+      values.add('');
+    }
+    final selectedValue = values.contains(value ?? (required ? null : ''))
+        ? value ?? ''
+        : null;
+    final dropdownItems = <DropdownMenuItem<String>>[
+      if (!required)
+        const DropdownMenuItem<String>(
+          value: '',
+          child: Text('Tanpa gudang — pemuatan langsung dari lokasi'),
+        ),
+      ...items.map(
+        (item) => DropdownMenuItem<String>(
+          value: item['id'].toString(),
+          child: Text(item[itemLabel]?.toString() ?? ''),
+        ),
+      ),
+    ];
     return WasteraDropdownField<String>(
       label: label,
       value: selectedValue,
-      items: items
-          .map(
-            (item) => DropdownMenuItem<String>(
-              value: item['id'].toString(),
-              child: Text(item[itemLabel]?.toString() ?? ''),
-            ),
-          )
-          .toList(),
-      validator: (selection) => _requiredSelection(selection, label),
+      items: dropdownItems,
+      validator: required
+          ? (selection) => _requiredSelection(selection, label)
+          : null,
       onChanged: enabled ? onChanged : null,
       enabled: enabled,
     );
@@ -364,7 +378,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   _dropdown(
                     label: 'Lokasi asal',
                     value: _originId,
-                    items: _items('locations'),
+                    items: _items('origin_locations'),
                     itemLabel: 'label',
                     onChanged: (value) => setState(() => _originId = value),
                   ),
@@ -372,7 +386,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   _dropdown(
                     label: 'Lokasi tujuan',
                     value: _destinationId,
-                    items: _items('locations')
+                    items: _items('destination_locations')
                         .where(
                           (location) => location['id'].toString() != _originId,
                         )
@@ -383,11 +397,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   ),
                   const SizedBox(height: 12),
                   _dropdown(
-                    label: 'Nama Gudang',
+                    label: 'Gudang (opsional)',
                     value: _warehouseId,
                     items: _items('warehouses'),
                     itemLabel: 'label',
                     onChanged: (value) => setState(() => _warehouseId = value),
+                    required: false,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(

@@ -1,5 +1,3 @@
-import './location-picker.js';
-
 const workspaceTabAuthContext = document.querySelector('meta[name="tab-auth-context"]')?.content;
 
 if (workspaceTabAuthContext) {

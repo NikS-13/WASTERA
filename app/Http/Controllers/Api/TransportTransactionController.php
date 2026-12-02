@@ -66,6 +66,15 @@ class TransportTransactionController extends Controller
             ? TransportTransaction::query()->findOrFail($validated['transaction_id'])
             : null;
         $options = $transactions->formOptions($transaction);
+        $formatLocation = static fn (Location $location): array => [
+            'id' => $location->id,
+            'name' => $location->name,
+            'company_id' => $location->company_id,
+            'company' => $location->company?->name,
+            'address' => $location->address,
+            'location_type' => $location->location_type,
+            'label' => $location->name.' · '.$location->company?->name,
+        ];
 
         return response()->json([
             'data' => [
@@ -93,12 +102,9 @@ class TransportTransactionController extends Controller
                     'category' => $wasteType->category,
                     'label' => $wasteType->name.' · '.$wasteType->category,
                 ])->values(),
-                'locations' => $options['locations']->map(static fn (Location $location): array => [
-                    'id' => $location->id,
-                    'name' => $location->name,
-                    'company' => $location->company?->name,
-                    'label' => $location->name.' · '.$location->company?->name,
-                ])->values(),
+                'locations' => $options['locations']->map($formatLocation)->values(),
+                'origin_locations' => $options['originLocations']->map($formatLocation)->values(),
+                'destination_locations' => $options['destinationLocations']->map($formatLocation)->values(),
                 'warehouses' => $options['warehouses']->map(static fn (Warehouse $warehouse): array => [
                     'id' => $warehouse->id,
                     'name' => $warehouse->name,

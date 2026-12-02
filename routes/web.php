@@ -1,11 +1,10 @@
 <?php
 
-use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\ActivityLogController;
 use App\Http\Controllers\Admin\AdminAccessChangeRequestController;
 use App\Http\Controllers\Admin\AdminAccountController;
+use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\EducationQuizQuestionController;
-use App\Http\Controllers\Admin\LocationGeocodingController;
 use App\Http\Controllers\Admin\MasterDataController;
 use App\Http\Controllers\Admin\MasterDataProposalController as AdminMasterDataProposalController;
 use App\Http\Controllers\Admin\PublicContentController as AdminPublicContentController;
@@ -14,17 +13,13 @@ use App\Http\Controllers\Admin\RolePermissionController;
 use App\Http\Controllers\Admin\TonnageSimulatorSettingController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\VendorInvoiceReminderSettingController;
-use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\AdminLoginController;
+use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Internal\ProfileController;
-use App\Http\Controllers\Internal\VendorInvoiceReminderController;
 use App\Http\Controllers\Internal\UserGuideController;
+use App\Http\Controllers\Internal\VendorInvoiceReminderController;
 use App\Http\Controllers\Internal\WorkspaceDashboardController;
-use App\Http\Controllers\PublicSite\GuestContentController;
-use App\Http\Controllers\PublicSite\PublicContactMessageController;
-use App\Http\Controllers\PublicSite\SitemapController;
-use App\Http\Controllers\PublicSite\TransportDocumentVerificationController;
 use App\Http\Controllers\Operational\MasterDataProposalController as OperationalMasterDataProposalController;
 use App\Http\Controllers\Operational\QrScanController;
 use App\Http\Controllers\Operational\TransportDocumentController;
@@ -33,8 +28,12 @@ use App\Http\Controllers\Operational\TransportTransactionController;
 use App\Http\Controllers\Operational\VendorBankAccountController;
 use App\Http\Controllers\Operational\VendorInvoiceController;
 use App\Http\Controllers\Operational\XenditPayoutController;
-use App\Http\Controllers\Reports\ReportController;
+use App\Http\Controllers\PublicSite\GuestContentController;
+use App\Http\Controllers\PublicSite\PublicContactMessageController;
+use App\Http\Controllers\PublicSite\SitemapController;
+use App\Http\Controllers\PublicSite\TransportDocumentVerificationController;
 use App\Http\Controllers\Reports\InvoiceReportController;
+use App\Http\Controllers\Reports\ReportController;
 use App\Http\Controllers\Supervisor\ApprovalController;
 use App\Http\Controllers\Weighing\WeighingController;
 use Illuminate\Support\Facades\Route;
@@ -125,14 +124,6 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
     Route::redirect('/supervisor', '/internal/dashboard')
         ->middleware('permission:dashboard.view')
         ->name('supervisor.dashboard');
-
-    Route::middleware(['role:operasional', 'permission:master-data.proposals.submit'])
-        ->prefix('operasional/master-data/geocode')
-        ->name('operasional.master-data.geocode.')
-        ->group(function (): void {
-            Route::get('/search', [LocationGeocodingController::class, 'search'])->middleware('throttle:60,1')->name('search');
-            Route::get('/reverse', [LocationGeocodingController::class, 'reverse'])->middleware('throttle:60,1')->name('reverse');
-        });
 
     Route::middleware('role:operasional')
         ->prefix('pengajuan-data-referensi')
@@ -347,8 +338,6 @@ Route::middleware(['tab.auth:admin', 'tab.authenticated', 'account.active', 'rol
         Route::get('/roles', [RolePermissionController::class, 'index'])->middleware('permission:roles.view')->name('roles.index');
         Route::put('/roles/{role}', [RolePermissionController::class, 'update'])->middleware('permission:roles.manage')->name('roles.update');
 
-        Route::get('/master-data/geocode/search', [LocationGeocodingController::class, 'search'])->middleware(['permission:master-data.locations.manage', 'throttle:60,1'])->name('master-data.geocode.search');
-        Route::get('/master-data/geocode/reverse', [LocationGeocodingController::class, 'reverse'])->middleware(['permission:master-data.locations.manage', 'throttle:60,1'])->name('master-data.geocode.reverse');
         Route::get('/master-data/{resource}', [MasterDataController::class, 'index'])->name('master-data.index');
         Route::get('/master-data/{resource}/create', [MasterDataController::class, 'create'])->name('master-data.create');
         Route::post('/master-data/{resource}', [MasterDataController::class, 'store'])->name('master-data.store');

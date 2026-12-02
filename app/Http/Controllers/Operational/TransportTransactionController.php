@@ -404,11 +404,7 @@ class TransportTransactionController extends Controller
                 'required',
                 'integer',
                 Rule::exists('locations', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->where('is_active', true)
-                        ->whereNotNull('company_id')
-                        ->whereNotNull('address')
-                        ->where('address', '<>', '')
-                        ->whereIn('company_id', DB::table('companies')->select('id')->where('is_active', true));
+                    $query->whereIn('id', Location::query()->availableAsOrigin()->select('id'));
 
                     if ($transaction !== null) {
                         $query->orWhere('id', $transaction->origin_location_id);
@@ -420,11 +416,7 @@ class TransportTransactionController extends Controller
                 'different:origin_location_id',
                 'integer',
                 Rule::exists('locations', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->where('is_active', true)
-                        ->whereNotNull('company_id')
-                        ->whereNotNull('address')
-                        ->where('address', '<>', '')
-                        ->whereIn('company_id', DB::table('companies')->select('id')->where('is_active', true));
+                    $query->whereIn('id', Location::query()->availableAsDestination()->select('id'));
 
                     if ($transaction !== null) {
                         $query->orWhere('id', $transaction->destination_location_id);
@@ -432,11 +424,10 @@ class TransportTransactionController extends Controller
                 }),
             ],
             'warehouse_id' => [
-                'required',
+                'nullable',
                 'integer',
                 Rule::exists('warehouses', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->where('is_active', true)
-                        ->whereIn('company_id', DB::table('companies')->select('id')->where('is_active', true));
+                    $query->whereIn('id', Warehouse::query()->availableForTransport()->select('id'));
 
                     if ($transaction !== null && $transaction->warehouse_id !== null) {
                         $query->orWhere('id', $transaction->warehouse_id);
@@ -479,6 +470,19 @@ class TransportTransactionController extends Controller
      */
     public function formOptions(?TransportTransaction $transaction = null): array
     {
+        $originLocations = Location::query()
+            ->availableAsOrigin()
+            ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->origin_location_id))
+            ->with('company')
+            ->orderBy('name')
+            ->get();
+        $destinationLocations = Location::query()
+            ->availableAsDestination()
+            ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->destination_location_id))
+            ->with('company')
+            ->orderBy('name')
+            ->get();
+
         return [
             'vendorOptions' => Vendor::where('is_active', true)
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->vendor_id))
@@ -498,17 +502,11 @@ class TransportTransactionController extends Controller
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->waste_type_id))
                 ->orderBy('name')
                 ->get(),
-            'locations' => Location::where('is_active', true)
-                ->whereNotNull('company_id')
-                ->whereNotNull('address')
-                ->where('address', '<>', '')
-                ->whereHas('company', fn (Builder $query) => $query->where('is_active', true))
-                ->when($transaction, fn (Builder $query) => $query->orWhereKey([$transaction->origin_location_id, $transaction->destination_location_id]))
-                ->with('company')
-                ->orderBy('name')
-                ->get(),
-            'warehouses' => Warehouse::where('is_active', true)
-                ->whereHas('company', fn (Builder $query) => $query->where('is_active', true))
+            'locations' => $originLocations->concat($destinationLocations)->unique('id')->values(),
+            'originLocations' => $originLocations,
+            'destinationLocations' => $destinationLocations,
+            'warehouses' => Warehouse::query()
+                ->availableForTransport()
                 ->when($transaction?->warehouse_id, fn (Builder $query, int $warehouseId) => $query->orWhereKey($warehouseId))
                 ->with('company')
                 ->orderBy('name')

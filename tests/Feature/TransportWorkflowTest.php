@@ -29,6 +29,7 @@ use App\Services\TransportProgressTimeline;
 use App\Services\TransportQrCodeService;
 use App\Services\TransportSnapshotService;
 use App\Services\TransportWorkflow;
+use App\Services\WeighingResultDocumentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -358,7 +359,7 @@ class TransportWorkflowTest extends TestCase
 
         $this->assertSame($transaction->driver_id, $transaction->driver->id);
         $this->assertSame($transaction->warehouse_id, $transaction->warehouse->id);
-        $this->assertSame(2, $transaction->origin->company->locations()->count());
+        $this->assertSame(1, $transaction->origin->company->locations()->count());
         $this->assertSame('Sopir Uji', $snapshot['driver']['name']);
         $this->assertSame('08123456789', $snapshot['driver']['phone']);
         $this->assertSame('Gudang Uji', $snapshot['warehouse']['name']);
@@ -386,6 +387,49 @@ class TransportWorkflowTest extends TestCase
         $this->assertStringContainsString('TEST-001', $renderedDocument);
         $this->assertStringContainsString('Gudang Uji', $renderedDocument);
         $this->assertStringNotContainsString('Sopir Baru', $renderedDocument);
+    }
+
+    public function test_web_schedule_supports_direct_loading_from_wwt_and_power_plant_without_a_warehouse(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , , $fixtureTransaction] = $this->createWorkflowFixture();
+        $owner = $fixtureTransaction->origin->company;
+        $owner->update(['name' => 'PT Pindo Deli']);
+        $fixtureTransaction->origin->update(['name' => 'WWT']);
+        $receiver = $fixtureTransaction->destination->company;
+        $powerPlant = Location::create([
+            'company_id' => $owner->id,
+            'name' => 'Power Plant',
+            'location_type' => 'asal',
+            'address' => 'Alamat Power Plant',
+            'is_active' => true,
+        ]);
+        $basePayload = [
+            'scheduled_at' => now()->addDay()->format('Y-m-d\TH:i'),
+            'vendor_id' => $fixtureTransaction->vendor_id,
+            'vehicle_id' => $fixtureTransaction->vehicle_id,
+            'driver_id' => $fixtureTransaction->driver_id,
+            'waste_type_id' => $fixtureTransaction->waste_type_id,
+            'destination_location_id' => $fixtureTransaction->destination_location_id,
+            'warehouse_id' => null,
+        ];
+
+        foreach ([
+            ['iml_number' => '55000103', 'origin_location_id' => $fixtureTransaction->origin_location_id],
+            ['iml_number' => '55000104', 'origin_location_id' => $powerPlant->id],
+        ] as $route) {
+            $this->actingAs($operator, 'web')
+                ->post(route('transactions.store'), [...$basePayload, ...$route])
+                ->assertRedirect();
+
+            $transaction = TransportTransaction::query()->where('iml_number', $route['iml_number'])->sole();
+            $this->assertNull($transaction->warehouse_id);
+            $this->assertNull($transaction->document_snapshot['warehouse']);
+            Storage::disk('transport_documents')->assertExists([
+                'generated/'.$transaction->id.'/iml.pdf',
+                'generated/'.$transaction->id.'/surat-jalan.pdf',
+            ]);
+        }
     }
 
     public function test_iml_timeline_requires_an_official_eight_digit_number_and_a_generated_pdf(): void
@@ -1080,6 +1124,12 @@ class TransportWorkflowTest extends TestCase
     {
         Storage::fake('transport_documents');
         [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
+        $transaction->update(['warehouse_id' => null]);
+        $transaction->unsetRelations();
+        $transaction->update([
+            'document_snapshot' => app(TransportSnapshotService::class)->capture($transaction),
+        ]);
+        $this->assertNull($transaction->document_snapshot['warehouse']);
         $workflow = app(TransportWorkflow::class);
 
         $this->markInTransitWithWaybill($workflow, $transaction, $operator);
@@ -1096,6 +1146,15 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame('8000.000', $tareRecord->tare_weight);
         $this->assertNull($tareRecord->gross_weight);
         $this->assertNull($tareRecord->net_weight);
+        $tareDocument = app(WeighingResultDocumentService::class)->persistSnapshot(
+            $transaction->fresh(),
+            $tareRecord->fresh(),
+            'tare',
+        );
+        $this->assertStringStartsWith(
+            '%PDF',
+            Storage::disk('transport_documents')->get($tareDocument['path']),
+        );
         $this->assertSame(1, $transaction->weighingRecords()->count());
         $workflow->markLoadingComplete($transaction->fresh(), $operator);
         $this->assertSame(TransactionStatus::AwaitingGrossWeighing, $transaction->fresh()->status);
@@ -2160,7 +2219,8 @@ class TransportWorkflowTest extends TestCase
         $weigher = User::factory()->create(['role' => Role::Weighing, 'is_active' => true]);
         $supervisor = User::factory()->create(['role' => Role::Supervisor, 'is_active' => true]);
         $vendor = Vendor::create(['name' => 'Vendor Uji', 'is_active' => true]);
-        $company = Company::create(['name' => 'Perusahaan Uji', 'is_active' => true]);
+        $company = Company::create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $receiverCompany = Company::create(['name' => 'PT Penerima Uji', 'is_active' => true]);
         $vehicle = Vehicle::create([
             'vendor_id' => $vendor->id,
             'plate_number' => 'TEST-001',
@@ -2192,7 +2252,7 @@ class TransportWorkflowTest extends TestCase
             'is_active' => true,
         ]);
         $destination = Location::create([
-            'company_id' => $company->id,
+            'company_id' => $receiverCompany->id,
             'name' => 'Lokasi Tujuan Uji',
             'address' => 'Alamat Tujuan Uji',
             'location_type' => 'tujuan',

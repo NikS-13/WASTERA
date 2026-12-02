@@ -17,13 +17,9 @@ use App\Models\Vendor;
 use App\Models\WasteType;
 use App\Services\TransportWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
 class PermissionAccessTest extends TestCase
@@ -649,27 +645,63 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
-        $company = Company::query()->create(['name' => 'PT Kawasan Uji', 'is_active' => true]);
+        $company = Company::query()->create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $receiver = Company::query()->create(['name' => 'PT Penerima Uji', 'is_active' => true]);
         Location::create([
             'company_id' => $company->id,
-            'name' => 'Kawasan Industri Uji',
-            'location_type' => 'keduanya',
-            'address' => 'Jalan Industri, Cikarang',
+            'name' => 'WWT Uji',
+            'location_type' => 'asal',
+            'address' => 'Alamat WWT, Cikarang',
             'latitude' => -6.2,
             'longitude' => 107.1,
             'is_active' => true,
         ]);
+        Location::create([
+            'company_id' => $company->id,
+            'name' => 'Tujuan Tidak Valid',
+            'location_type' => 'tujuan',
+            'address' => 'Alamat tujuan yang tidak valid',
+            'is_active' => true,
+        ]);
+        Location::create([
+            'company_id' => $receiver->id,
+            'name' => 'Pabrik Penerima Uji',
+            'location_type' => 'tujuan',
+            'address' => 'Alamat pabrik penerima',
+            'is_active' => true,
+        ]);
+        Location::create([
+            'company_id' => $receiver->id,
+            'name' => 'Asal Tidak Valid',
+            'location_type' => 'asal',
+            'address' => 'Alamat asal yang tidak valid',
+            'is_active' => true,
+        ]);
 
-        $this->actingAs($operator, 'web')
+        $response = $this->actingAs($operator, 'web')
             ->get(route('transactions.create'))
             ->assertOk()
             ->assertSee('data-location-filter="origin"', false)
             ->assertSee('data-location-filter="destination"', false)
             ->assertSee('data-location-select="origin"', false)
             ->assertSee('data-location-select="destination"', false)
-            ->assertSee('Kawasan Industri Uji')
-            ->assertSee('Jalan Industri, Cikarang')
-            ->assertSee('Pilih lokasi dari Master Data');
+            ->assertSee('WWT Uji')
+            ->assertSee('Alamat WWT, Cikarang')
+            ->assertSee('Pabrik Penerima Uji')
+            ->assertDontSee('Tujuan Tidak Valid')
+            ->assertDontSee('Asal Tidak Valid')
+            ->assertSee('milik PT Pindo Deli')
+            ->assertSee('Gudang (opsional)');
+
+        $content = $response->getContent();
+        preg_match('/<select[^>]*data-location-select="origin"[^>]*>(.*?)<\/select>/s', $content, $originSelect);
+        preg_match('/<select[^>]*data-location-select="destination"[^>]*>(.*?)<\/select>/s', $content, $destinationSelect);
+
+        $this->assertSame(2, count($originSelect));
+        $this->assertSame(2, count($destinationSelect));
+        $this->assertStringContainsString('WWT Uji', $originSelect[1]);
+        $this->assertStringNotContainsString('Pabrik Penerima Uji', $originSelect[1]);
+        $this->assertStringContainsString('Pabrik Penerima Uji', $destinationSelect[1]);
     }
 
     public function test_admin_and_super_admin_remain_inside_the_administrator_workspace(): void
@@ -1281,13 +1313,14 @@ class PermissionAccessTest extends TestCase
             ->assertSee('Perusahaan Tujuan Uji')
             ->assertSee('proposal-locations-name', false)
             ->assertSee('proposal-locations-location_type', false)
-            ->assertSee('proposal-locations-latitude', false)
-            ->assertSee('proposal-locations-longitude', false);
+            ->assertSee('proposal-locations-address', false)
+            ->assertDontSee('proposal-locations-latitude', false)
+            ->assertDontSee('proposal-locations-longitude', false);
 
         $this->get('/internal/operasional/master-data/locations')->assertNotFound();
     }
 
-    public function test_administrator_location_form_uses_administrator_geocoding_routes(): void
+    public function test_administrator_location_form_uses_manual_address_without_map_controls(): void
     {
         $administrator = User::factory()->create([
             'role' => Role::Admin,
@@ -1300,9 +1333,10 @@ class PermissionAccessTest extends TestCase
         $this->actingAs($administrator, 'admin')
             ->get(route('admin.master-data.create', 'locations'))
             ->assertOk()
-            ->assertSee('Pilih alamat dari peta')
-            ->assertSee('data-search-url="'.route('admin.master-data.geocode.search').'"', false)
-            ->assertSee('data-reverse-url="'.route('admin.master-data.geocode.reverse').'"', false);
+            ->assertSee('Alamat lengkap')
+            ->assertSee('name="address"', false)
+            ->assertDontSee('Pilih alamat dari peta')
+            ->assertDontSee('data-location-dialog');
     }
 
     public function test_administrator_can_manage_linked_transport_master_data_without_deleting_referenced_records(): void
@@ -1321,10 +1355,10 @@ class PermissionAccessTest extends TestCase
         $vendor = Vendor::create(['name' => 'Vendor Master Data', 'is_active' => true]);
 
         $this->actingAs($administrator, 'admin')
-            ->post(route('admin.master-data.store', 'companies'), ['name' => 'PT Master Data'])
+            ->post(route('admin.master-data.store', 'companies'), ['name' => 'PT Pindo Deli'])
             ->assertRedirect(route('admin.master-data.index', 'companies'));
 
-        $companyId = DB::table('companies')->where('name', 'PT Master Data')->value('id');
+        $companyId = DB::table('companies')->where('name', 'PT Pindo Deli')->value('id');
         $locationPayload = [
             'company_id' => $companyId,
             'location_type' => 'keduanya',
@@ -1417,8 +1451,6 @@ class PermissionAccessTest extends TestCase
                     'name' => 'Lokasi Tujuan Uji',
                     'location_type' => 'tujuan',
                     'address' => 'Jalan Contoh, Jakarta',
-                    'latitude' => '-6.2000000',
-                    'longitude' => '106.8000000',
                 ],
                 'reason' => 'Lokasi tujuan belum tersedia untuk pengajuan pengangkutan.',
             ])
@@ -1431,618 +1463,6 @@ class PermissionAccessTest extends TestCase
             'status' => 'pending',
         ]);
         $this->assertDatabaseMissing('locations', ['name' => 'Lokasi Tujuan Uji']);
-    }
-
-    public function test_location_rejects_coordinates_outside_valid_ranges(): void
-    {
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-        $company = Company::query()->create(['name' => 'Perusahaan Koordinat Uji', 'is_active' => true]);
-
-        $this->actingAs($operator, 'web')
-            ->from(route('operasional.master-data-proposals.create'))
-            ->post(route('operasional.master-data-proposals.store'), [
-                'category' => 'locations',
-                'type' => 'add',
-                'proposed_data' => [
-                    'company_id' => $company->id,
-                    'name' => 'Lokasi Tidak Valid',
-                    'location_type' => 'tujuan',
-                    'address' => 'Alamat Uji',
-                    'latitude' => '91',
-                    'longitude' => '181',
-                ],
-                'reason' => 'Lokasi ini harus ditinjau sebelum digunakan.',
-            ])
-            ->assertSessionHasErrors(['proposed_data.latitude', 'proposed_data.longitude']);
-
-        $this->assertDatabaseMissing('master_data_proposals', ['category' => 'locations']);
-    }
-
-    public function test_location_requires_both_coordinates_when_a_point_is_partially_submitted(): void
-    {
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-        $company = Company::query()->create(['name' => 'Perusahaan Titik Uji', 'is_active' => true]);
-
-        $this->actingAs($operator, 'web')
-            ->from(route('operasional.master-data-proposals.create'))
-            ->post(route('operasional.master-data-proposals.store'), [
-                'category' => 'locations',
-                'type' => 'add',
-                'proposed_data' => [
-                    'company_id' => $company->id,
-                    'name' => 'Lokasi Titik Parsial',
-                    'location_type' => 'tujuan',
-                    'address' => 'Alamat Uji',
-                    'latitude' => '-6.2',
-                    'longitude' => '',
-                ],
-                'reason' => 'Lokasi ini memerlukan verifikasi koordinat.',
-            ])
-            ->assertSessionHasErrors('proposed_data.longitude');
-
-        $this->assertDatabaseMissing('master_data_proposals', ['category' => 'locations']);
-    }
-
-    public function test_geocoding_search_returns_indonesian_suggestions_after_one_character(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $query = 'k';
-        Cache::store('file')->forget('location-geocoding:photon-id-v1:search:'.hash('sha256', $query));
-        Http::fake([
-            'photon.komoot.io/api*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [106.8, -6.2]],
-                    'properties' => [
-                        'name' => 'Kawasan Industri Jababeka',
-                        'street' => 'Jalan Industri',
-                        'city' => 'Cikarang',
-                        'state' => 'Jawa Barat',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ], [
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [103.8, 1.4]],
-                    'properties' => [
-                        'name' => 'Lokasi di luar Indonesia',
-                        'country' => 'Malaysia',
-                        'countrycode' => 'MY',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $query]))
-            ->assertOk()
-            ->assertJsonCount(1, 'results')
-            ->assertJsonPath('results.0.label', 'Kawasan Industri Jababeka')
-            ->assertJsonPath('results.0.name', 'Kawasan Industri Jababeka')
-            ->assertJsonPath('results.0.address', 'Jalan Industri, Cikarang, Jawa Barat, Indonesia')
-            ->assertJsonPath('results.0.country_code', 'ID')
-            ->assertJsonPath('results.0.latitude', -6.2)
-            ->assertJsonPath('results.0.longitude', 106.8);
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/api')
-            && str_contains($request->url(), 'q=k'));
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'lang=default'));
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'countrycode=ID'));
-        Http::assertSent(fn (ClientRequest $request): bool => $request->hasHeader(
-            'User-Agent',
-            config('app.name').' location picker ('.config('app.url').')',
-        ));
-    }
-
-    public function test_geocoding_search_preserves_a_full_address_entered_by_the_user(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $address = 'Jk. Arteri Interchange, Jl. Akses Tol Karawang Bar. No.Kav. B, Sukamakmur, Telukjambe Timur, Karawang, Jawa Barat 41360';
-        Cache::store('file')->forget('location-geocoding:photon-id-v1:search:'.hash('sha256', mb_strtolower($address)));
-        Http::fake([
-            'photon.komoot.io/api*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [107.2, -6.3]],
-                    'properties' => [
-                        'name' => 'Kawasan Industri',
-                        'postcode' => '41360',
-                        'city' => 'Karawang',
-                        'state' => 'Jawa Barat',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $address]))
-            ->assertOk()
-            ->assertJsonPath('results.0.name', 'Kawasan Industri')
-            ->assertJsonPath('results.0.address', $address);
-    }
-
-    public function test_geocoding_search_reverse_geocodes_valid_coordinate_queries(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        RateLimiter::clear('wastera-nominatim-reverse-geocoding');
-        $latitude = -6.2 - fake()->randomFloat(5, 0.00001, 0.9);
-        $longitude = 106.8 + fake()->randomFloat(5, 0.00001, 0.9);
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([], 404),
-            'photon.komoot.io/reverse*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [$longitude, $latitude]],
-                    'properties' => [
-                        'name' => 'Lokasi Contoh',
-                        'street' => 'Jalan Contoh',
-                        'city' => 'Jakarta',
-                        'state' => 'DKI Jakarta',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => sprintf('(%s; %s)', $latitude, $longitude)]))
-            ->assertOk()
-            ->assertJsonPath('results.0.label', 'Jalan Contoh, Jakarta, DKI Jakarta, Indonesia')
-            ->assertJsonPath('results.0.name', 'Lokasi Contoh')
-            ->assertJsonPath('results.0.address', 'Jalan Contoh, Jakarta, DKI Jakarta, Indonesia')
-            ->assertJsonPath('results.0.country_code', 'ID')
-            ->assertJsonPath('results.0.latitude', round($latitude, 7))
-            ->assertJsonPath('results.0.longitude', round($longitude, 7));
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/reverse')
-            && str_contains($request->url(), 'lat='.round($latitude, 7))
-            && str_contains($request->url(), 'lon='.round($longitude, 7)));
-    }
-
-    public function test_geocoding_search_uses_coordinates_embedded_in_a_google_maps_link(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $latitude = -6.21;
-        $longitude = 106.81;
-        $viewportLatitude = -6.18;
-        $viewportLongitude = 106.78;
-        foreach ([[$latitude, $longitude], [$viewportLatitude, $viewportLongitude]] as [$cachedLatitude, $cachedLongitude]) {
-            Cache::store('file')->forget('location-geocoding:photon-id-v1:reverse-detailed-v1:'.hash(
-                'sha256',
-                rtrim((string) config('services.location_geocoding.reverse_url'), '/').':'
-                    .number_format($cachedLatitude, 7, '.', '').','.number_format($cachedLongitude, 7, '.', ''),
-            ));
-            Cache::store('file')->forget('location-geocoding:photon-id-v1:reverse:'.hash(
-                'sha256',
-                number_format($cachedLatitude, 7, '.', '').','.number_format($cachedLongitude, 7, '.', ''),
-            ));
-        }
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([], 404),
-            'photon.komoot.io/reverse*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [$longitude, $latitude]],
-                    'properties' => [
-                        'name' => 'Lokasi Google Maps',
-                        'street' => 'Jalan Contoh',
-                        'city' => 'Jakarta',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-        $placeName = rawurlencode(str_repeat('Lokasi Industri ', 12));
-        $mapsLink = "https://www.google.com/maps/place/{$placeName}/@{$viewportLatitude},{$viewportLongitude},17z/data=!3m1!4b1!3d{$latitude}!4d{$longitude}";
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $mapsLink]))
-            ->assertOk()
-            ->assertJsonPath('results.0.name', 'Lokasi Google Maps')
-            ->assertJsonPath('results.0.latitude', $latitude)
-            ->assertJsonPath('results.0.longitude', $longitude);
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/reverse')
-            && str_contains($request->url(), 'lat='.$latitude)
-            && str_contains($request->url(), 'lon='.$longitude));
-    }
-
-    public function test_geocoding_search_can_resolve_a_google_maps_short_link(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $latitude = -6.22;
-        $longitude = 106.82;
-        $viewportLatitude = -6.19;
-        $viewportLongitude = 106.79;
-        $shortLink = 'https://maps.app.goo.gl/'.fake()->regexify('[A-Za-z0-9]{12}');
-        foreach ([[$latitude, $longitude], [$viewportLatitude, $viewportLongitude]] as [$cachedLatitude, $cachedLongitude]) {
-            Cache::store('file')->forget('location-geocoding:photon-id-v1:reverse-detailed-v1:'.hash(
-                'sha256',
-                rtrim((string) config('services.location_geocoding.reverse_url'), '/').':'
-                    .number_format($cachedLatitude, 7, '.', '').','.number_format($cachedLongitude, 7, '.', ''),
-            ));
-            Cache::store('file')->forget('location-geocoding:photon-id-v1:reverse:'.hash(
-                'sha256',
-                number_format($cachedLatitude, 7, '.', '').','.number_format($cachedLongitude, 7, '.', ''),
-            ));
-        }
-        Cache::store('file')->forget('location-geocoding:photon-id-v1:google-maps-link:'.hash('sha256', $shortLink));
-        Http::fake([
-            'maps.app.goo.gl/*' => Http::response('', 302, [
-                'Location' => "https://www.google.com/maps/place/Lokasi+Bagikan/@{$viewportLatitude},{$viewportLongitude},17z/data=!3m1!4b1!3d{$latitude}!4d{$longitude}",
-            ]),
-            'nominatim.openstreetmap.org/reverse*' => Http::response([], 404),
-            'photon.komoot.io/reverse*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [$longitude, $latitude]],
-                    'properties' => [
-                        'name' => 'Lokasi Bagikan',
-                        'street' => 'Jalan Bagikan',
-                        'city' => 'Jakarta',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $shortLink]))
-            ->assertOk()
-            ->assertJsonPath('results.0.name', 'Lokasi Bagikan')
-            ->assertJsonPath('results.0.latitude', $latitude)
-            ->assertJsonPath('results.0.longitude', $longitude);
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_starts_with($request->url(), $shortLink));
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/reverse')
-            && str_contains($request->url(), 'lat='.$latitude)
-            && str_contains($request->url(), 'lon='.$longitude));
-    }
-
-    public function test_geocoding_search_rejects_google_maps_short_links_redirecting_outside_google(): void
-    {
-        $shortLink = 'https://maps.app.goo.gl/'.fake()->regexify('[A-Za-z0-9]{12}');
-        Http::fake([
-            'maps.app.goo.gl/*' => Http::response('', 302, [
-                'Location' => 'https://example.com/redirect',
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $shortLink]))
-            ->assertUnprocessable()
-            ->assertJsonPath('message', 'Link Google Maps mengarah ke alamat yang tidak didukung.');
-
-        Http::assertSentCount(1);
-    }
-
-    public function test_geocoding_search_uses_the_place_name_from_a_google_maps_search_link(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $query = 'Kawasan Industri Jababeka '.fake()->uuid();
-        $mapsLink = 'https://www.google.com/maps/search/'.rawurlencode($query).'/@-6.19,106.79,17z?api=1';
-        Http::fake([
-            'photon.komoot.io/api*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [106.8, -6.2]],
-                    'properties' => [
-                        'name' => 'Kawasan Industri Jababeka',
-                        'city' => 'Cikarang',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $mapsLink]))
-            ->assertOk()
-            ->assertJsonPath('results.0.name', 'Kawasan Industri Jababeka');
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/api')
-            && str_contains(urldecode($request->url()), 'q='.$query)
-            && str_contains($request->url(), 'countrycode=ID'));
-        Http::assertNotSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/reverse'));
-    }
-
-    public function test_geocoding_search_rejects_coordinates_that_cannot_be_confirmed_in_indonesia(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $latitude = -6.2 - fake()->randomFloat(5, 0.00001, 0.9);
-        $longitude = 106.8 + fake()->randomFloat(5, 0.00001, 0.9);
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([], 404),
-            'photon.komoot.io/reverse*' => Http::response(['features' => []], 200),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => $latitude.', '.$longitude]))
-            ->assertUnprocessable()
-            ->assertJsonPath('message', 'Lokasi tidak ditemukan di Indonesia.');
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/reverse'));
-    }
-
-    public function test_geocoding_search_caches_photon_suggestions(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        $query = 'Cache suggestion '.fake()->uuid();
-        Http::fake([
-            'photon.komoot.io/api*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [106.8, -6.2]],
-                    'properties' => ['name' => 'Lokasi Tersimpan', 'city' => 'Jakarta', 'countrycode' => 'ID'],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-        $url = route('operasional.master-data.geocode.search', ['q' => $query]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson($url)
-            ->assertOk()
-            ->assertJsonPath('results.0.name', 'Lokasi Tersimpan');
-
-        $this->getJson($url)
-            ->assertOk()
-            ->assertJsonPath('results.0.name', 'Lokasi Tersimpan');
-
-        Http::assertSentCount(1);
-    }
-
-    public function test_geocoding_search_rejects_out_of_range_coordinate_queries_without_calling_the_provider(): void
-    {
-        Http::fake();
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => '91, 181']))
-            ->assertUnprocessable()
-            ->assertJsonPath('message', 'Koordinat tidak valid. Gunakan format latitude, longitude, misalnya -6.200000, 106.816666.');
-
-        Http::assertNothingSent();
-    }
-
-    public function test_reverse_geocoding_returns_an_address_for_a_valid_point(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        RateLimiter::clear('wastera-nominatim-reverse-geocoding');
-        $latitude = -6.2 - fake()->randomFloat(5, 0.00001, 0.9);
-        $longitude = 106.8 + fake()->randomFloat(5, 0.00001, 0.9);
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([], 404),
-            'photon.komoot.io/reverse*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [$longitude, $latitude]],
-                    'properties' => [
-                        'name' => 'Lokasi Reverse',
-                        'street' => 'Jalan Contoh',
-                        'city' => 'Jakarta',
-                        'state' => 'DKI Jakarta',
-                        'country' => 'Indonesia',
-                        'countrycode' => 'ID',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.reverse', [
-                'latitude' => (string) $latitude,
-                'longitude' => (string) $longitude,
-            ]))
-            ->assertOk()
-            ->assertJsonPath('label', 'Jalan Contoh, Jakarta, DKI Jakarta, Indonesia')
-            ->assertJsonPath('name', 'Lokasi Reverse')
-            ->assertJsonPath('address', 'Jalan Contoh, Jakarta, DKI Jakarta, Indonesia')
-            ->assertJsonPath('country_code', 'ID');
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'lang=default'));
-    }
-
-    public function test_reverse_geocoding_returns_the_detailed_openstreetmap_address(): void
-    {
-        RateLimiter::clear('wastera-nominatim-reverse-geocoding');
-        $latitude = -6.31;
-        $longitude = 107.21;
-        Cache::store('file')->forget('location-geocoding:photon-id-v1:reverse-detailed-v1:'.hash(
-            'sha256',
-            rtrim((string) config('services.location_geocoding.reverse_url'), '/').':'
-                .number_format($latitude, 7, '.', '').','.number_format($longitude, 7, '.', ''),
-        ));
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([
-                'name' => 'Jk. Arteri Interchange',
-                'address' => [
-                    'name' => 'Jk. Arteri Interchange',
-                    'house_number' => 'No.Kav. B',
-                    'road' => 'Jl. Akses Tol Karawang Bar.',
-                    'neighbourhood' => 'Jk. Arteri Interchange',
-                    'suburb' => 'Sukamakmur',
-                    'city_district' => 'Telukjambe Timur',
-                    'city' => 'Karawang',
-                    'state' => 'Jawa Barat',
-                    'postcode' => '41360',
-                    'country' => 'Indonesia',
-                    'country_code' => 'id',
-                ],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-        $expectedAddress = 'Jk. Arteri Interchange, Jl. Akses Tol Karawang Bar. No.Kav. B, Sukamakmur, Telukjambe Timur, Karawang, Jawa Barat 41360, Indonesia';
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.reverse', [
-                'latitude' => (string) $latitude,
-                'longitude' => (string) $longitude,
-            ]))
-            ->assertOk()
-            ->assertJsonPath('name', 'Jk. Arteri Interchange')
-            ->assertJsonPath('address', $expectedAddress)
-            ->assertJsonPath('label', $expectedAddress)
-            ->assertJsonPath('country_code', 'ID')
-            ->assertJsonPath('detail_warning', null);
-
-        Http::assertSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'nominatim.openstreetmap.org/reverse')
-            && str_contains($request->url(), 'zoom=18')
-            && str_contains($request->url(), 'addressdetails=1')
-            && $request->hasHeader('User-Agent', config('app.name').' reverse geocoding ('.config('app.url').')'));
-        Http::assertNotSent(fn (ClientRequest $request): bool => str_contains($request->url(), 'photon.komoot.io/reverse'));
-    }
-
-    public function test_detailed_reverse_geocoding_is_cached_and_respects_the_public_provider_rate_limit(): void
-    {
-        $this->travelTo(now()->startOfSecond());
-
-        RateLimiter::clear('wastera-nominatim-reverse-geocoding');
-        $firstLatitude = -6.1 - random_int(0, 3_000_000) / 10_000_000;
-        $firstLongitude = 107.1 + random_int(0, 3_000_000) / 10_000_000;
-        $secondLatitude = $firstLatitude + 0.001;
-        $secondLongitude = $firstLongitude + 0.001;
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([
-                'address' => [
-                    'road' => 'Jalan Uji',
-                    'city' => 'Jakarta',
-                    'state' => 'DKI Jakarta',
-                    'country' => 'Indonesia',
-                    'country_code' => 'id',
-                ],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $firstUrl = route('operasional.master-data.geocode.reverse', [
-            'latitude' => number_format($firstLatitude, 7, '.', ''),
-            'longitude' => number_format($firstLongitude, 7, '.', ''),
-        ]);
-        $this->actingAs($operator, 'web')
-            ->getJson($firstUrl)
-            ->assertOk()
-            ->assertJsonPath('address', 'Jalan Uji, Jakarta, DKI Jakarta, Indonesia');
-
-        $this->getJson($firstUrl)
-            ->assertOk()
-            ->assertJsonPath('address', 'Jalan Uji, Jakarta, DKI Jakarta, Indonesia');
-
-        $this->getJson(route('operasional.master-data.geocode.reverse', [
-            'latitude' => number_format($secondLatitude, 7, '.', ''),
-            'longitude' => number_format($secondLongitude, 7, '.', ''),
-        ]))
-            ->assertTooManyRequests()
-            ->assertJsonPath('retry_after', fn (mixed $value): bool => is_int($value) && $value > 0);
-
-        Http::assertSentCount(1);
-    }
-
-    public function test_reverse_geocoding_rejects_points_outside_indonesia(): void
-    {
-        RateLimiter::clear('wastera-photon-geocoding');
-        RateLimiter::clear('wastera-nominatim-reverse-geocoding');
-        Http::fake([
-            'nominatim.openstreetmap.org/reverse*' => Http::response([], 404),
-            'photon.komoot.io/reverse*' => Http::response([
-                'features' => [[
-                    'type' => 'Feature',
-                    'geometry' => ['type' => 'Point', 'coordinates' => [103.8, 1.4]],
-                    'properties' => [
-                        'name' => 'Lokasi di luar Indonesia',
-                        'country' => 'Malaysia',
-                        'countrycode' => 'MY',
-                    ],
-                ]],
-            ]),
-        ]);
-        $operator = User::factory()->create([
-            'role' => Role::Operational,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($operator, 'web')
-            ->getJson(route('operasional.master-data.geocode.reverse', [
-                'latitude' => '1.4',
-                'longitude' => '103.8',
-            ]))
-            ->assertNotFound()
-            ->assertJsonPath('message', 'Lokasi tidak ditemukan di Indonesia. Pilih titik di dalam wilayah Indonesia.');
-    }
-
-    public function test_only_operational_users_with_proposal_permission_can_use_geocoding_routes(): void
-    {
-        Http::fake();
-        $supervisor = User::factory()->create([
-            'role' => Role::Supervisor,
-            'is_active' => true,
-        ]);
-
-        $this->actingAs($supervisor, 'web')
-            ->getJson(route('operasional.master-data.geocode.search', ['q' => 'Jakarta']))
-            ->assertForbidden();
-
-        Http::assertNothingSent();
     }
 
     /**

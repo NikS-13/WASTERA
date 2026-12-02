@@ -45,9 +45,4 @@ return [
         ],
     ],
 
-    'location_geocoding' => [
-        'url' => env('LOCATION_GEOCODING_URL', 'https://photon.komoot.io'),
-        'reverse_url' => env('LOCATION_REVERSE_GEOCODING_URL', 'https://nominatim.openstreetmap.org'),
-    ],
-
 ];

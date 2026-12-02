@@ -26,7 +26,7 @@ class MasterDataProposalService
         return match ($category) {
             'vendors' => ['name'],
             'vehicles' => ['plate_number', 'vehicle_type', 'vendor_id'],
-            'locations' => ['company_id', 'name', 'location_type'],
+            'locations' => ['company_id', 'name', 'location_type', 'address'],
             'waste-types' => ['name', 'category'],
             'vendor-rates' => ['vendor_id', 'waste_type_id', 'rate', 'effective_from'],
             default => [],
@@ -74,9 +74,7 @@ class MasterDataProposalService
                     'company_id' => ['label' => 'Perusahaan', 'type' => 'select', 'rules' => ['integer', Rule::exists('companies', 'id')->where('is_active', true)]],
                     'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => [Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
-                    'address' => ['label' => 'Alamat', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
-                    'latitude' => ['label' => 'Latitude', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'between:-90,90']],
-                    'longitude' => ['label' => 'Longitude', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'between:-180,180']],
+                    'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['string', 'max:2000']],
                 ],
             ],
             'waste-types' => [

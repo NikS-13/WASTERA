@@ -293,14 +293,14 @@ return [
             'function' => 'Menyimpan lokasi yang dapat dipilih sebagai asal atau tujuan transaksi.',
             'users' => 'Petugas Operasional atau Administrator dengan permission master data',
             'when' => 'Sebelum lokasi digunakan dalam jadwal pengangkutan.',
-            'steps' => ['Isi nama dan peran lokasi.', 'Opsional: pilih alamat dan titik melalui peta.', 'Periksa alamat dan pin sebelum menyimpan.', 'Pilih lokasi tersimpan pada form jadwal.'],
+            'steps' => ['Pilih perusahaan pemilik lokasi.', 'Isi nama lokasi, peran lokasi, dan alamat lengkap secara manual.', 'Pilih lokasi tersimpan pada form jadwal sesuai peran asal atau tujuan.'],
             'fields' => [
                 ['name' => 'Nama lokasi', 'description' => 'Nama lokasi agar mudah ditemukan.'],
                 ['name' => 'Peran lokasi', 'description' => 'Pilih Asal, Tujuan, atau Asal dan tujuan.'],
-                ['name' => 'Alamat', 'description' => 'Alamat yang diketahui; dapat dibantu lewat peta.'],
-                ['name' => 'Latitude / longitude', 'description' => 'Koordinat titik pada peta; diisi oleh fitur pemilih lokasi bila digunakan.'],
+                ['name' => 'Perusahaan', 'description' => 'Perusahaan pemilik lokasi, termasuk perusahaan penerima limbah.'],
+                ['name' => 'Alamat lengkap', 'description' => 'Alamat lokasi yang diisi dan diperiksa secara manual.'],
             ],
-            'tips' => ['Alamat geocoding adalah hasil layanan peta dan perlu diperiksa kembali.', 'Koordinat harus menunjuk titik yang tepat, bukan sekadar area umum.'],
+            'tips' => ['Lokasi asal pengangkutan harus milik PT Pindo Deli.', 'Lokasi tujuan harus terhubung dengan perusahaan penerima limbah.'],
         ],
         'master-vendor-rates' => [
             'title' => 'Master Data Tarif Vendor',

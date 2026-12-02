@@ -40,6 +40,32 @@ class MasterDataProposalTest extends TestCase
         $this->assertDatabaseMissing('master_data_proposals', ['category' => 'locations']);
     }
 
+    public function test_location_add_proposals_require_a_manual_full_address(): void
+    {
+        User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
+        $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
+        $company = Company::query()->create(['name' => 'Perusahaan Penerima', 'is_active' => true]);
+
+        $this->actingAs($operator, 'web')
+            ->from(route('operasional.master-data-proposals.create'))
+            ->post(route('operasional.master-data-proposals.store'), [
+                'category' => 'locations',
+                'type' => 'add',
+                'proposed_data' => [
+                    'company_id' => $company->getKey(),
+                    'name' => 'Lokasi Tanpa Alamat',
+                    'location_type' => 'tujuan',
+                    'address' => '',
+                ],
+                'reason' => 'Alamat lokasi penerima perlu dilengkapi.',
+            ])
+            ->assertSessionHasErrors([
+                'proposed_data.address' => 'Alamat lengkap lokasi wajib diisi.',
+            ]);
+
+        $this->assertDatabaseMissing('master_data_proposals', ['category' => 'locations']);
+    }
+
     public function test_material_proposals_allow_same_name_in_another_classification_only(): void
     {
         User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
@@ -271,7 +297,12 @@ class MasterDataProposalTest extends TestCase
             ],
             [
                 'category' => 'locations',
-                'proposed_data' => ['company_id' => $company->id, 'name' => 'Lokasi Pengajuan', 'location_type' => 'tujuan'],
+                'proposed_data' => [
+                    'company_id' => $company->id,
+                    'name' => 'Lokasi Pengajuan',
+                    'location_type' => 'tujuan',
+                    'address' => 'Alamat lokasi pengajuan',
+                ],
             ],
             [
                 'category' => 'waste-types',

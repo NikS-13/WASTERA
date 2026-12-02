@@ -15,6 +15,7 @@ use App\Models\WasteType;
 use App\Services\AuditTrail;
 use App\Support\AdminPermissionModules;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -359,8 +360,6 @@ class MasterDataController extends Controller
                     'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
-                    'latitude' => ['label' => 'Latitude', 'type' => 'hidden', 'rules' => ['nullable', 'required_with:longitude', 'numeric', 'between:-90,90']],
-                    'longitude' => ['label' => 'Longitude', 'type' => 'hidden', 'rules' => ['nullable', 'required_with:latitude', 'numeric', 'between:-180,180']],
                 ],
             ],
             'warehouses' => [
@@ -371,7 +370,16 @@ class MasterDataController extends Controller
                 'search' => ['name', 'address'],
                 'relations' => ['company'],
                 'fields' => [
-                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')]],
+                    'company_id' => [
+                        'label' => 'Perusahaan/PT',
+                        'type' => 'select',
+                        'rules' => [
+                            'required',
+                            Rule::exists('companies', 'id')->where(static function (QueryBuilder $query): void {
+                                $query->where('is_active', true)->whereRaw('LOWER(name) LIKE ?', ['%pindo%deli%']);
+                            }),
+                        ],
+                    ],
                     'name' => ['label' => 'Nama gudang', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true, 'unique_with' => ['company_id']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
                 ],
@@ -415,8 +423,16 @@ class MasterDataController extends Controller
                 'vehicles', 'drivers', 'vendor-rates' => [
                     'vendor_id' => Vendor::query()->orderBy('name')->pluck('name', 'id')->all(),
                 ],
-                'locations', 'warehouses' => [
+                'locations' => [
                     'company_id' => Company::query()->orderBy('name')->pluck('name', 'id')->all(),
+                ],
+                'warehouses' => [
+                    'company_id' => Company::query()
+                        ->where('is_active', true)
+                        ->pindoDeli()
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all(),
                 ],
                 default => [],
             };
@@ -491,14 +507,19 @@ class MasterDataController extends Controller
      */
     private function validationMessages(string $resource): array
     {
-        if ($resource !== 'warehouses') {
-            return [];
+        if ($resource === 'locations') {
+            return [
+                'address.required' => 'Alamat lengkap lokasi wajib diisi.',
+            ];
         }
 
-        return [
-            'name.unique' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
-            'address.required' => 'Alamat lengkap gudang wajib diisi.',
-        ];
+        return $resource === 'warehouses'
+            ? [
+                'company_id.exists' => 'Gudang harus terhubung dengan perusahaan pemilik limbah PT Pindo Deli yang aktif.',
+                'name.unique' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
+                'address.required' => 'Alamat lengkap gudang wajib diisi.',
+            ]
+            : [];
     }
 
     private function rethrowUnlessWarehouseNameConflict(string $resource, QueryException $exception): never
