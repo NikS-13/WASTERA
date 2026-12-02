@@ -490,8 +490,11 @@ class TransportTransactionController extends Controller
                 }
             })
             ->with(['company', 'warehouse.company'])
-            ->orderBy('name')
-            ->get();
+            ->orderBy('company_id')
+            ->orderBy('id')
+            ->get()
+            ->sortBy(static fn (Location $location): string => $location->transportLabel())
+            ->values();
         $destinationLocations = Location::query()
             ->where(function (Builder $query) use ($legacyDestinationLocationId): void {
                 $query->availableAsDestination();
@@ -501,8 +504,11 @@ class TransportTransactionController extends Controller
                 }
             })
             ->with('company')
-            ->orderBy('name')
-            ->get();
+            ->orderBy('company_id')
+            ->orderBy('id')
+            ->get()
+            ->sortBy(static fn (Location $location): string => $location->transportLabel())
+            ->values();
 
         return [
             'vendorOptions' => Vendor::where('is_active', true)

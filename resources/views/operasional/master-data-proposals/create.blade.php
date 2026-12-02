@@ -36,13 +36,17 @@
                 </div>
 
                 @foreach ($definitions as $category => $definition)
-                    @php($targetLabelField = match ($category) { 'vendors' => 'name', 'vehicles' => 'plate_number', 'locations' => 'name', 'waste-types' => 'name', default => null })
+                    @php($targetLabelField = match ($category) { 'vendors', 'waste-types' => 'name', 'vehicles' => 'plate_number', default => null })
                     <fieldset class="internal-field internal-proposal-target" data-proposal-target="{{ $category }}" hidden>
                         <label for="proposal-target-{{ $category }}">Data yang diubah</label>
                         <select id="proposal-target-{{ $category }}" name="target_id" disabled data-proposal-target-select>
                             <option value="">Pilih data</option>
                             @foreach ($targets[$category] as $target)
-                                @php($targetLabel = $category === 'vendor-rates' ? '#'.$target->id.' · '.$target->vendor?->name.' / '.$target->wasteType?->name : $target->{$targetLabelField})
+                                @php($targetLabel = match ($category) {
+                                    'vendor-rates' => '#'.$target->id.' · '.$target->vendor?->name.' / '.$target->wasteType?->name,
+                                    'locations' => $target->company?->name.' · '.($target->warehouse?->name ?: ($target->location_type === 'asal' ? 'Pemuatan langsung' : 'Tujuan')).' · '.$target->address,
+                                    default => $target->{$targetLabelField},
+                                })
                                 <option value="{{ $target->id }}" @selected((string) old('target_id') === (string) $target->id)>{{ $targetLabel }}</option>
                             @endforeach
                         </select>

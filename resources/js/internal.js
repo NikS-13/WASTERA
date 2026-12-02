@@ -489,9 +489,7 @@ if (transactionForm instanceof HTMLFormElement) {
             const matches = [...locationSelect.options]
                 .filter((option) => option.value !== '' && !option.disabled && !option.hidden)
                 .filter((option) => [
-                    option.dataset.locationCompany,
-                    option.dataset.locationName,
-                    option.dataset.locationAddress,
+                    option.dataset.locationLabel,
                     option.dataset.locationType,
                 ].some((value) => value?.toLocaleLowerCase().includes(query)));
 
@@ -503,18 +501,12 @@ if (transactionForm instanceof HTMLFormElement) {
                 button.setAttribute('aria-selected', String(locationSelect.value === option.value));
 
                 const name = document.createElement('strong');
-                name.textContent = [
-                    option.dataset.locationCompany,
-                    option.dataset.locationName || option.textContent.trim(),
-                ].filter(Boolean).join(' — ');
+                name.textContent = option.dataset.locationLabel || option.textContent.trim();
                 button.append(name);
                 button.addEventListener('click', () => {
                     locationSelect.value = option.value;
                     locationSelect.dispatchEvent(new Event('change', { bubbles: true }));
-                    filter.value = [
-                        option.dataset.locationCompany,
-                        option.dataset.locationName,
-                    ].filter(Boolean).join(' — ');
+                    filter.value = option.dataset.locationLabel || '';
                     clearLocationOptions();
                 });
                 optionsContainer.append(button);
@@ -552,10 +544,7 @@ if (transactionForm instanceof HTMLFormElement) {
         const selectedOption = locationSelect.selectedOptions.item(0);
 
         if (selectedOption?.value) {
-            filter.value = [
-                selectedOption.dataset.locationCompany,
-                selectedOption.dataset.locationName,
-            ].filter(Boolean).join(' — ');
+            filter.value = selectedOption.dataset.locationLabel || '';
         }
     });
 }
@@ -1421,9 +1410,7 @@ const initializeInternalModalForm = (container) => {
                 const matches = [...locationSelect.options]
                     .filter((option) => option.value !== '' && !option.disabled && !option.hidden)
                     .filter((option) => [
-                        option.dataset.locationCompany,
-                        option.dataset.locationName,
-                        option.dataset.locationAddress,
+                        option.dataset.locationLabel,
                         option.dataset.locationType,
                     ].some((value) => value?.toLocaleLowerCase().includes(query)));
 
@@ -1434,17 +1421,12 @@ const initializeInternalModalForm = (container) => {
                     button.setAttribute('role', 'option');
                     button.setAttribute('aria-selected', String(locationSelect.value === option.value));
                     const name = document.createElement('strong');
-                    name.textContent = [
-                        option.dataset.locationName,
-                        option.dataset.locationCompany,
-                    ].filter(Boolean).join(' · ');
-                    const address = document.createElement('small');
-                    address.textContent = option.dataset.locationAddress || 'Alamat belum tersedia';
-                    button.append(name, address);
+                    name.textContent = option.dataset.locationLabel || option.textContent.trim();
+                    button.append(name);
                     button.addEventListener('click', () => {
                         locationSelect.value = option.value;
                         locationSelect.dispatchEvent(new Event('change', { bubbles: true }));
-                        filter.value = option.dataset.locationName || '';
+                        filter.value = option.dataset.locationLabel || '';
                         clearOptions();
                     });
                     optionsContainer.append(button);
@@ -1462,7 +1444,7 @@ const initializeInternalModalForm = (container) => {
 
             const selectedOption = locationSelect.selectedOptions.item(0);
             if (selectedOption?.value) {
-                filter.value = selectedOption.dataset.locationName || '';
+                filter.value = selectedOption.dataset.locationLabel || '';
             }
         });
     }

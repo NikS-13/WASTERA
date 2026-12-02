@@ -38,6 +38,22 @@ class Location extends Model
         return $this->belongsTo(Warehouse::class);
     }
 
+    public function transportLabel(): string
+    {
+        $companyName = $this->company?->name;
+        $placeName = $this->location_type === 'asal'
+            ? ($this->warehouse?->name ?: $this->name)
+            : null;
+
+        if (blank($placeName)) {
+            return $companyName ?? '';
+        }
+
+        return filled($companyName)
+            ? $companyName.' — '.$placeName
+            : $placeName;
+    }
+
     public function scopeAvailableAsOrigin(Builder $query): Builder
     {
         return $query

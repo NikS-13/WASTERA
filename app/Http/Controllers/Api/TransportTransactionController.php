@@ -67,13 +67,10 @@ class TransportTransactionController extends Controller
         $options = $transactions->formOptions($transaction);
         $formatLocation = static fn (Location $location): array => [
             'id' => $location->id,
-            'name' => $location->name,
             'company_id' => $location->company_id,
             'company' => $location->company?->name,
             'location_type' => $location->location_type,
-            'label' => $location->company?->name
-                ? $location->company->name.' — '.$location->name
-                : $location->name,
+            'label' => $location->transportLabel(),
             'warehouse_id' => $location->warehouse_id,
             'warehouse' => $location->warehouse === null ? null : [
                 'id' => $location->warehouse->id,
@@ -290,10 +287,14 @@ class TransportTransactionController extends Controller
             'vehicle' => $transaction->vehicle?->plate_number,
             'waste_type' => $transaction->wasteType?->name,
             'waste_category' => $transaction->wasteType?->category,
-            'origin' => $originSnapshot['name'] ?? $transaction->origin?->name,
+            'origin' => array_key_exists('name', $originSnapshot)
+                ? $originSnapshot['name']
+                : $transaction->origin?->name,
             'origin_address' => $originSnapshot['address'] ?? $transaction->origin?->address,
             'origin_company' => $originSnapshot['company_name'] ?? $transaction->origin?->company?->name,
-            'destination' => $destinationSnapshot['name'] ?? $transaction->destination?->name,
+            'destination' => array_key_exists('name', $destinationSnapshot)
+                ? $destinationSnapshot['name']
+                : $transaction->destination?->name,
             'destination_address' => $destinationSnapshot['address'] ?? $transaction->destination?->address,
             'destination_company' => $destinationSnapshot['company_name'] ?? $transaction->destination?->company?->name,
             'warehouse' => is_array($warehouseSnapshot)

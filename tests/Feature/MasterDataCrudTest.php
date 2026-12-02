@@ -119,6 +119,7 @@ class MasterDataCrudTest extends TestCase
             ->assertSee('name="company_id"', false)
             ->assertSee('name="location_type"', false)
             ->assertSee('name="warehouse_id"', false)
+            ->assertDontSee('name="name"', false)
             ->assertSee('data-location-warehouse-field', false)
             ->assertSee('PT Lokasi Uji')
             ->assertSee('Gudang Lokasi Uji');
@@ -126,14 +127,14 @@ class MasterDataCrudTest extends TestCase
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
-            'name' => 'WWT',
             'location_type' => 'asal',
             'address' => 'Alamat WWT',
             'warehouse_id' => $warehouse->getKey(),
             ...$coordinates,
         ])->assertCreated();
 
-        $location = Location::query()->where('name', 'WWT')->sole();
+        $location = Location::query()->where('company_id', $company->getKey())->sole();
+        $this->assertSame('', $location->name);
         $this->assertSame($company->getKey(), $location->company_id);
         $this->assertSame($warehouse->getKey(), $location->warehouse_id);
         $this->assertSame('PT Lokasi Uji', $location->company->name);
@@ -145,20 +146,18 @@ class MasterDataCrudTest extends TestCase
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
-            'name' => 'Lokasi Tujuan Uji',
             'location_type' => 'tujuan',
             'warehouse_id' => $warehouse->getKey(),
             'address' => 'Alamat Tujuan',
         ])->assertCreated();
         $this->assertDatabaseHas('locations', [
-            'name' => 'Lokasi Tujuan Uji',
+            'name' => '',
             'location_type' => 'tujuan',
             'warehouse_id' => null,
         ]);
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
-            'name' => 'Lokasi Tujuan Tanpa Gudang',
             'location_type' => 'tujuan',
             'address' => 'Alamat Tujuan',
             'warehouse_id' => null,
@@ -166,7 +165,6 @@ class MasterDataCrudTest extends TestCase
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
-            'name' => 'Lokasi Tanpa Alamat',
             'location_type' => 'asal',
             'address' => '',
         ])->assertUnprocessable()
@@ -174,7 +172,6 @@ class MasterDataCrudTest extends TestCase
 
         $this->putJson(route('admin.master-data.update', ['locations', $location->getKey()]), [
             'company_id' => $company->getKey(),
-            'name' => 'WWT',
             'location_type' => 'tujuan',
             'address' => 'Alamat WWT Diperbarui',
         ])->assertOk();
@@ -191,8 +188,26 @@ class MasterDataCrudTest extends TestCase
             ->assertSee('name="company_id"', false)
             ->assertSee('value="'.$company->getKey().'"', false)
             ->assertSee('selected', false)
-            ->assertSee('value="WWT"', false);
+            ->assertDontSee('name="name"', false);
         $this->assertLocationWarehouseFieldVisibility($destinationEditResponse->getContent(), true);
+
+        $legacyLocation = Location::query()->create([
+            'company_id' => $company->getKey(),
+            'name' => 'Nama lokasi historis',
+            'location_type' => 'asal',
+            'address' => 'Alamat historis',
+            'is_active' => true,
+        ]);
+        $this->putJson(route('admin.master-data.update', ['locations', $legacyLocation->getKey()]), [
+            'company_id' => $company->getKey(),
+            'location_type' => 'asal',
+            'address' => 'Alamat historis diperbarui',
+        ])->assertOk();
+        $this->assertSame('Nama lokasi historis', $legacyLocation->fresh()->name);
+        $this->get(route('admin.master-data.index', 'locations'))
+            ->assertOk()
+            ->assertDontSee('Nama lokasi')
+            ->assertDontSee('Nama lokasi historis');
     }
 
     public function test_warehouse_create_refreshes_list_and_names_are_unique_per_company(): void
@@ -505,11 +520,10 @@ class MasterDataCrudTest extends TestCase
             ], 'Sopir CRUD Sesudah'],
             'locations' => [$locationId, [
                 'company_id' => $companyId,
-                'name' => 'Lokasi CRUD Sesudah',
                 'location_type' => 'asal',
                 'address' => 'Alamat Lokasi CRUD Diperbarui',
                 'warehouse_id' => null,
-            ], 'Lokasi CRUD Sesudah'],
+            ], 'PT CRUD Sesudah'],
             'warehouses' => [$warehouseId, [
                 'company_id' => $warehouseCompanyId,
                 'name' => 'Gudang CRUD Sesudah',

@@ -29,7 +29,6 @@ class MasterDataProposalTest extends TestCase
                 'category' => 'locations',
                 'type' => 'add',
                 'proposed_data' => [
-                    'name' => 'Lokasi Tanpa Perusahaan',
                     'location_type' => 'tujuan',
                     'address' => 'Alamat tujuan',
                 ],
@@ -53,7 +52,6 @@ class MasterDataProposalTest extends TestCase
                 'type' => 'add',
                 'proposed_data' => [
                     'company_id' => $company->getKey(),
-                    'name' => 'Lokasi Tanpa Alamat',
                     'location_type' => 'tujuan',
                     'address' => '',
                 ],
@@ -299,7 +297,6 @@ class MasterDataProposalTest extends TestCase
                 'category' => 'locations',
                 'proposed_data' => [
                     'company_id' => $company->id,
-                    'name' => 'Lokasi Pengajuan',
                     'location_type' => 'tujuan',
                     'address' => 'Alamat lokasi pengajuan',
                 ],
@@ -342,7 +339,7 @@ class MasterDataProposalTest extends TestCase
         $this->assertDatabaseHas('vehicles', ['plate_number' => 'B 1234 ABC']);
         $this->assertDatabaseHas('locations', [
             'company_id' => $company->id,
-            'name' => 'Lokasi Pengajuan',
+            'name' => '',
             'location_type' => 'tujuan',
         ]);
         $this->assertDatabaseHas('waste_types', ['name' => 'Jenis Limbah Pengajuan', 'category' => 'B3']);

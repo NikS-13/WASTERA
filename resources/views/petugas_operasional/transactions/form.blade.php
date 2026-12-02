@@ -60,7 +60,7 @@
                     <select id="origin-location-id" name="origin_location_id" data-location-select="origin" required>
                         <option value="">{{ $originLocations->isEmpty() ? 'Lokasi asal belum tersedia' : 'Pilih lokasi asal' }}</option>
                         @foreach ($originLocations as $location)
-                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-warehouse="{{ $location->warehouse?->name }}" data-location-type="{{ $location->location_type }}" @selected((string) old('origin_location_id', $transaction->origin_location_id) === (string) $location->id)>{{ $location->company?->name ? $location->company->name.' — ' : '' }}{{ $location->name }}{{ $location->is_active ? '' : ' · riwayat' }}</option>
+                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-label="{{ $location->transportLabel() }}" data-location-warehouse="{{ $location->warehouse?->name }}" data-location-type="{{ $location->location_type }}" @selected((string) old('origin_location_id', $transaction->origin_location_id) === (string) $location->id)>{{ $location->transportLabel() }}{{ $location->is_active ? '' : ' · riwayat' }}</option>
                         @endforeach
                     </select>
                     <small class="internal-field-help">Perusahaan asal ditentukan otomatis dari pemilik lokasi. Gudang mengikuti relasi pada Master Lokasi.</small>
@@ -76,7 +76,7 @@
                     <select id="destination-location-id" name="destination_location_id" data-location-select="destination" required>
                         <option value="">{{ $destinationLocations->isEmpty() ? 'Lokasi tujuan belum tersedia' : 'Pilih lokasi tujuan' }}</option>
                         @foreach ($destinationLocations as $location)
-                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-type="{{ $location->location_type }}" @selected((string) old('destination_location_id', $transaction->destination_location_id) === (string) $location->id)>{{ $location->company?->name ? $location->company->name.' — ' : '' }}{{ $location->name }}{{ $location->is_active ? '' : ' · riwayat' }}</option>
+                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-label="{{ $location->transportLabel() }}" data-location-type="{{ $location->location_type }}" @selected((string) old('destination_location_id', $transaction->destination_location_id) === (string) $location->id)>{{ $location->transportLabel() }}{{ $location->is_active ? '' : ' · riwayat' }}</option>
                         @endforeach
                     </select>
                     <small class="internal-field-help">Perusahaan tujuan ditentukan otomatis dari pemilik lokasi.</small>

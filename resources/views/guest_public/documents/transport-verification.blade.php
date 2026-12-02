@@ -33,11 +33,11 @@
                         <dt>Perusahaan asal</dt>
                         <dd>{{ $documentSnapshot['origin']['company_name'] ?: '—' }}</dd>
                         <dt>Asal pengangkutan</dt>
-                        <dd>{{ $documentSnapshot['origin']['name'] ?: '—' }} · {{ $documentSnapshot['origin']['address'] ?: 'Alamat belum tersedia' }}</dd>
+                        <dd>{{ $documentSnapshot['origin']['name'] ?: ($documentSnapshot['origin']['address'] ?: 'Alamat belum tersedia') }}{{ $documentSnapshot['origin']['name'] && $documentSnapshot['origin']['address'] ? ' · '.$documentSnapshot['origin']['address'] : '' }}</dd>
                         <dt>Perusahaan tujuan</dt>
                         <dd>{{ $documentSnapshot['destination']['company_name'] ?: '—' }}</dd>
                         <dt>Tujuan pengangkutan</dt>
-                        <dd>{{ $documentSnapshot['destination']['name'] ?: '—' }} · {{ $documentSnapshot['destination']['address'] ?: 'Alamat belum tersedia' }}</dd>
+                        <dd>{{ $documentSnapshot['destination']['name'] && $documentSnapshot['destination']['name'] !== $documentSnapshot['destination']['company_name'] ? $documentSnapshot['destination']['name'].' · ' : '' }}{{ $documentSnapshot['destination']['address'] ?: 'Alamat belum tersedia' }}</dd>
                         <dt>Jenis kendaraan</dt>
                         <dd>{{ $documentSnapshot['vehicle']['vehicle_type'] ?: '—' }}</dd>
                         <dt>Nomor polisi</dt>

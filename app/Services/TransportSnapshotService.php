@@ -47,12 +47,14 @@ class TransportSnapshotService
             ],
             'origin' => [
                 'company_name' => $transaction->origin?->company?->name,
-                'name' => $transaction->origin?->name,
+                'name' => $transaction->warehouse === null && filled($transaction->origin?->name)
+                    ? $transaction->origin?->name
+                    : null,
                 'address' => $transaction->origin?->address,
             ],
             'destination' => [
                 'company_name' => $transaction->destination?->company?->name,
-                'name' => $transaction->destination?->name,
+                'name' => null,
                 'address' => $transaction->destination?->address,
             ],
             'warehouse' => $transaction->warehouse === null ? null : [

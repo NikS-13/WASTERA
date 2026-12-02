@@ -41,7 +41,10 @@ class MasterDataProposalController extends Controller
                 'companies' => Company::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
                 'vendors' => Vendor::query()->orderBy('name')->get(['id', 'name']),
                 'vehicles' => Vehicle::query()->orderBy('plate_number')->get(['id', 'plate_number']),
-                'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
+                'locations' => Location::query()
+                    ->with(['company:id,name', 'warehouse:id,name'])
+                    ->orderBy('company_id')
+                    ->get(['id', 'company_id', 'warehouse_id', 'location_type', 'address']),
                 'waste-types' => WasteType::query()->orderBy('name')->get(['id', 'name']),
                 'vendor-rates' => VendorRate::query()->with(['vendor', 'wasteType'])->latest('id')->get(),
             ],

@@ -689,7 +689,7 @@ class PermissionAccessTest extends TestCase
             ->assertDontSee('name="warehouse_id"', false)
             ->assertSee('WWT Uji')
             ->assertDontSee('Alamat WWT, Cikarang')
-            ->assertSee('Pabrik Penerima Uji')
+            ->assertSee('PT Penerima Uji')
             ->assertSee('Perusahaan asal ditentukan otomatis')
             ->assertSee('Perusahaan tujuan ditentukan otomatis');
 
@@ -703,8 +703,9 @@ class PermissionAccessTest extends TestCase
         $this->assertStringContainsString('Asal Tidak Valid', $originSelect[1]);
         $this->assertStringNotContainsString('Pabrik Penerima Uji', $originSelect[1]);
         $this->assertStringNotContainsString('Tujuan Tidak Valid', $originSelect[1]);
-        $this->assertStringContainsString('Pabrik Penerima Uji', $destinationSelect[1]);
-        $this->assertStringContainsString('Tujuan Tidak Valid', $destinationSelect[1]);
+        $this->assertStringContainsString('PT Penerima Uji', $destinationSelect[1]);
+        $this->assertStringContainsString('PT Indah Kiat Karawang', $destinationSelect[1]);
+        $this->assertStringNotContainsString('Tujuan Tidak Valid', $destinationSelect[1]);
         $this->assertStringNotContainsString('Asal Tidak Valid', $destinationSelect[1]);
     }
 
@@ -1315,7 +1316,7 @@ class PermissionAccessTest extends TestCase
             ->assertOk()
             ->assertSee('proposal-locations-company_id', false)
             ->assertSee('Perusahaan Tujuan Uji')
-            ->assertSee('proposal-locations-name', false)
+            ->assertDontSee('proposal-locations-name', false)
             ->assertSee('proposal-locations-location_type', false)
             ->assertSee('proposal-locations-address', false)
             ->assertDontSee('proposal-locations-latitude', false)
@@ -1452,7 +1453,6 @@ class PermissionAccessTest extends TestCase
                 'type' => 'add',
                 'proposed_data' => [
                     'company_id' => $company->id,
-                    'name' => 'Lokasi Tujuan Uji',
                     'location_type' => 'tujuan',
                     'address' => 'Jalan Contoh, Jakarta',
                 ],

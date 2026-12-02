@@ -376,16 +376,17 @@ class ApiAuthenticationTest extends TestCase
                 'company_id' => $company->id,
                 'location_type' => 'asal',
             ])
-            ->assertJsonPath('data.origin_locations.1.id', $origin->id)
-            ->assertJsonPath('data.origin_locations.0.label', 'PT Indah Kiat Karawang — Power Plant API')
+            ->assertJsonPath('data.origin_locations.0.id', $origin->id)
+            ->assertJsonPath('data.origin_locations.0.label', 'PT Indah Kiat Karawang — Gudang API')
+            ->assertJsonPath('data.origin_locations.1.label', 'PT Indah Kiat Karawang — Power Plant API')
             ->assertJsonFragment([
                 'id' => $destination->id,
                 'company_id' => $receiverCompany->id,
                 'location_type' => 'tujuan',
             ])
             ->assertJsonPath('data.destination_locations.0.id', $destination->id)
-            ->assertJsonPath('data.destination_locations.0.label', 'PT Penerima API — Tujuan API')
-            ->assertJsonPath('data.destination_locations.1.label', 'PT Penerima API — Zona Kedua API')
+            ->assertJsonPath('data.destination_locations.0.label', 'PT Penerima API')
+            ->assertJsonPath('data.destination_locations.1.label', 'PT Penerima API')
             ->assertJsonMissingPath('data.warehouses');
 
         $created = $this->withToken($token)
@@ -545,11 +546,11 @@ class ApiAuthenticationTest extends TestCase
             ->getJson(route('api.v1.transactions.options'))
             ->assertOk();
         $this->assertSame(
-            [$wrongRoleDestination->id, $validOrigin->id],
+            [$validOrigin->id, $wrongRoleDestination->id],
             array_column($options->json('data.origin_locations'), 'id'),
         );
         $this->assertSame(
-            [$validDestination->id, $wrongRoleOrigin->id],
+            [$wrongRoleOrigin->id, $validDestination->id],
             array_column($options->json('data.destination_locations'), 'id'),
         );
         $this->assertArrayNotHasKey('address', $options->json('data.origin_locations.0'));

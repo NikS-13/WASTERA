@@ -159,8 +159,8 @@ class TransportWorkflowTest extends TestCase
             ->assertSee($transaction->transaction_number)
             ->assertSee($transaction->iml_number)
             ->assertSee($transaction->vendor->name)
-            ->assertSee('Lokasi Asal Uji')
-            ->assertSee('Lokasi Tujuan Uji')
+            ->assertSee('Gudang Uji')
+            ->assertSee('Alamat Tujuan Uji')
             ->assertSee('Cetak IML')
             ->assertSee('Unduh PDF')
             ->assertDontSee('>'.$transaction->qr_token.'<', false);
@@ -363,6 +363,10 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame(1, $transaction->origin->company->locations()->count());
         $this->assertSame('Sopir Uji', $snapshot['driver']['name']);
         $this->assertSame('08123456789', $snapshot['driver']['phone']);
+        $this->assertNull($snapshot['origin']['name']);
+        $this->assertNull($snapshot['destination']['name']);
+        $this->assertSame('PT Indah Kiat Karawang', $snapshot['origin']['company_name']);
+        $this->assertSame('PT Penerima Uji', $snapshot['destination']['company_name']);
         $this->assertSame('Gudang Uji', $snapshot['warehouse']['name']);
         $this->assertSame('Alamat Asal Uji', $snapshot['origin']['address']);
         $this->assertTrue($documents->regenerate($transaction, 'iml'));
@@ -387,6 +391,9 @@ class TransportWorkflowTest extends TestCase
         $this->assertStringContainsString('08123456789', $renderedDocument);
         $this->assertStringContainsString('TEST-001', $renderedDocument);
         $this->assertStringContainsString('Gudang Uji', $renderedDocument);
+        $this->assertStringContainsString('Alamat Tujuan Uji', $renderedDocument);
+        $this->assertStringNotContainsString('Lokasi Asal Uji', $renderedDocument);
+        $this->assertStringNotContainsString('Lokasi Tujuan Uji', $renderedDocument);
         $this->assertStringNotContainsString('Sopir Baru', $renderedDocument);
     }
 
@@ -471,7 +478,7 @@ class TransportWorkflowTest extends TestCase
 
         $this->assertSame($transaction->origin_location_id, $transaction->fresh()->origin_location_id);
         $this->assertSame($transaction->destination_location_id, $transaction->fresh()->destination_location_id);
-        $this->assertSame('Lokasi Asal Uji', $transaction->fresh()->document_snapshot['origin']['name']);
+        $this->assertNull($transaction->fresh()->document_snapshot['origin']['name']);
         $this->assertSame('PT Indah Kiat Karawang', $transaction->fresh()->document_snapshot['origin']['company_name']);
     }
 

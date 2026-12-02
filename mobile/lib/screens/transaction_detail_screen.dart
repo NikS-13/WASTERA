@@ -645,8 +645,15 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                       value: transaction['origin_company'],
                     ),
                     _DetailRow(
-                      label: 'Lokasi asal',
-                      value: transaction['origin'],
+                      label: 'Alamat/tempat asal',
+                      value:
+                          [transaction['origin'], transaction['origin_address']]
+                              .where(
+                                (value) =>
+                                    value != null &&
+                                    value.toString().isNotEmpty,
+                              )
+                              .join(' · '),
                     ),
                     _DetailRow(
                       label: 'Gudang',
@@ -657,8 +664,18 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                       value: transaction['destination_company'],
                     ),
                     _DetailRow(
-                      label: 'Lokasi tujuan',
-                      value: transaction['destination'],
+                      label: 'Alamat tujuan',
+                      value:
+                          [
+                                transaction['destination'],
+                                transaction['destination_address'],
+                              ]
+                              .where(
+                                (value) =>
+                                    value != null &&
+                                    value.toString().isNotEmpty,
+                              )
+                              .join(' · '),
                     ),
                     _DetailRow(
                       label: 'Tonase dokumen',

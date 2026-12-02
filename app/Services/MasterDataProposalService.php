@@ -26,7 +26,7 @@ class MasterDataProposalService
         return match ($category) {
             'vendors' => ['name'],
             'vehicles' => ['plate_number', 'vehicle_type', 'vendor_id'],
-            'locations' => ['company_id', 'name', 'location_type', 'address'],
+            'locations' => ['company_id', 'location_type', 'address'],
             'waste-types' => ['name', 'category'],
             'vendor-rates' => ['vendor_id', 'waste_type_id', 'rate', 'effective_from'],
             default => [],
@@ -72,7 +72,6 @@ class MasterDataProposalService
                 'model' => Location::class,
                 'fields' => [
                     'company_id' => ['label' => 'Perusahaan', 'type' => 'select', 'rules' => ['integer', Rule::exists('companies', 'id')->where('is_active', true)]],
-                    'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => [Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['string', 'max:2000']],
                 ],
@@ -181,7 +180,9 @@ class MasterDataProposalService
             $before = null;
             if ($lockedProposal->type === 'add') {
                 $record = new $model;
-                $record->fill($lockedProposal->proposed_data + ['is_active' => true]);
+                $record->fill($lockedProposal->proposed_data
+                    + ($lockedProposal->category === 'locations' ? ['name' => ''] : [])
+                    + ['is_active' => true]);
                 $record->save();
             } else {
                 $record = $model::query()

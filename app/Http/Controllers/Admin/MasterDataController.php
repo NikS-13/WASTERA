@@ -87,6 +87,9 @@ class MasterDataController extends Controller
             $resource === 'vendors',
             $this->validationMessages($resource),
         );
+        if ($resource === 'locations') {
+            $data['name'] = '';
+        }
 
         $auditValues = $this->auditValues($resource, $data);
         $model = $definition['model'];
@@ -354,9 +357,9 @@ class MasterDataController extends Controller
             'locations' => [
                 'label' => 'Lokasi',
                 'model' => Location::class,
-                'sort' => 'name',
-                'columns' => ['company.name' => 'Perusahaan', 'name' => 'Nama lokasi', 'location_type' => 'Peran lokasi', 'warehouse.name' => 'Gudang', 'address' => 'Alamat'],
-                'search' => ['name', 'location_type', 'address'],
+                'sort' => 'company_id',
+                'columns' => ['company.name' => 'Perusahaan', 'location_type' => 'Peran lokasi', 'warehouse.name' => 'Gudang', 'address' => 'Alamat'],
+                'search' => ['location_type', 'address'],
                 'relations' => ['company', 'warehouse'],
                 'fields' => [
                     'company_id' => [
@@ -369,7 +372,6 @@ class MasterDataController extends Controller
                             }),
                         ],
                     ],
-                    'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
                     'warehouse_id' => [
