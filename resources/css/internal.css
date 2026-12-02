@@ -239,10 +239,9 @@
 .internal-field textarea { min-height: 100px; resize: vertical; }
 .internal-field small { color: #849087; font-size: 9px; line-height: 1.6; }
 .internal-field .internal-field-error { color: #a53f38; }
-.transaction-location-autocomplete, .transaction-searchable-select { position: relative; }
-.transaction-location-autocomplete > input, .transaction-searchable-select > input { min-height: 41px; padding: 9px 11px; color: #2f4935; background: #fbfdf9; border: 1px solid #dce6d9; border-radius: 6px; font: inherit; font-size: 12px; }
-.transaction-location-autocomplete > input:focus, .transaction-searchable-select > input:focus { outline: 2px solid rgba(74, 154, 100, .25); border-color: #75a982; }
-.internal-field .transaction-searchable-value { position: absolute !important; width: 1px !important; height: 1px !important; margin: -1px !important; padding: 0 !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
+.transaction-location-autocomplete { position: relative; }
+.transaction-location-autocomplete > input { min-height: 41px; padding: 9px 11px; color: #2f4935; background: #fbfdf9; border: 1px solid #dce6d9; border-radius: 6px; font: inherit; font-size: 12px; }
+.transaction-location-autocomplete > input:focus { outline: 2px solid rgba(74, 154, 100, .25); border-color: #75a982; }
 .transaction-location-options { position: absolute; z-index: 4; top: calc(100% + 4px); right: 0; left: 0; max-height: 220px; overflow: auto; background: #fff; border: 1px solid #dce6d9; border-radius: 8px; box-shadow: 0 12px 30px rgba(20, 45, 28, .16); }
 .transaction-location-options:empty { display: none; }
 .transaction-location-option { display: grid; width: 100%; gap: 3px; padding: 10px 12px; color: #405b46; background: #fff; border: 0; border-bottom: 1px solid #edf1eb; cursor: pointer; font: inherit; text-align: left; }
