@@ -692,6 +692,7 @@ class TransportWorkflowTest extends TestCase
         $this->get(route('transactions.edit', $transaction))
             ->assertOk()
             ->assertSee('Vendor Uji')
+            ->assertSee('value="'.$transaction->vendor_id.'" data-active="1" data-search-text="Vendor Uji" selected', false)
             ->assertSee('name="vendor_id"', false);
     }
 
@@ -771,20 +772,35 @@ class TransportWorkflowTest extends TestCase
             ->get(route('transactions.create'))
             ->assertOk()
             ->assertSee('data-searchable-select-input="vendor"', false)
+            ->assertSee('placeholder="Pilih Vendor Pengangkutan"', false)
             ->assertSee('data-searchable-select-input="vehicle"', false)
+            ->assertSee('placeholder="Pilih Kendaraan"', false)
             ->assertSee('data-searchable-select-input="driver"', false)
+            ->assertSee('placeholder="Pilih Sopir"', false)
             ->assertSee('data-searchable-select-input="waste-type"', false)
+            ->assertSee('placeholder="Pilih Barang"', false)
             ->assertSee('data-searchable-select-options="vendor"', false)
             ->assertSee('data-searchable-select-options="vehicle"', false)
             ->assertSee('data-searchable-select-options="driver"', false)
             ->assertSee('data-searchable-select-options="waste-type"', false)
+            ->assertSee('data-active="1" data-search-text="Vendor Uji"', false)
             ->assertSee('data-search-text="Kendaraan TEST-001"', false)
             ->assertSee('data-search-text="Sopir Uji"', false)
             ->assertSee('data-search-text="Jenis Uji B3"', false)
+            ->assertSee('<option value="" disabled selected>Pilih Vendor Pengangkutan</option>', false)
+            ->assertSee('<option value="" disabled selected>Pilih Kendaraan</option>', false)
+            ->assertSee('<option value="" disabled selected>Pilih Sopir</option>', false)
+            ->assertSee('<option value="" disabled selected>Pilih Barang</option>', false)
             ->assertSee('data-vendor-scoped', false)
             ->assertSee('data-vendor="'.$transaction->vendor_id.'"', false)
+            ->assertSee('name="vendor_id"', false)
             ->assertSee('name="vehicle_id"', false)
-            ->assertSee('name="driver_id"', false);
+            ->assertSee('name="driver_id"', false)
+            ->assertSee('name="waste_type_id"', false)
+            ->assertSee('data-searchable-select-input="vendor" required', false)
+            ->assertSee('data-searchable-select-input="vehicle" required', false)
+            ->assertSee('data-searchable-select-input="driver" required', false)
+            ->assertSee('data-searchable-select-input="waste-type" required', false);
     }
 
     public function test_schedule_forms_hide_document_tonnage_and_edit_preserves_existing_value(): void

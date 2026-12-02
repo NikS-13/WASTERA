@@ -435,8 +435,16 @@ const initializeVendorScopedOptions = (form) => {
 
         select.addEventListener('change', updateSelection);
         searchInput.addEventListener('input', () => {
+            const query = searchInput.value;
             searchInput.dataset.selectedValue = '';
             searchInput.setCustomValidity('Pilih data dari hasil pencarian.');
+
+            if (select.value !== '') {
+                select.value = '';
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+                searchInput.value = query;
+            }
+
             renderOptions();
         });
         searchInput.addEventListener('focus', renderOptions);
@@ -453,6 +461,7 @@ const initializeVendorScopedOptions = (form) => {
                 event.preventDefault();
                 resultOptions[0].click();
             } else if (event.key === 'Escape') {
+                event.preventDefault();
                 closeOptions();
             }
         });
@@ -471,6 +480,7 @@ const initializeVendorScopedOptions = (form) => {
                     searchInput.focus();
                 }
             } else if (event.key === 'Escape') {
+                event.preventDefault();
                 closeOptions();
                 searchInput.focus();
             }
@@ -496,7 +506,7 @@ const initializeVendorScopedOptions = (form) => {
             [...select.options].forEach((option) => {
                 if (option.value === '') {
                     option.hidden = false;
-                    option.disabled = false;
+                    option.disabled = true;
                     return;
                 }
 
