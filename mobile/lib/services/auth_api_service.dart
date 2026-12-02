@@ -102,10 +102,16 @@ class AuthApiService {
   Future<Map<String, dynamic>> fetchTransactionOptions(
     String token, {
     String? transactionId,
+    String? destinationCompanyId,
   }) async {
-    final query = transactionId == null
+    final parameters = <String, String>{
+      if (transactionId != null) 'transaction_id': transactionId,
+      if (destinationCompanyId != null)
+        'destination_company_id': destinationCompanyId,
+    };
+    final query = parameters.isEmpty
         ? ''
-        : '?${Uri(queryParameters: {'transaction_id': transactionId}).query}';
+        : '?${Uri(queryParameters: parameters).query}';
     final response = await _request(
       method: 'GET',
       path: 'transactions/options$query',

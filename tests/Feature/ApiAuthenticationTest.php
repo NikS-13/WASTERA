@@ -9,6 +9,7 @@ use App\Models\AccessPermission;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
+use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -305,7 +306,8 @@ class ApiAuthenticationTest extends TestCase
             'phone' => '08123456789',
             'is_active' => true,
         ]);
-        $company = Company::create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $company = Company::create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $receiverCompany = Company::create(['name' => 'PT Penerima API', 'is_active' => true]);
         $warehouse = Warehouse::create([
             'company_id' => $company->id,
@@ -349,13 +351,14 @@ class ApiAuthenticationTest extends TestCase
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $origin->id,
             'destination_location_id' => $destination->id,
+            'destination_company_id' => $receiverCompany->id,
             'warehouse_id' => $warehouse->id,
             'document_tonnage' => '12.500',
             'notes' => 'Dibuat melalui client mobile',
         ];
 
         $this->withToken($token)
-            ->getJson(route('api.v1.transactions.options'))
+            ->getJson(route('api.v1.transactions.options', ['destination_company_id' => $receiverCompany->id]))
             ->assertOk()
             ->assertJsonPath('data.vendors.0.name', 'Vendor API')
             ->assertJsonPath('data.vehicles.0.plate_number', 'MOB-001')
@@ -469,8 +472,10 @@ class ApiAuthenticationTest extends TestCase
             'phone' => '08123456789',
             'is_active' => true,
         ]);
-        $owner = Company::create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $owner = Company::create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $owner->id]);
         $receiver = Company::create(['name' => 'PT Penerima API', 'is_active' => true]);
+        $otherReceiver = Company::create(['name' => 'PT Penerima API Lain', 'is_active' => true]);
         $wasteType = WasteType::create([
             'name' => 'Limbah Lokasi API',
             'code' => 'LOC',
@@ -528,11 +533,12 @@ class ApiAuthenticationTest extends TestCase
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $validOrigin->id,
             'destination_location_id' => $validDestination->id,
+            'destination_company_id' => $receiver->id,
             'warehouse_id' => null,
         ];
 
         $options = $this->withToken($token)
-            ->getJson(route('api.v1.transactions.options'))
+            ->getJson(route('api.v1.transactions.options', ['destination_company_id' => $receiver->id]))
             ->assertOk();
         $this->assertSame(
             [$validOrigin->id],
@@ -548,12 +554,23 @@ class ApiAuthenticationTest extends TestCase
             [['origin_location_id' => $wrongRoleOrigin->id], 'origin_location_id'],
             [['destination_location_id' => $wrongOwnerDestination->id], 'destination_location_id'],
             [['destination_location_id' => $wrongRoleDestination->id], 'destination_location_id'],
+            [['destination_company_id' => $otherReceiver->id], 'destination_location_id'],
         ] as [$changes, $field]) {
             $this->withToken($token)
                 ->postJson(route('api.v1.transactions.store'), [...$payload, ...$changes])
                 ->assertUnprocessable()
                 ->assertJsonValidationErrors($field);
         }
+
+        $withoutDestinationCompany = $payload;
+        unset($withoutDestinationCompany['destination_company_id']);
+        $this->withToken($token)
+            ->postJson(route('api.v1.transactions.store'), [
+                ...$withoutDestinationCompany,
+                'iml_number' => '55000104',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('destination_company_id');
 
         $this->withToken($token)
             ->postJson(route('api.v1.transactions.store'), [

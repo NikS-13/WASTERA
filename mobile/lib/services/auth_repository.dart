@@ -123,6 +123,7 @@ class AuthRepository {
 
   Future<Map<String, dynamic>> fetchTransactionOptions({
     String? transactionId,
+    String? destinationCompanyId,
   }) async {
     final token = await tokenStorage.read();
     if (token == null || token.isEmpty) {
@@ -131,7 +132,11 @@ class AuthRepository {
 
     return _authenticatedRequest(
       token,
-      () => api.fetchTransactionOptions(token, transactionId: transactionId),
+      () => api.fetchTransactionOptions(
+        token,
+        transactionId: transactionId,
+        destinationCompanyId: destinationCompanyId,
+      ),
     );
   }
 

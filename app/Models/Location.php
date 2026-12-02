@@ -32,29 +32,38 @@ class Location extends Model
         return $this->belongsTo(Company::class);
     }
 
-    public function scopeAvailableAsOrigin(Builder $query): Builder
+    public function scopeAvailableAsOrigin(Builder $query, ?int $originCompanyId): Builder
     {
+        if ($originCompanyId === null) {
+            return $query->whereRaw('1 = 0');
+        }
+
         return $query
             ->where('is_active', true)
-            ->whereNotNull('company_id')
+            ->where('company_id', $originCompanyId)
             ->whereNotNull('address')
             ->where('address', '<>', '')
             ->whereIn('location_type', ['asal', 'keduanya'])
             ->whereHas('company', fn (Builder $companyQuery) => $companyQuery
-                ->where('is_active', true)
-                ->pindoDeli());
+                ->where('id', $originCompanyId)
+                ->where('is_active', true));
     }
 
-    public function scopeAvailableAsDestination(Builder $query): Builder
+    public function scopeAvailableAsDestination(Builder $query, ?int $originCompanyId, ?int $destinationCompanyId = null): Builder
     {
+        if ($originCompanyId === null) {
+            return $query->whereRaw('1 = 0');
+        }
+
         return $query
             ->where('is_active', true)
-            ->whereNotNull('company_id')
+            ->where('company_id', '<>', $originCompanyId)
+            ->when($destinationCompanyId !== null, fn (Builder $locationQuery) => $locationQuery
+                ->where('company_id', $destinationCompanyId))
             ->whereNotNull('address')
             ->where('address', '<>', '')
             ->whereIn('location_type', ['tujuan', 'keduanya'])
             ->whereHas('company', fn (Builder $companyQuery) => $companyQuery
-                ->where('is_active', true)
-                ->whereNotIn('id', Company::query()->pindoDeli()->select('id')));
+                ->where('is_active', true));
     }
 }

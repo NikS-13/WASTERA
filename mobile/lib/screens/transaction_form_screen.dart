@@ -32,10 +32,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   String? _wasteTypeId;
   String? _originId;
   String? _destinationId;
+  String? _destinationCompanyId;
   String? _warehouseId;
   String? _errorMessage;
+  String? _locationError;
   bool _isLoading = true;
   bool _isSaving = false;
+  bool _isLoadingDestinationLocations = false;
 
   bool get _isEditing => widget.transactionId != null;
 
@@ -74,6 +77,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         _transaction = transaction?['transaction'] as Map<String, dynamic>?;
       });
       _populateFields();
+      if (_destinationCompanyId != null &&
+          _items('destination_locations').isEmpty) {
+        await _loadDestinationLocations(
+          _destinationCompanyId!,
+          showLoading: false,
+        );
+      }
     } on AuthFailure catch (failure) {
       if (mounted) {
         setState(() {
@@ -110,7 +120,60 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     _wasteTypeId = transaction['waste_type_id']?.toString();
     _originId = transaction['origin_location_id']?.toString();
     _destinationId = transaction['destination_location_id']?.toString();
+    _destinationCompanyId = transaction['destination_company_id']?.toString();
     _warehouseId = transaction['warehouse_id']?.toString();
+  }
+
+  Future<void> _loadDestinationLocations(
+    String companyId, {
+    bool showLoading = true,
+  }) async {
+    if (showLoading && mounted) {
+      setState(() {
+        _isLoadingDestinationLocations = true;
+        _locationError = null;
+      });
+    }
+
+    try {
+      final options = await widget.repository.fetchTransactionOptions(
+        transactionId: widget.transactionId,
+        destinationCompanyId: companyId,
+      );
+      if (mounted) {
+        setState(() {
+          _options = {...?_options, ...options};
+          _locationError = null;
+        });
+      }
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        setState(() {
+          _locationError = failure.message;
+        });
+      }
+    } finally {
+      if (showLoading && mounted) {
+        setState(() {
+          _isLoadingDestinationLocations = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _changeDestinationCompany(String? companyId) async {
+    setState(() {
+      _destinationCompanyId = companyId;
+      _destinationId = null;
+      _locationError = null;
+      if (_options != null) {
+        _options = {..._options!, 'destination_locations': <dynamic>[]};
+      }
+    });
+
+    if (companyId != null && companyId.isNotEmpty) {
+      await _loadDestinationLocations(companyId);
+    }
   }
 
   String _formatDateTime(DateTime value) {
@@ -148,6 +211,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       'waste_type_id': _wasteTypeId,
       'origin_location_id': _originId,
       'destination_location_id': _destinationId,
+      'destination_company_id': _destinationCompanyId,
       'warehouse_id': _warehouseId?.isEmpty == true ? null : _warehouseId,
       'document_tonnage': _tonnageController.text.trim().isEmpty
           ? null
@@ -250,6 +314,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (_options?['configuration_message'] is String &&
+                      (_options?['configuration_message'] as String)
+                          .isNotEmpty) ...[
+                    WasteraErrorState(
+                      title: 'Perusahaan asal belum dikonfigurasi',
+                      message: _options!['configuration_message'] as String,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   TextFormField(
                     controller: _imlController,
                     decoration: const InputDecoration(
@@ -376,6 +449,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   ),
                   const SizedBox(height: 12),
                   _dropdown(
+                    label: 'Perusahaan tujuan',
+                    value: _destinationCompanyId,
+                    items: _items('destination_companies'),
+                    itemLabel: 'label',
+                    onChanged: _changeDestinationCompany,
+                  ),
+                  const SizedBox(height: 12),
+                  _dropdown(
                     label: 'Lokasi asal',
                     value: _originId,
                     items: _items('origin_locations'),
@@ -388,13 +469,30 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     value: _destinationId,
                     items: _items('destination_locations')
                         .where(
-                          (location) => location['id'].toString() != _originId,
+                          (location) =>
+                              location['id'].toString() != _originId &&
+                              location['company_id'].toString() ==
+                                  _destinationCompanyId,
                         )
                         .toList(),
                     itemLabel: 'label',
                     onChanged: (value) =>
                         setState(() => _destinationId = value),
+                    enabled:
+                        _destinationCompanyId != null &&
+                        !_isLoadingDestinationLocations,
                   ),
+                  if (_isLoadingDestinationLocations) ...[
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (_locationError != null) ...[
+                    const SizedBox(height: 8),
+                    WasteraErrorState(
+                      title: 'Lokasi tujuan tidak dapat dimuat',
+                      message: _locationError!,
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   _dropdown(
                     label: 'Gudang (opsional)',

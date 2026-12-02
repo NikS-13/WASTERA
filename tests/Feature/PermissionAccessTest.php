@@ -10,6 +10,7 @@ use App\Models\AdminAccessChangeRequest;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Location;
+use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -645,7 +646,8 @@ class PermissionAccessTest extends TestCase
             'role' => Role::Operational,
             'is_active' => true,
         ]);
-        $company = Company::query()->create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $company = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $receiver = Company::query()->create(['name' => 'PT Penerima Uji', 'is_active' => true]);
         Location::create([
             'company_id' => $company->id,
@@ -685,12 +687,14 @@ class PermissionAccessTest extends TestCase
             ->assertSee('data-location-filter="destination"', false)
             ->assertSee('data-location-select="origin"', false)
             ->assertSee('data-location-select="destination"', false)
+            ->assertSee('name="destination_company_id"', false)
+            ->assertSee('data-location-company-id="'.$receiver->id.'"', false)
             ->assertSee('WWT Uji')
             ->assertSee('Alamat WWT, Cikarang')
             ->assertSee('Pabrik Penerima Uji')
             ->assertDontSee('Tujuan Tidak Valid')
             ->assertDontSee('Asal Tidak Valid')
-            ->assertSee('milik PT Pindo Deli')
+            ->assertSee('perusahaan asal utama')
             ->assertSee('Gudang (opsional)');
 
         $content = $response->getContent();
@@ -1359,6 +1363,7 @@ class PermissionAccessTest extends TestCase
             ->assertRedirect(route('admin.master-data.index', 'companies'));
 
         $companyId = DB::table('companies')->where('name', 'PT Pindo Deli')->value('id');
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $companyId]);
         $locationPayload = [
             'company_id' => $companyId,
             'location_type' => 'keduanya',

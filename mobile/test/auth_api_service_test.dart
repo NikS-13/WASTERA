@@ -159,6 +159,48 @@ void main() {
       },
     );
 
+    test(
+      'fetches transaction locations for the selected destination company',
+      () async {
+        http.Request? capturedRequest;
+        final api = AuthApiService(
+          baseUri: Uri.parse('https://wastera.test/api/v1/'),
+          client: MockClient((request) async {
+            capturedRequest = request;
+            return http.Response(
+              jsonEncode({
+                'data': {
+                  'destination_locations': [
+                    {
+                      'id': 8,
+                      'name': 'Pabrik Penerima',
+                      'company_id': 3,
+                      'location_type': 'tujuan',
+                      'label': 'Pabrik Penerima · PT Penerima',
+                    },
+                  ],
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }),
+        );
+
+        final options = await api.fetchTransactionOptions(
+          'token-uji',
+          destinationCompanyId: '3',
+        );
+
+        expect(capturedRequest?.url.path, '/api/v1/transactions/options');
+        expect(capturedRequest?.url.queryParameters, {
+          'destination_company_id': '3',
+        });
+        expect(options['destination_locations'].single['company_id'], 3);
+        api.close();
+      },
+    );
+
     test('translates authentication and server errors', () async {
       final invalidLoginApi = AuthApiService(
         baseUri: Uri.parse('https://wastera.test/api/v1/'),

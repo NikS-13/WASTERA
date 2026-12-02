@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\PublicContentController as AdminPublicContentCont
 use App\Http\Controllers\Admin\PublicPageSectionController;
 use App\Http\Controllers\Admin\RolePermissionController;
 use App\Http\Controllers\Admin\TonnageSimulatorSettingController;
+use App\Http\Controllers\Admin\TransportCompanySettingController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\VendorInvoiceReminderSettingController;
 use App\Http\Controllers\Auth\AdminLoginController;
@@ -312,6 +313,12 @@ Route::middleware(['tab.auth:admin', 'tab.authenticated', 'account.active', 'rol
         Route::put('/pengingat-invoice', [VendorInvoiceReminderSettingController::class, 'update'])
             ->middleware('permission:settings.manage')
             ->name('vendor-invoice-reminders.update');
+        Route::get('/perusahaan-asal', [TransportCompanySettingController::class, 'edit'])
+            ->middleware('permission:settings.manage')
+            ->name('transport-company-settings.edit');
+        Route::put('/perusahaan-asal', [TransportCompanySettingController::class, 'update'])
+            ->middleware('permission:settings.manage')
+            ->name('transport-company-settings.update');
 
         Route::get('/admins', [AdminAccountController::class, 'index'])->middleware('permission:admins.manage')->name('admins.index');
         Route::get('/admins/create', [AdminAccountController::class, 'create'])->middleware('permission:admins.manage')->name('admins.create');

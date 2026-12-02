@@ -382,11 +382,58 @@ const initializeVendorScopedOptions = (form) => {
     });
 };
 
+const initializeDestinationLocationOptions = (form) => {
+    const companySelect = form.querySelector('[data-destination-company-select]');
+    const locationSelect = form.querySelector('[data-location-select="destination"]');
+    const filter = form.querySelector('[data-location-filter="destination"]');
+    const optionsContainer = form.querySelector('[data-location-options="destination"]');
+
+    if (!(companySelect instanceof HTMLSelectElement)
+        || !(locationSelect instanceof HTMLSelectElement)
+        || !(filter instanceof HTMLInputElement)
+        || !(optionsContainer instanceof HTMLElement)) {
+        return;
+    }
+
+    const clearOptions = () => {
+        optionsContainer.replaceChildren();
+        filter.setAttribute('aria-expanded', 'false');
+    };
+
+    const applyCompanyFilter = () => {
+        [...locationSelect.options].forEach((option) => {
+            if (option.value === '') {
+                option.hidden = false;
+                option.disabled = false;
+                return;
+            }
+
+            const matchesCompany = companySelect.value !== ''
+                && option.dataset.locationCompanyId === companySelect.value;
+            option.hidden = !matchesCompany;
+            option.disabled = !matchesCompany;
+        });
+
+        if (locationSelect.selectedOptions.item(0)?.disabled) {
+            locationSelect.value = '';
+        }
+
+        locationSelect.disabled = companySelect.value === '';
+        filter.disabled = companySelect.value === '';
+        filter.value = '';
+        clearOptions();
+    };
+
+    companySelect.addEventListener('change', applyCompanyFilter);
+    applyCompanyFilter();
+};
+
 const transactionForm = document.querySelector('[data-transaction-form]');
 
 if (transactionForm instanceof HTMLFormElement) {
     initializeImlNumberField(transactionForm);
     initializeVendorScopedOptions(transactionForm);
+    initializeDestinationLocationOptions(transactionForm);
     const locationFilters = [...transactionForm.querySelectorAll('[data-location-filter]')];
 
     locationFilters.forEach((filter) => {
@@ -415,7 +462,7 @@ if (transactionForm instanceof HTMLFormElement) {
             }
 
             const matches = [...locationSelect.options]
-                .filter((option) => option.value !== '')
+                .filter((option) => option.value !== '' && !option.disabled && !option.hidden)
                 .filter((option) => [
                     option.dataset.locationCompany,
                     option.dataset.locationName,
@@ -1309,6 +1356,7 @@ const initializeInternalModalForm = (container) => {
     if (transactionForm instanceof HTMLFormElement) {
         initializeImlNumberField(transactionForm);
         initializeVendorScopedOptions(transactionForm);
+        initializeDestinationLocationOptions(transactionForm);
 
         transactionForm.querySelectorAll('[data-location-filter]').forEach((filter) => {
             if (!(filter instanceof HTMLInputElement)) {
@@ -1338,7 +1386,7 @@ const initializeInternalModalForm = (container) => {
                 }
 
                 const matches = [...locationSelect.options]
-                    .filter((option) => option.value !== '')
+                    .filter((option) => option.value !== '' && !option.disabled && !option.hidden)
                     .filter((option) => [
                         option.dataset.locationCompany,
                         option.dataset.locationName,

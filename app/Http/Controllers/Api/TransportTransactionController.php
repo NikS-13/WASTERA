@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operational\TransportTransactionController as WebTransportTransactionController;
+use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportDocument;
@@ -61,11 +62,18 @@ class TransportTransactionController extends Controller
     ): JsonResponse {
         $validated = $request->validate([
             'transaction_id' => ['nullable', 'integer', Rule::exists('transport_transactions', 'id')],
+            'destination_company_id' => ['nullable', 'integer', Rule::exists('companies', 'id')->where('is_active', true)],
         ]);
         $transaction = isset($validated['transaction_id'])
             ? TransportTransaction::query()->findOrFail($validated['transaction_id'])
             : null;
-        $options = $transactions->formOptions($transaction);
+        $transaction?->loadMissing('destination.company');
+        $options = $transactions->formOptions(
+            $transaction,
+            isset($validated['destination_company_id'])
+                ? (int) $validated['destination_company_id']
+                : ($transaction?->destination?->company_id ?? 0),
+        );
         $formatLocation = static fn (Location $location): array => [
             'id' => $location->id,
             'name' => $location->name,
@@ -78,6 +86,20 @@ class TransportTransactionController extends Controller
 
         return response()->json([
             'data' => [
+                'origin_company' => $options['originCompany'] === null
+                    ? null
+                    : [
+                        'id' => $options['originCompany']->id,
+                        'name' => $options['originCompany']->name,
+                    ],
+                'configuration_message' => $options['originCompanyConfigurationMessage'],
+                'destination_companies' => $options['destinationCompanies']
+                    ->map(static fn (Company $company): array => [
+                        'id' => $company->id,
+                        'name' => $company->name,
+                        'label' => $company->name.($company->is_active ? '' : ' · riwayat'),
+                    ])
+                    ->values(),
                 'vendors' => $options['vendorOptions']->map(static fn (Vendor $vendor): array => [
                     'id' => $vendor->id,
                     'name' => $vendor->name,
@@ -294,6 +316,7 @@ class TransportTransactionController extends Controller
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
+            'destination_company_id' => $transaction->destination?->company_id,
             'warehouse_id' => $transaction->warehouse_id,
             'notes' => $transaction->notes,
             'arrived_at' => $transaction->arrived_at?->toISOString(),

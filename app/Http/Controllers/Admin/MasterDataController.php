@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
+use App\Models\TransportCompanySetting;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorRate;
@@ -271,6 +272,10 @@ class MasterDataController extends Controller
      */
     private function definition(string $resource, bool $includeFormOptions = false): array
     {
+        $originCompanyId = $resource === 'warehouses'
+            ? TransportCompanySetting::query()->value('origin_company_id')
+            : null;
+
         $definitions = [
             'vendors' => [
                 'label' => 'Vendor',
@@ -375,8 +380,14 @@ class MasterDataController extends Controller
                         'type' => 'select',
                         'rules' => [
                             'required',
-                            Rule::exists('companies', 'id')->where(static function (QueryBuilder $query): void {
-                                $query->where('is_active', true)->whereRaw('LOWER(name) LIKE ?', ['%pindo%deli%']);
+                            Rule::exists('companies', 'id')->where(static function (QueryBuilder $query) use ($originCompanyId): void {
+                                $query->where('is_active', true);
+
+                                if ($originCompanyId === null) {
+                                    $query->whereRaw('1 = 0');
+                                } else {
+                                    $query->where('id', $originCompanyId);
+                                }
                             }),
                         ],
                     ],
@@ -429,7 +440,8 @@ class MasterDataController extends Controller
                 'warehouses' => [
                     'company_id' => Company::query()
                         ->where('is_active', true)
-                        ->pindoDeli()
+                        ->when($originCompanyId !== null, fn ($query) => $query->whereKey($originCompanyId))
+                        ->when($originCompanyId === null, fn ($query) => $query->whereRaw('1 = 0'))
                         ->orderBy('name')
                         ->pluck('name', 'id')
                         ->all(),
@@ -515,7 +527,7 @@ class MasterDataController extends Controller
 
         return $resource === 'warehouses'
             ? [
-                'company_id.exists' => 'Gudang harus terhubung dengan perusahaan pemilik limbah PT Pindo Deli yang aktif.',
+                'company_id.exists' => 'Gudang harus terhubung dengan perusahaan asal utama yang aktif dan telah dikonfigurasi.',
                 'name.unique' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
                 'address.required' => 'Alamat lengkap gudang wajib diisi.',
             ]

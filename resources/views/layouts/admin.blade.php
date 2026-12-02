@@ -37,6 +37,7 @@
                 @endif
                 @if ($account->hasPermission('settings.manage'))
                     <span class="internal-nav-heading">PENGATURAN</span>
+                    <a href="{{ route('admin.transport-company-settings.edit') }}" @class(['is-active' => request()->routeIs('admin.transport-company-settings.*')])>Perusahaan Asal Utama</a>
                     <a href="{{ route('admin.vendor-invoice-reminders.edit') }}" @class(['is-active' => request()->routeIs('admin.vendor-invoice-reminders.*')])>Pengingat Invoice</a>
                 @endif
 

@@ -300,7 +300,7 @@ return [
                 ['name' => 'Perusahaan', 'description' => 'Perusahaan pemilik lokasi, termasuk perusahaan penerima limbah.'],
                 ['name' => 'Alamat lengkap', 'description' => 'Alamat lokasi yang diisi dan diperiksa secara manual.'],
             ],
-            'tips' => ['Lokasi asal pengangkutan harus milik PT Pindo Deli.', 'Lokasi tujuan harus terhubung dengan perusahaan penerima limbah.'],
+            'tips' => ['Lokasi asal pengangkutan harus terhubung dengan perusahaan asal utama yang dipilih administrator.', 'Pilih perusahaan penerima sebelum memilih lokasi tujuan.'],
         ],
         'master-vendor-rates' => [
             'title' => 'Master Data Tarif Vendor',

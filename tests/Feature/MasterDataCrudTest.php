@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
+use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -175,7 +176,8 @@ class MasterDataCrudTest extends TestCase
     public function test_warehouse_create_refreshes_list_and_names_are_unique_per_company(): void
     {
         $this->actingAs($this->administrator(), 'admin');
-        $firstCompany = Company::query()->create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $firstCompany = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $firstCompany->id]);
         $secondCompany = Company::query()->create(['name' => 'Perusahaan Penerima', 'is_active' => true]);
         $url = route('admin.master-data.store', 'warehouses');
         $warehouseData = [
@@ -191,7 +193,7 @@ class MasterDataCrudTest extends TestCase
 
         $this->get(route('admin.master-data.create', 'warehouses'))
             ->assertOk()
-            ->assertSee('PT Pindo Deli')
+            ->assertSee('PT Indah Kiat Karawang')
             ->assertDontSee('Perusahaan Penerima');
 
         $this->get(route('admin.master-data.index', 'warehouses'))
@@ -207,7 +209,7 @@ class MasterDataCrudTest extends TestCase
             ...$warehouseData,
             'company_id' => $secondCompany->getKey(),
         ])->assertUnprocessable()
-            ->assertJsonPath('errors.company_id.0', 'Gudang harus terhubung dengan perusahaan pemilik limbah PT Pindo Deli yang aktif.');
+            ->assertJsonPath('errors.company_id.0', 'Gudang harus terhubung dengan perusahaan asal utama yang aktif dan telah dikonfigurasi.');
 
         $this->assertSame(1, Warehouse::query()->where('name', 'Gudang Sentral')->count());
     }
@@ -215,7 +217,8 @@ class MasterDataCrudTest extends TestCase
     public function test_warehouse_edit_ignores_its_own_name_and_address_is_required(): void
     {
         $this->actingAs($this->administrator(), 'admin');
-        $company = Company::query()->create(['name' => 'PT. Pindo Deli Perawang', 'is_active' => true]);
+        $company = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $warehouse = Warehouse::query()->create([
             'company_id' => $company->getKey(),
             'name' => 'Gudang Lama',
@@ -241,7 +244,7 @@ class MasterDataCrudTest extends TestCase
             'name' => 'Gudang Lama',
             'address' => 'Alamat Diperbarui',
         ])->assertUnprocessable()
-            ->assertJsonPath('errors.company_id.0', 'Gudang harus terhubung dengan perusahaan pemilik limbah PT Pindo Deli yang aktif.');
+            ->assertJsonPath('errors.company_id.0', 'Gudang harus terhubung dengan perusahaan asal utama yang aktif dan telah dikonfigurasi.');
 
         $this->assertDatabaseHas('warehouses', [
             'id' => $warehouse->getKey(),
@@ -265,7 +268,8 @@ class MasterDataCrudTest extends TestCase
     public function test_concurrent_warehouse_duplicate_is_returned_as_a_validation_error(): void
     {
         $this->actingAs($this->administrator(), 'admin');
-        $company = Company::query()->create(['name' => 'PT Pindo Deli', 'is_active' => true]);
+        $company = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
+        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $injectedDuplicate = false;
 
         DB::listen(static function (QueryExecuted $query) use (&$injectedDuplicate, $company): void {
@@ -443,6 +447,9 @@ class MasterDataCrudTest extends TestCase
 
         $companyId = $create('companies', ['name' => 'PT CRUD Sebelum']);
         $warehouseCompanyId = $create('companies', ['name' => 'PT Pindo Deli']);
+        TransportCompanySetting::query()->firstOrFail()->update([
+            'origin_company_id' => $warehouseCompanyId,
+        ]);
         $vendorId = $create('vendors', ['name' => 'Vendor CRUD Sebelum']);
         $wasteTypeId = $create('waste-types', [
             'name' => 'Material CRUD Sebelum',

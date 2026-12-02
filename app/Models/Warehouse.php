@@ -33,12 +33,17 @@ class Warehouse extends Model
         return $this->hasMany(TransportTransaction::class);
     }
 
-    public function scopeAvailableForTransport(Builder $query): Builder
+    public function scopeAvailableForTransport(Builder $query, ?int $originCompanyId): Builder
     {
+        if ($originCompanyId === null) {
+            return $query->whereRaw('1 = 0');
+        }
+
         return $query
             ->where('is_active', true)
+            ->where('company_id', $originCompanyId)
             ->whereHas('company', fn (Builder $companyQuery) => $companyQuery
                 ->where('is_active', true)
-                ->pindoDeli());
+                ->where('id', $originCompanyId));
     }
 }

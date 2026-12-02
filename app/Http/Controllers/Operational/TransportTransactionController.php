@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Operational;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
+use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
@@ -318,6 +320,16 @@ class TransportTransactionController extends Controller
      */
     public function transactionValidationRules(Request $request, ?TransportTransaction $transaction = null): array
     {
+        $originCompanyId = $this->configuredOriginCompany()?->getKey();
+        $destinationCompanyId = filter_var(
+            $request->input('destination_company_id'),
+            FILTER_VALIDATE_INT,
+        );
+        $destinationCompanyId = $destinationCompanyId === false ? null : $destinationCompanyId;
+        $legacyDestinationCompanyId = $transaction?->destination?->company_id;
+        $destinationSelectionIsUnchanged = $transaction !== null
+            && (string) $request->input('destination_location_id') === (string) $transaction->destination_location_id;
+
         return [
             'iml_number' => [
                 ...$this->imlNumberFormatRules(),
@@ -403,31 +415,95 @@ class TransportTransactionController extends Controller
             'origin_location_id' => [
                 'required',
                 'integer',
-                Rule::exists('locations', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->whereIn('id', Location::query()->availableAsOrigin()->select('id'));
-
-                    if ($transaction !== null) {
-                        $query->orWhere('id', $transaction->origin_location_id);
+                function (string $attribute, mixed $value, Closure $fail) use ($originCompanyId, $transaction): void {
+                    if ($transaction !== null && (string) $value === (string) $transaction->origin_location_id) {
+                        return;
                     }
-                }),
+
+                    if ($originCompanyId === null) {
+                        $fail('Perusahaan asal utama belum dikonfigurasi atau tidak aktif. Hubungi administrator.');
+
+                        return;
+                    }
+
+                    if (! Location::query()->availableAsOrigin($originCompanyId)->whereKey($value)->exists()) {
+                        $fail('Pilih lokasi aktif milik perusahaan asal utama dengan peran Asal atau Keduanya.');
+                    }
+                },
+            ],
+            'destination_company_id' => [
+                $destinationSelectionIsUnchanged ? 'nullable' : 'required',
+                'integer',
+                function (string $attribute, mixed $value, Closure $fail) use (
+                    $originCompanyId,
+                    $transaction,
+                    $legacyDestinationCompanyId,
+                ): void {
+                    $isUnchangedLegacyDestination = $transaction !== null
+                        && (string) request()->input('destination_location_id') === (string) $transaction->destination_location_id;
+
+                    if (blank($value)) {
+                        return;
+                    }
+
+                    $companyId = filter_var($value, FILTER_VALIDATE_INT);
+                    if ($companyId === false) {
+                        return;
+                    }
+
+                    $isConfiguredOrigin = $originCompanyId !== null && $companyId === $originCompanyId;
+                    $isLegacyCompany = $isUnchangedLegacyDestination
+                        && $legacyDestinationCompanyId !== null
+                        && $companyId === (int) $legacyDestinationCompanyId;
+                    $isActiveCompany = Company::query()
+                        ->whereKey($companyId)
+                        ->where('is_active', true)
+                        ->exists();
+
+                    if ($isConfiguredOrigin || (! $isActiveCompany && ! $isLegacyCompany)) {
+                        $fail('Pilih perusahaan tujuan aktif selain perusahaan asal utama.');
+                    }
+                },
             ],
             'destination_location_id' => [
                 'required',
                 'different:origin_location_id',
                 'integer',
-                Rule::exists('locations', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->whereIn('id', Location::query()->availableAsDestination()->select('id'));
+                function (string $attribute, mixed $value, Closure $fail) use (
 
-                    if ($transaction !== null) {
-                        $query->orWhere('id', $transaction->destination_location_id);
+                    $originCompanyId,
+                    $destinationCompanyId,
+                    $transaction,
+                    $legacyDestinationCompanyId,
+                ): void {
+                    $isUnchangedLegacyDestination = $transaction !== null
+                        && (string) $value === (string) $transaction->destination_location_id
+                        && ($destinationCompanyId === null
+                            || $destinationCompanyId === (int) $legacyDestinationCompanyId);
+
+                    if ($isUnchangedLegacyDestination) {
+                        return;
                     }
-                }),
+
+                    if ($originCompanyId === null) {
+                        $fail('Perusahaan asal utama belum dikonfigurasi atau tidak aktif. Hubungi administrator.');
+
+                        return;
+                    }
+
+                    if (! Location::query()
+                        ->availableAsDestination($originCompanyId, $destinationCompanyId)
+                        ->whereKey($value)
+                        ->exists()) {
+                        $fail('Pilih lokasi aktif dengan peran Tujuan atau Keduanya dari perusahaan tujuan yang dipilih.');
+                    }
+                },
             ],
             'warehouse_id' => [
                 'nullable',
                 'integer',
-                Rule::exists('warehouses', 'id')->where(function (QueryBuilder $query) use ($transaction): void {
-                    $query->whereIn('id', Warehouse::query()->availableForTransport()->select('id'));
+                Rule::exists('warehouses', 'id')->where(function (QueryBuilder $query) use ($originCompanyId, $transaction): void {
+                    $query->whereIn('id', Warehouse::query()->availableForTransport($originCompanyId)->select('id'));
 
                     if ($transaction !== null && $transaction->warehouse_id !== null) {
                         $query->orWhere('id', $transaction->warehouse_id);
@@ -458,6 +534,7 @@ class TransportTransactionController extends Controller
      */
     public function normalizeTransactionData(array $data): array
     {
+        unset($data['destination_company_id']);
         $data['scheduled_at'] = $data['scheduled_at'];
         $data['iml_number'] = trim($data['iml_number']);
         $data['notes'] = isset($data['notes']) ? trim($data['notes']) : null;
@@ -468,22 +545,55 @@ class TransportTransactionController extends Controller
     /**
      * @return array<string, mixed>
      */
-    public function formOptions(?TransportTransaction $transaction = null): array
+    public function formOptions(?TransportTransaction $transaction = null, ?int $destinationCompanyId = null): array
     {
+        $originCompany = $this->configuredOriginCompany();
+        $originCompanyId = $originCompany?->getKey();
+        $transaction?->loadMissing(['origin.company', 'destination.company']);
+        $legacyOriginLocationId = $transaction?->origin_location_id;
+        $legacyDestinationLocationId = $transaction?->destination_location_id;
+        $legacyDestinationCompanyId = $transaction?->destination?->company_id;
+
         $originLocations = Location::query()
-            ->availableAsOrigin()
-            ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->origin_location_id))
+            ->availableAsOrigin($originCompanyId)
+            ->when($legacyOriginLocationId, fn (Builder $query) => $query->orWhereKey($legacyOriginLocationId))
             ->with('company')
             ->orderBy('name')
             ->get();
-        $destinationLocations = Location::query()
-            ->availableAsDestination()
-            ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->destination_location_id))
+        $allDestinationLocations = Location::query()
+            ->availableAsDestination($originCompanyId)
+            ->when($legacyDestinationLocationId, fn (Builder $query) => $query->orWhere(function (Builder $legacyQuery) use ($legacyDestinationLocationId, $destinationCompanyId): void {
+                $legacyQuery->whereKey($legacyDestinationLocationId)
+                    ->when($destinationCompanyId !== null, fn (Builder $query) => $query
+                        ->where('company_id', $destinationCompanyId));
+            }))
             ->with('company')
             ->orderBy('name')
             ->get();
+        $destinationLocations = $allDestinationLocations
+            ->when($destinationCompanyId !== null, fn ($locations) => $locations
+                ->filter(fn (Location $location): bool => (int) $location->company_id === $destinationCompanyId))
+            ->values();
+        $destinationCompanies = Company::query()
+            ->where('is_active', true)
+            ->when($originCompanyId === null, fn (Builder $query) => $query->whereRaw('1 = 0'))
+            ->when($originCompanyId !== null, fn (Builder $query) => $query->where('id', '<>', $originCompanyId))
+            ->orderBy('name')
+            ->get(['id', 'name', 'is_active']);
+        if ($legacyDestinationCompanyId !== null && ! $destinationCompanies->contains('id', $legacyDestinationCompanyId)) {
+            $legacyDestinationCompany = Company::query()->find($legacyDestinationCompanyId);
+            if ($legacyDestinationCompany !== null) {
+                $destinationCompanies->push($legacyDestinationCompany);
+            }
+        }
 
         return [
+            'originCompany' => $originCompany,
+            'originCompanyConfigurationMessage' => $originCompany === null
+                ? 'Perusahaan asal utama belum dikonfigurasi atau tidak aktif. Hubungi administrator.'
+                : null,
+            'destinationCompanies' => $destinationCompanies,
+            'destinationCompanyId' => $destinationCompanyId ?? $legacyDestinationCompanyId,
             'vendorOptions' => Vendor::where('is_active', true)
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->vendor_id))
                 ->orderBy('name')
@@ -502,16 +612,27 @@ class TransportTransactionController extends Controller
                 ->when($transaction, fn (Builder $query) => $query->orWhereKey($transaction->waste_type_id))
                 ->orderBy('name')
                 ->get(),
-            'locations' => $originLocations->concat($destinationLocations)->unique('id')->values(),
+            'locations' => $originLocations->concat($allDestinationLocations)->unique('id')->values(),
             'originLocations' => $originLocations,
             'destinationLocations' => $destinationLocations,
+            'allDestinationLocations' => $allDestinationLocations,
             'warehouses' => Warehouse::query()
-                ->availableForTransport()
+                ->availableForTransport($originCompanyId)
                 ->when($transaction?->warehouse_id, fn (Builder $query, int $warehouseId) => $query->orWhereKey($warehouseId))
                 ->with('company')
                 ->orderBy('name')
                 ->get(),
         ];
+    }
+
+    private function configuredOriginCompany(): ?Company
+    {
+        $originCompany = TransportCompanySetting::query()
+            ->with('originCompany')
+            ->first()
+            ?->originCompany;
+
+        return $originCompany?->is_active ? $originCompany : null;
     }
 
     /**
