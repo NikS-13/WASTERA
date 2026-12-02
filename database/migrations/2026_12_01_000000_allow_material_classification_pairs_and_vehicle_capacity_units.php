@@ -36,8 +36,6 @@ return new class extends Migration
             $table->unique('name', 'waste_types_name_unique');
         });
 
-        Schema::table('vehicles', function (Blueprint $table): void {
-            $table->dropColumn('capacity_unit');
-        });
+        // Keep the legacy column on rollback so any previously stored values remain intact.
     }
 };

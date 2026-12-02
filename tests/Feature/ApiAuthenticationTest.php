@@ -352,6 +352,8 @@ class ApiAuthenticationTest extends TestCase
             ->assertJsonPath('data.vendors.0.name', 'Vendor API')
             ->assertJsonPath('data.vehicles.0.plate_number', 'MOB-001')
             ->assertJsonPath('data.vehicles.0.vehicle_type', 'Dump Truck')
+            ->assertJsonMissingPath('data.vehicles.0.capacity')
+            ->assertJsonMissingPath('data.vehicles.0.capacity_unit')
             ->assertJsonPath('data.drivers.0.name', 'Sopir API')
             ->assertJsonPath('data.waste_types.0.label', 'Limbah API · Non-B3')
             ->assertJsonPath('data.locations.0.label', 'Asal API · PT API')

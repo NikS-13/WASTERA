@@ -602,8 +602,6 @@ return [
         'vehicles' => [
             'plate_number' => 'Nomor Polisi (NOPOL) sebagai identitas kendaraan; harus unik.',
             'vehicle_type' => 'Jenis kendaraan.',
-            'capacity' => 'Kapasitas numerik. Satuan berat dan volume tidak dikonversi otomatis.',
-            'capacity_unit' => 'Pilih Ton (berat) atau m³ (volume); wajib diisi jika kapasitas diisi.',
             'vendor_id' => 'Vendor pemilik atau pengelola kendaraan.',
         ],
         'locations' => [

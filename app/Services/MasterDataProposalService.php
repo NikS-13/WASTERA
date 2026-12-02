@@ -63,8 +63,6 @@ class MasterDataProposalService
                 'fields' => [
                     'plate_number' => ['label' => 'Nomor Polisi (NOPOL)', 'type' => 'text', 'rules' => ['string', 'max:32']],
                     'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['string', 'max:100']],
-                    'capacity' => ['label' => 'Kapasitas', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'min:0', 'max:999999999']],
-                    'capacity_unit' => ['label' => 'Satuan kapasitas', 'type' => 'select', 'rules' => ['nullable', 'required_with:capacity', Rule::in(['ton', 'm3'])], 'options' => ['ton' => 'Ton (berat)', 'm3' => 'm³ (volume)']],
                     'vendor_id' => ['label' => 'Vendor pemilik/pengelola', 'type' => 'number', 'rules' => ['integer', Rule::exists('vendors', 'id')]],
                 ],
             ],

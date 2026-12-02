@@ -474,6 +474,7 @@
 .internal-page-form-modal .internal-modal-content { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .internal-page-form-modal .internal-modal-content > .internal-page-heading { display: none; }
 .internal-page-form-modal .internal-modal-content > .internal-alert { margin-bottom: 12px; }
+.internal-modal-loading { margin: 0; padding: 28px 8px; color: #718075; text-align: center; }
 .internal-confirm-dialog { width: min(540px, calc(100vw - 28px)); }
 .internal-modal.public-content-modal { width: min(1500px, calc(100vw - 28px)); }
 .internal-modal::backdrop { background: rgba(15, 36, 22, .62); backdrop-filter: blur(4px); }

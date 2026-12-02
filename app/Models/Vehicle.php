@@ -11,15 +11,12 @@ class Vehicle extends Model
         'vendor_id',
         'plate_number',
         'vehicle_type',
-        'capacity',
-        'capacity_unit',
         'is_active',
     ];
 
     protected function casts(): array
     {
         return [
-            'capacity' => 'decimal:3',
             'is_active' => 'boolean',
         ];
     }

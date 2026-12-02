@@ -63,7 +63,7 @@ class MasterDataController extends Controller
 
     public function create(string $resource): View
     {
-        $definition = $this->definition($resource);
+        $definition = $this->definition($resource, true);
         $this->authorizeAdministrator($resource);
 
         return view('workspace.master-data.form', [
@@ -103,7 +103,7 @@ class MasterDataController extends Controller
 
     public function edit(string $resource, int $record): View
     {
-        $definition = $this->definition($resource);
+        $definition = $this->definition($resource, true);
         $this->authorizeAdministrator($resource);
         $model = $definition['model'];
 
@@ -249,7 +249,7 @@ class MasterDataController extends Controller
      *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, unique_with?:list<string>, help?:string, required_with?:string}>
      * }
      */
-    private function definition(string $resource): array
+    private function definition(string $resource, bool $includeFormOptions = false): array
     {
         $definitions = [
             'vendors' => [
@@ -306,24 +306,13 @@ class MasterDataController extends Controller
                     'vendor.name' => 'Vendor pemilik/pengelola',
                     'vehicle_type' => 'Jenis kendaraan',
                     'plate_number' => 'Nomor Polisi (NOPOL)',
-                    'capacity' => 'Kapasitas',
-                    'capacity_unit' => 'Satuan',
                 ],
                 'search' => ['plate_number', 'vehicle_type'],
                 'relations' => ['vendor'],
                 'fields' => [
-                    'vendor_id' => ['label' => 'Vendor pemilik/pengelola', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'vendor_id' => ['label' => 'Vendor pemilik/pengelola', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')]],
                     'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['required', 'string', 'max:100']],
                     'plate_number' => ['label' => 'Nomor Polisi (NOPOL)', 'type' => 'text', 'rules' => ['required', 'string', 'max:32'], 'unique' => true],
-                    'capacity' => ['label' => 'Kapasitas', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'min:0', 'max:999999999'], 'help' => 'Isi angka kapasitas; satuan wajib dipilih jika kapasitas diisi.'],
-                    'capacity_unit' => [
-                        'label' => 'Satuan kapasitas',
-                        'type' => 'select',
-                        'rules' => ['nullable', 'required_with:capacity', Rule::in(['ton', 'm3'])],
-                        'options' => ['ton' => 'Ton (berat)', 'm3' => 'm³ (volume)'],
-                        'help' => 'Tidak ada konversi otomatis antara satuan berat dan volume.',
-                        'required_with' => 'capacity',
-                    ],
                 ],
             ],
             'drivers' => [
@@ -334,7 +323,7 @@ class MasterDataController extends Controller
                 'search' => ['name', 'phone'],
                 'relations' => ['vendor'],
                 'fields' => [
-                    'vendor_id' => ['label' => 'Vendor pengangkut', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'vendor_id' => ['label' => 'Vendor pengangkut', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')]],
                     'name' => ['label' => 'Nama sopir', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
                     'phone' => ['label' => 'Nomor HP', 'type' => 'text', 'rules' => ['required', 'string', 'max:40']],
                 ],
@@ -347,7 +336,7 @@ class MasterDataController extends Controller
                 'search' => ['name', 'location_type', 'address'],
                 'relations' => ['company'],
                 'fields' => [
-                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')], 'options' => Company::orderBy('name')->pluck('name', 'id')->all()],
+                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')]],
                     'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
                     'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
@@ -363,7 +352,7 @@ class MasterDataController extends Controller
                 'search' => ['name', 'address'],
                 'relations' => ['company'],
                 'fields' => [
-                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')], 'options' => Company::orderBy('name')->pluck('name', 'id')->all()],
+                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')]],
                     'name' => ['label' => 'Nama gudang', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true, 'unique_with' => ['company_id']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
                 ],
@@ -382,18 +371,11 @@ class MasterDataController extends Controller
                 'search' => ['rate'],
                 'relations' => ['vendor', 'wasteType'],
                 'fields' => [
-                    'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')]],
                     'waste_type_id' => [
                         'label' => 'Nama Barang/Material',
                         'type' => 'select',
                         'rules' => ['required', Rule::exists('waste_types', 'id')],
-                        'options' => DB::table('waste_types')
-                            ->orderBy('name')
-                            ->get(['id', 'name', 'category'])
-                            ->mapWithKeys(static fn (object $wasteType): array => [
-                                $wasteType->id => $wasteType->name.' · '.$wasteType->category,
-                            ])
-                            ->all(),
                     ],
                     'rate' => [
                         'label' => 'Tarif jasa pengangkutan per ton (Rp)',
@@ -408,6 +390,32 @@ class MasterDataController extends Controller
         ];
 
         abort_unless(isset($definitions[$resource]), 404);
+
+        if ($includeFormOptions) {
+            $options = match ($resource) {
+                'vehicles', 'drivers', 'vendor-rates' => [
+                    'vendor_id' => Vendor::query()->orderBy('name')->pluck('name', 'id')->all(),
+                ],
+                'locations', 'warehouses' => [
+                    'company_id' => Company::query()->orderBy('name')->pluck('name', 'id')->all(),
+                ],
+                default => [],
+            };
+
+            if ($resource === 'vendor-rates') {
+                $options['waste_type_id'] = DB::table('waste_types')
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'category'])
+                    ->mapWithKeys(static fn (object $wasteType): array => [
+                        $wasteType->id => $wasteType->name.' · '.$wasteType->category,
+                    ])
+                    ->all();
+            }
+
+            foreach ($options as $field => $fieldOptions) {
+                $definitions[$resource]['fields'][$field]['options'] = $fieldOptions;
+            }
+        }
 
         return $definitions[$resource];
     }

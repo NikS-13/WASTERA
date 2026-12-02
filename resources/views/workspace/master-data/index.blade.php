@@ -39,13 +39,7 @@
                     @forelse ($records as $record)
                         <tr>
                             @foreach ($definition['columns'] as $column => $label)
-                                    <td data-label="{{ $label }}">
-                                        @if ($resource === 'vehicles' && $column === 'capacity_unit')
-                                            {{ $record->capacity_unit === 'ton' ? 'Ton (berat)' : ($record->capacity_unit === 'm3' ? 'm³ (volume)' : 'Belum ditentukan') }}
-                                        @else
-                                            {{ data_get($record, $column) ?: '—' }}
-                                        @endif
-                                    </td>
+                                <td data-label="{{ $label }}">{{ data_get($record, $column) ?: '—' }}</td>
                             @endforeach
                             <td data-label="Status"><span @class(['internal-status-pill', 'is-active' => $record->is_active, 'is-inactive' => ! $record->is_active])>{{ $record->is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
                             <td data-label="Tindakan">

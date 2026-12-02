@@ -1032,43 +1032,12 @@ const showAsyncValidationErrors = (form, errors) => {
     firstInvalidField?.focus();
 };
 
-const updateConditionalRequiredFields = (form) => {
-    form.querySelectorAll('[data-required-with]').forEach((field) => {
-        const dependency = form.elements.namedItem(field.dataset.requiredWith);
-
-        if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) {
-            return;
-        }
-
-        field.required = (dependency instanceof HTMLInputElement
-            || dependency instanceof HTMLSelectElement
-            || dependency instanceof HTMLTextAreaElement)
-            && dependency.value.trim() !== '';
-    });
-};
-
-const updateConditionalRequiredFieldFromEvent = (event) => {
-    const source = event.target;
-    if (!(source instanceof HTMLInputElement || source instanceof HTMLSelectElement || source instanceof HTMLTextAreaElement)) {
+const submitAsyncInternalAction = async (form, submitter) => {
+    if (form.dataset.asyncSubmitting === '1') {
         return;
     }
 
-    const form = source.closest('form[data-master-data-form]');
-    if (form instanceof HTMLFormElement) {
-        updateConditionalRequiredFields(form);
-    }
-};
-
-document.addEventListener('input', updateConditionalRequiredFieldFromEvent);
-document.addEventListener('change', updateConditionalRequiredFieldFromEvent);
-
-document.querySelectorAll('form[data-master-data-form]').forEach((form) => {
-    if (form instanceof HTMLFormElement) {
-        updateConditionalRequiredFields(form);
-    }
-});
-
-const submitAsyncInternalAction = async (form, submitter) => {
+    form.dataset.asyncSubmitting = '1';
     const isTransportScheduleForm = form.matches('[data-transaction-form]');
     const isMasterDataForm = form.matches('[data-master-data-form]');
     const expectsJsonResponse = isTransportScheduleForm || isMasterDataForm;
@@ -1139,6 +1108,12 @@ const submitAsyncInternalAction = async (form, submitter) => {
                 throw new Error('Respons penyimpanan tidak dikenali. Data belum dapat dipastikan tersimpan.');
             }
 
+            if (form.dataset.modalFormUrl) {
+                window.dispatchEvent(new CustomEvent('internal:master-data-saved', {
+                    detail: { url: form.dataset.modalFormUrl },
+                }));
+            }
+
             form.closest('dialog')?.close();
             showInternalSuccessToast(jsonResponse.message);
             void refreshInternalContent(jsonResponse.message);
@@ -1190,6 +1165,7 @@ const submitAsyncInternalAction = async (form, submitter) => {
             confirmButton.textContent = 'Coba lagi';
         }
     } finally {
+        delete form.dataset.asyncSubmitting;
         form.removeAttribute('aria-busy');
         actionButtons.forEach((button) => {
             button.disabled = false;
@@ -1253,7 +1229,6 @@ const initializeInternalModalForm = (container) => {
     container.querySelectorAll('form').forEach((form) => {
         if (form instanceof HTMLFormElement) {
             form.dataset.asyncInternalAction = '1';
-            updateConditionalRequiredFields(form);
         }
     });
 
@@ -1407,6 +1382,7 @@ if (pageFormDialog instanceof HTMLDialogElement
     && pageFormContent instanceof HTMLElement
     && pageFormTitle instanceof HTMLElement) {
     let activeTrigger = null;
+    let activeFormRequest = 0;
     const preloadedPageForms = new Map();
 
     const loadPageForm = (url) => {
@@ -1444,30 +1420,51 @@ if (pageFormDialog instanceof HTMLDialogElement
         return loadPromise;
     };
 
-    const openPageForm = async (trigger, url) => {
+    const openPageForm = async (trigger, url, requestId) => {
         activeTrigger = trigger;
+        const cacheKey = url.toString();
         pageFormTitle.textContent = trigger.dataset.modalTitle || trigger.textContent?.trim() || 'Kelola data';
 
         try {
             const modalContent = await loadPageForm(url);
+            if (requestId !== activeFormRequest || !pageFormDialog.open) {
+                return;
+            }
+
             modalContent.querySelectorAll('.internal-sidebar, .internal-topbar, .internal-page-heading').forEach((element) => element.remove());
             pageFormContent.replaceChildren(...[...modalContent.childNodes].map((node) => document.importNode(node, true)));
             pageFormContent.setAttribute('aria-busy', 'false');
             initializeInternalModalForm(pageFormContent);
+            const masterDataForm = pageFormContent.querySelector('form[data-master-data-form]');
+            if (masterDataForm instanceof HTMLFormElement) {
+                masterDataForm.dataset.modalFormUrl = cacheKey;
+            }
 
             if (!pageFormDialog.open) {
                 pageFormDialog.showModal();
             }
         } catch (error) {
+            if (requestId !== activeFormRequest || !pageFormDialog.open) {
+                return;
+            }
+
             console.error('Unable to open the internal modal content.', error);
             pageFormContent.replaceChildren();
             pageFormContent.innerHTML = '<div class="internal-alert is-error" role="alert">Formulir tidak dapat dibuka. Tutup modal lalu coba kembali.</div>';
+            pageFormContent.setAttribute('aria-busy', 'false');
 
             if (!pageFormDialog.open) {
                 pageFormDialog.showModal();
             }
         }
     };
+
+    window.addEventListener('internal:master-data-saved', (event) => {
+        const url = event.detail?.url;
+        if (typeof url === 'string') {
+            preloadedPageForms.delete(url);
+        }
+    });
 
     document.querySelectorAll('[data-open-internal-form]').forEach((trigger) => {
         if (!(trigger instanceof HTMLAnchorElement || trigger instanceof HTMLButtonElement)) {
@@ -1536,9 +1533,18 @@ if (pageFormDialog instanceof HTMLDialogElement
 
         url.hash = '';
         event.preventDefault();
-        pageFormContent.replaceChildren();
+        const requestId = ++activeFormRequest;
+        const loadingMessage = document.createElement('p');
+        loadingMessage.className = 'internal-modal-loading';
+        loadingMessage.setAttribute('role', 'status');
+        loadingMessage.textContent = 'Memuat formulir…';
+        pageFormContent.replaceChildren(loadingMessage);
         pageFormContent.setAttribute('aria-busy', 'true');
-        void openPageForm(trigger, url);
+        pageFormTitle.textContent = trigger.dataset.modalTitle || trigger.textContent?.trim() || 'Kelola data';
+        if (!pageFormDialog.open) {
+            pageFormDialog.showModal();
+        }
+        void openPageForm(trigger, url, requestId);
     });
 
     const closePageFormDialog = () => {
@@ -1552,13 +1558,13 @@ if (pageFormDialog instanceof HTMLDialogElement
     });
 
     pageFormDialog.addEventListener('close', () => {
+        activeFormRequest += 1;
         if (activeTrigger instanceof HTMLAnchorElement || activeTrigger instanceof HTMLButtonElement) {
             const url = new URL(activeTrigger.dataset.modalUrl || (activeTrigger instanceof HTMLAnchorElement ? activeTrigger.href : ''), window.location.href);
             const tabAuthContext = document.querySelector('meta[name="tab-auth-context"]')?.content;
             if (tabAuthContext) {
                 url.searchParams.set('context', tabAuthContext);
             }
-            preloadedPageForms.delete(url.toString());
         }
         pageFormContent.replaceChildren();
         pageFormContent.setAttribute('aria-busy', 'false');

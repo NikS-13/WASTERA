@@ -44,7 +44,6 @@
                         id="{{ $fieldId }}"
                         name="{{ $field }}"
                         @required($fieldIsRequired)
-                        @if ($metadata['required_with'] ?? false) data-required-with="{{ $metadata['required_with'] }}" @endif
                     >
                         @if ($fieldIsRequired)
                             <option value="" disabled @selected(blank($value))>Pilih {{ mb_strtolower($metadata['label']) }}</option>
