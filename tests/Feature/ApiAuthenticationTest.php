@@ -353,6 +353,8 @@ class ApiAuthenticationTest extends TestCase
             ->assertJsonPath('data.vehicles.0.plate_number', 'MOB-001')
             ->assertJsonPath('data.vehicles.0.vehicle_type', 'Dump Truck')
             ->assertJsonPath('data.drivers.0.name', 'Sopir API')
+            ->assertJsonPath('data.waste_types.0.label', 'Limbah API · Non-B3')
+            ->assertJsonPath('data.locations.0.label', 'Asal API · PT API')
             ->assertJsonPath('data.warehouses.0.name', 'Gudang API');
 
         $created = $this->withToken($token)

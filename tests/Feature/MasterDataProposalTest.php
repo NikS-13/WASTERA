@@ -40,6 +40,38 @@ class MasterDataProposalTest extends TestCase
         $this->assertDatabaseMissing('master_data_proposals', ['category' => 'locations']);
     }
 
+    public function test_material_proposals_allow_same_name_in_another_classification_only(): void
+    {
+        User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
+        $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
+        WasteType::query()->create([
+            'name' => 'Bottom Fly Ash',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($operator, 'web')
+            ->post(route('operasional.master-data-proposals.store'), [
+                'category' => 'waste-types',
+                'type' => 'add',
+                'proposed_data' => ['name' => 'Bottom Fly Ash', 'category' => 'B3'],
+                'reason' => 'Material dengan klasifikasi yang sama sudah tersedia.',
+            ])
+            ->assertSessionHasErrors('proposed_data.name');
+
+        $this->post(route('operasional.master-data-proposals.store'), [
+            'category' => 'waste-types',
+            'type' => 'add',
+            'proposed_data' => ['name' => 'Bottom Fly Ash', 'category' => 'Non-B3'],
+            'reason' => 'Material ini memiliki klasifikasi yang berbeda.',
+        ])->assertRedirect(route('operasional.master-data-proposals.index'));
+
+        $this->assertDatabaseHas('master_data_proposals', [
+            'category' => 'waste-types',
+            'status' => 'pending',
+        ]);
+    }
+
     public function test_operational_user_can_submit_and_only_view_own_reference_data_proposals(): void
     {
         $administrator = User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
@@ -231,7 +263,11 @@ class MasterDataProposalTest extends TestCase
             ],
             [
                 'category' => 'vehicles',
-                'proposed_data' => ['plate_number' => 'B 1234 ABC'],
+                'proposed_data' => [
+                    'vendor_id' => $vendor->id,
+                    'vehicle_type' => 'Dump Truck',
+                    'plate_number' => 'B 1234 ABC',
+                ],
             ],
             [
                 'category' => 'locations',

@@ -91,10 +91,13 @@ class TransportTransactionController extends Controller
                     'id' => $wasteType->id,
                     'name' => $wasteType->name,
                     'category' => $wasteType->category,
+                    'label' => $wasteType->name.' · '.$wasteType->category,
                 ])->values(),
                 'locations' => $options['locations']->map(static fn (Location $location): array => [
                     'id' => $location->id,
                     'name' => $location->name,
+                    'company' => $location->company?->name,
+                    'label' => $location->name.' · '.$location->company?->name,
                 ])->values(),
                 'warehouses' => $options['warehouses']->map(static fn (Warehouse $warehouse): array => [
                     'id' => $warehouse->id,

@@ -96,6 +96,7 @@ class MasterDataProposalController extends Controller
                         $categoryData['category'],
                         $categoryData['type'],
                         $targetId,
+                        $proposedData,
                     )[$field],
                     $allowedFields,
                 ),

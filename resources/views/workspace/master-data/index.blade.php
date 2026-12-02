@@ -40,15 +40,8 @@
                         <tr>
                             @foreach ($definition['columns'] as $column => $label)
                                     <td data-label="{{ $label }}">
-                                        @if ($resource === 'vendors' && $column === 'xendit_account_number')
-                                            @php($legacyAccountNumber = $record->xenditAccountNumberData())
-                                            @if ($legacyAccountNumber['status'] === 'unreadable')
-                                                <span class="internal-status-pill is-failed">Tidak dapat dibaca · perlu diperbarui</span>
-                                            @elseif ($legacyAccountNumber['value'] !== null)
-                                                •••• {{ substr($legacyAccountNumber['value'], -4) }}
-                                            @else
-                                                Belum tercatat
-                                            @endif
+                                        @if ($resource === 'vehicles' && $column === 'capacity_unit')
+                                            {{ $record->capacity_unit === 'ton' ? 'Ton (berat)' : ($record->capacity_unit === 'm3' ? 'm³ (volume)' : 'Belum ditentukan') }}
                                         @else
                                             {{ data_get($record, $column) ?: '—' }}
                                         @endif

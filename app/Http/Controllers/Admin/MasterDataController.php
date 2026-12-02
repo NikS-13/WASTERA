@@ -15,6 +15,7 @@ use App\Models\WasteType;
 use App\Services\AuditTrail;
 use App\Support\AdminPermissionModules;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -73,7 +74,7 @@ class MasterDataController extends Controller
         ]);
     }
 
-    public function store(Request $request, string $resource, AuditTrail $auditTrail): RedirectResponse
+    public function store(Request $request, string $resource, AuditTrail $auditTrail): RedirectResponse|JsonResponse
     {
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
@@ -91,7 +92,13 @@ class MasterDataController extends Controller
             ]);
         });
 
-        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $definition['label'].' berhasil ditambahkan.');
+        $message = $definition['label'].' berhasil ditambahkan.';
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $message], 201);
+        }
+
+        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $message);
     }
 
     public function edit(string $resource, int $record): View
@@ -108,7 +115,7 @@ class MasterDataController extends Controller
         ]);
     }
 
-    public function update(Request $request, string $resource, int $record, AuditTrail $auditTrail): RedirectResponse
+    public function update(Request $request, string $resource, int $record, AuditTrail $auditTrail): RedirectResponse|JsonResponse
     {
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
@@ -144,7 +151,13 @@ class MasterDataController extends Controller
             ]);
         });
 
-        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $definition['label'].' berhasil diperbarui.');
+        $message = $definition['label'].' berhasil diperbarui.';
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $message]);
+        }
+
+        return redirect()->route($this->routePrefix().'.index', $resource)->with('status', $message);
     }
 
     public function toggleStatus(string $resource, int $record, AuditTrail $auditTrail): RedirectResponse
@@ -233,7 +246,7 @@ class MasterDataController extends Controller
      *     columns:array<string, string>,
      *     search:list<string>,
      *     relations:list<string>,
-     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, unique_with?:list<string>, help?:string}>
+     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, unique_with?:list<string>, help?:string, required_with?:string}>
      * }
      */
     private function definition(string $resource): array
@@ -243,12 +256,7 @@ class MasterDataController extends Controller
                 'label' => 'Vendor',
                 'model' => Vendor::class,
                 'sort' => 'name',
-                'columns' => [
-                    'name' => 'Nama vendor',
-                    'contact_name' => 'Kontak',
-                    'email' => 'Email',
-                    'xendit_account_number' => 'Rekening Xendit legacy',
-                ],
+                'columns' => ['name' => 'Nama vendor', 'contact_name' => 'Kontak', 'email' => 'Email'],
                 'search' => ['name', 'contact_name', 'email'],
                 'relations' => [],
                 'fields' => [
@@ -262,12 +270,6 @@ class MasterDataController extends Controller
                         'type' => 'text',
                         'rules' => ['nullable', 'string', 'max:255'],
                         'help' => 'Isi alamat jalan terverifikasi untuk pembayaran. Jangan ulangi kota/kabupaten di field ini.',
-                    ],
-                    'xendit_account_number' => [
-                        'label' => 'Nomor rekening Xendit legacy',
-                        'type' => 'password',
-                        'rules' => ['nullable', 'string', 'regex:/\A[0-9]{1,34}\z/'],
-                        'help' => 'Masukkan nomor baru hanya untuk memperbarui data legacy. Kolom kosong mempertahankan data tersimpan; nilai tidak ditampilkan kembali.',
                     ],
                 ],
             ],
@@ -290,7 +292,7 @@ class MasterDataController extends Controller
                 'search' => ['name', 'category', 'code'],
                 'relations' => [],
                 'fields' => [
-                    'name' => ['label' => 'Nama barang/material', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true],
+                    'name' => ['label' => 'Nama barang/material', 'type' => 'text', 'rules' => ['required', 'string', 'max:255'], 'unique' => true, 'unique_with' => ['category']],
                     'code' => ['label' => 'Kode (opsional)', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:255'], 'unique' => true],
                     'category' => ['label' => 'Kategori', 'type' => 'select', 'rules' => ['required', Rule::in(['B3', 'Non-B3'])], 'options' => ['B3' => 'B3', 'Non-B3' => 'Non-B3']],
                     'description' => ['label' => 'Keterangan', 'type' => 'textarea', 'rules' => ['nullable', 'string', 'max:2000']],
@@ -300,14 +302,28 @@ class MasterDataController extends Controller
                 'label' => 'Kendaraan',
                 'model' => Vehicle::class,
                 'sort' => 'plate_number',
-                'columns' => ['vehicle_type' => 'Jenis kendaraan', 'plate_number' => 'Nomor polisi', 'vendor.name' => 'Vendor'],
+                'columns' => [
+                    'vendor.name' => 'Vendor pemilik/pengelola',
+                    'vehicle_type' => 'Jenis kendaraan',
+                    'plate_number' => 'Nomor Polisi (NOPOL)',
+                    'capacity' => 'Kapasitas',
+                    'capacity_unit' => 'Satuan',
+                ],
                 'search' => ['plate_number', 'vehicle_type'],
                 'relations' => ['vendor'],
                 'fields' => [
-                    'plate_number' => ['label' => 'Nomor kendaraan', 'type' => 'text', 'rules' => ['required', 'string', 'max:32'], 'unique' => true],
-                    'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:100']],
-                    'capacity' => ['label' => 'Kapasitas (satuan belum ditetapkan)', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'min:0', 'max:999999999']],
-                    'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['nullable', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'vendor_id' => ['label' => 'Vendor pemilik/pengelola', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
+                    'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['required', 'string', 'max:100']],
+                    'plate_number' => ['label' => 'Nomor Polisi (NOPOL)', 'type' => 'text', 'rules' => ['required', 'string', 'max:32'], 'unique' => true],
+                    'capacity' => ['label' => 'Kapasitas', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'min:0', 'max:999999999'], 'help' => 'Isi angka kapasitas; satuan wajib dipilih jika kapasitas diisi.'],
+                    'capacity_unit' => [
+                        'label' => 'Satuan kapasitas',
+                        'type' => 'select',
+                        'rules' => ['nullable', 'required_with:capacity', Rule::in(['ton', 'm3'])],
+                        'options' => ['ton' => 'Ton (berat)', 'm3' => 'm³ (volume)'],
+                        'help' => 'Tidak ada konversi otomatis antara satuan berat dan volume.',
+                        'required_with' => 'capacity',
+                    ],
                 ],
             ],
             'drivers' => [
@@ -356,13 +372,35 @@ class MasterDataController extends Controller
                 'label' => 'Tarif vendor',
                 'model' => VendorRate::class,
                 'sort' => 'effective_from',
-                'columns' => ['vendor.name' => 'Vendor', 'wasteType.name' => 'Nama Barang', 'rate' => 'Tarif (mata uang belum ditentukan)', 'effective_from' => 'Berlaku sejak'],
+                'columns' => [
+                    'vendor.name' => 'Vendor',
+                    'wasteType.name' => 'Nama Barang',
+                    'wasteType.category' => 'Klasifikasi',
+                    'rate' => 'Tarif jasa per ton (Rp)',
+                    'effective_from' => 'Berlaku sejak',
+                ],
                 'search' => ['rate'],
                 'relations' => ['vendor', 'wasteType'],
                 'fields' => [
                     'vendor_id' => ['label' => 'Vendor', 'type' => 'select', 'rules' => ['required', Rule::exists('vendors', 'id')], 'options' => Vendor::orderBy('name')->pluck('name', 'id')->all()],
-                    'waste_type_id' => ['label' => 'Nama Barang', 'type' => 'select', 'rules' => ['required', Rule::exists('waste_types', 'id')], 'options' => WasteType::orderBy('name')->pluck('name', 'id')->all()],
-                    'rate' => ['label' => 'Tarif (mata uang belum ditentukan)', 'type' => 'number', 'rules' => ['required', 'numeric', 'min:0', 'max:9999999999999.99']],
+                    'waste_type_id' => [
+                        'label' => 'Nama Barang/Material',
+                        'type' => 'select',
+                        'rules' => ['required', Rule::exists('waste_types', 'id')],
+                        'options' => DB::table('waste_types')
+                            ->orderBy('name')
+                            ->get(['id', 'name', 'category'])
+                            ->mapWithKeys(static fn (object $wasteType): array => [
+                                $wasteType->id => $wasteType->name.' · '.$wasteType->category,
+                            ])
+                            ->all(),
+                    ],
+                    'rate' => [
+                        'label' => 'Tarif jasa pengangkutan per ton (Rp)',
+                        'type' => 'number',
+                        'rules' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
+                        'help' => 'Biaya jasa vendor per ton Netto, digunakan untuk perhitungan invoice otomatis. Bukan harga jual limbah.',
+                    ],
                     'effective_from' => ['label' => 'Berlaku sejak', 'type' => 'date', 'rules' => ['required', 'date']],
                     'effective_to' => ['label' => 'Berlaku sampai (opsional)', 'type' => 'date', 'rules' => ['nullable', 'date', 'after_or_equal:effective_from']],
                 ],

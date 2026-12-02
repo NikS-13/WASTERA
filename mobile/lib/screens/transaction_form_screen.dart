@@ -357,7 +357,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     label: 'Nama Barang',
                     value: _wasteTypeId,
                     items: _items('waste_types'),
-                    itemLabel: 'name',
+                    itemLabel: 'label',
                     onChanged: (value) => setState(() => _wasteTypeId = value),
                   ),
                   const SizedBox(height: 12),
@@ -365,7 +365,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     label: 'Lokasi asal',
                     value: _originId,
                     items: _items('locations'),
-                    itemLabel: 'name',
+                    itemLabel: 'label',
                     onChanged: (value) => setState(() => _originId = value),
                   ),
                   const SizedBox(height: 12),
@@ -377,7 +377,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                           (location) => location['id'].toString() != _originId,
                         )
                         .toList(),
-                    itemLabel: 'name',
+                    itemLabel: 'label',
                     onChanged: (value) =>
                         setState(() => _destinationId = value),
                   ),

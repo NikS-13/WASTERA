@@ -25,7 +25,7 @@ class MasterDataProposalService
     {
         return match ($category) {
             'vendors' => ['name'],
-            'vehicles' => ['plate_number'],
+            'vehicles' => ['plate_number', 'vehicle_type', 'vendor_id'],
             'locations' => ['company_id', 'name', 'location_type'],
             'waste-types' => ['name', 'category'],
             'vendor-rates' => ['vendor_id', 'waste_type_id', 'rate', 'effective_from'],
@@ -61,10 +61,11 @@ class MasterDataProposalService
                 'resource' => 'vehicles',
                 'model' => Vehicle::class,
                 'fields' => [
-                    'plate_number' => ['label' => 'Nomor kendaraan', 'type' => 'text', 'rules' => ['string', 'max:32']],
-                    'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['nullable', 'string', 'max:100']],
+                    'plate_number' => ['label' => 'Nomor Polisi (NOPOL)', 'type' => 'text', 'rules' => ['string', 'max:32']],
+                    'vehicle_type' => ['label' => 'Jenis kendaraan', 'type' => 'text', 'rules' => ['string', 'max:100']],
                     'capacity' => ['label' => 'Kapasitas', 'type' => 'number', 'rules' => ['nullable', 'numeric', 'min:0', 'max:999999999']],
-                    'vendor_id' => ['label' => 'Vendor', 'type' => 'number', 'rules' => ['nullable', 'integer', Rule::exists('vendors', 'id')]],
+                    'capacity_unit' => ['label' => 'Satuan kapasitas', 'type' => 'select', 'rules' => ['nullable', 'required_with:capacity', Rule::in(['ton', 'm3'])], 'options' => ['ton' => 'Ton (berat)', 'm3' => 'm³ (volume)']],
+                    'vendor_id' => ['label' => 'Vendor pemilik/pengelola', 'type' => 'number', 'rules' => ['integer', Rule::exists('vendors', 'id')]],
                 ],
             ],
             'locations' => [
@@ -97,8 +98,8 @@ class MasterDataProposalService
                 'model' => VendorRate::class,
                 'fields' => [
                     'vendor_id' => ['label' => 'Vendor', 'type' => 'number', 'rules' => ['integer', Rule::exists('vendors', 'id')]],
-                    'waste_type_id' => ['label' => 'Nama Barang', 'type' => 'number', 'rules' => ['integer', Rule::exists('waste_types', 'id')]],
-                    'rate' => ['label' => 'Tarif', 'type' => 'number', 'rules' => ['numeric', 'min:0', 'max:9999999999999.99']],
+                    'waste_type_id' => ['label' => 'Nama Barang/Material', 'type' => 'number', 'rules' => ['integer', Rule::exists('waste_types', 'id')]],
+                    'rate' => ['label' => 'Tarif jasa pengangkutan per ton (Rp)', 'type' => 'number', 'rules' => ['numeric', 'min:0', 'max:9999999999999.99']],
                     'effective_from' => ['label' => 'Berlaku sejak', 'type' => 'date', 'rules' => ['date']],
                     'effective_to' => ['label' => 'Berlaku sampai', 'type' => 'date', 'rules' => ['nullable', 'date', 'after_or_equal:effective_from']],
                 ],
@@ -177,6 +178,7 @@ class MasterDataProposalService
                 $lockedProposal->category,
                 $lockedProposal->type,
                 $lockedProposal->target_id,
+                $lockedProposal->proposed_data,
             );
             validator($lockedProposal->proposed_data, $rules)->validate();
 
@@ -215,7 +217,7 @@ class MasterDataProposalService
     /**
      * @return array<string, list<mixed>>
      */
-    public function validationRules(string $category, string $type, ?int $targetId = null): array
+    public function validationRules(string $category, string $type, ?int $targetId = null, array $proposedData = []): array
     {
         $definition = $this->definition($category);
         $requiredFields = $type === 'add' ? $this->requiredFields($category) : [];
@@ -238,6 +240,15 @@ class MasterDataProposalService
 
         foreach ($uniqueFields as $field) {
             $unique = Rule::unique((new $definition['model'])->getTable(), $field);
+
+            if ($category === 'waste-types' && $field === 'name') {
+                $materialCategory = $proposedData['category'] ?? (
+                    $type === 'update' && $targetId !== null
+                        ? WasteType::query()->whereKey($targetId)->value('category')
+                        : null
+                );
+                $unique->where('category', $materialCategory);
+            }
 
             if ($type === 'update' && $targetId !== null) {
                 $unique->ignore($targetId);

@@ -60,7 +60,7 @@
                     <select id="origin-location-id" name="origin_location_id" data-location-select="origin" required>
                         <option value="">Pilih lokasi asal</option>
                         @foreach ($locations as $location)
-                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-address="{{ $location->address }}" data-location-type="{{ $location->location_type }}" @selected((string) old('origin_location_id', $transaction->origin_location_id) === (string) $location->id)>{{ $location->company?->name ? $location->company->name.' · ' : '' }}{{ $location->name }}{{ $location->address ? ' · '.$location->address : '' }} · {{ $location->location_type }}{{ $location->is_active ? '' : ' · diarsipkan' }}</option>
+                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-address="{{ $location->address }}" data-location-type="{{ $location->location_type }}" @selected((string) old('origin_location_id', $transaction->origin_location_id) === (string) $location->id)>{{ $location->name }}{{ $location->company?->name ? ' · '.$location->company->name : '' }}{{ $location->address ? ' · '.$location->address : '' }} · {{ $location->location_type }}{{ $location->is_active ? '' : ' · diarsipkan' }}</option>
                         @endforeach
                     </select>
                     <small class="internal-field-help">Pilih lokasi dari Master Data; bila belum tersedia, buat lokasi baru melalui Master Data.</small>
@@ -75,7 +75,7 @@
                     <select id="destination-location-id" name="destination_location_id" data-location-select="destination" required>
                         <option value="">Pilih lokasi tujuan</option>
                         @foreach ($locations as $location)
-                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-address="{{ $location->address }}" data-location-type="{{ $location->location_type }}" @selected((string) old('destination_location_id', $transaction->destination_location_id) === (string) $location->id)>{{ $location->company?->name ? $location->company->name.' · ' : '' }}{{ $location->name }}{{ $location->address ? ' · '.$location->address : '' }} · {{ $location->location_type }}{{ $location->is_active ? '' : ' · diarsipkan' }}</option>
+                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-address="{{ $location->address }}" data-location-type="{{ $location->location_type }}" @selected((string) old('destination_location_id', $transaction->destination_location_id) === (string) $location->id)>{{ $location->name }}{{ $location->company?->name ? ' · '.$location->company->name : '' }}{{ $location->address ? ' · '.$location->address : '' }} · {{ $location->location_type }}{{ $location->is_active ? '' : ' · diarsipkan' }}</option>
                         @endforeach
                     </select>
                     <small class="internal-field-help">Pilih lokasi dari Master Data; bila belum tersedia, buat lokasi baru melalui Master Data.</small>

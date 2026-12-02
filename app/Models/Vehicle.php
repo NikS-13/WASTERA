@@ -12,6 +12,7 @@ class Vehicle extends Model
         'plate_number',
         'vehicle_type',
         'capacity',
+        'capacity_unit',
         'is_active',
     ];
 

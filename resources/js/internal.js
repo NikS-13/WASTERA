@@ -990,6 +990,7 @@ const clearAsyncValidationErrors = (form) => {
         error.remove();
     });
     form.querySelectorAll('[data-async-validation-summary]').forEach((summary) => summary.remove());
+    form.querySelectorAll('[data-async-action-error]').forEach((error) => error.remove());
 };
 
 const showAsyncValidationErrors = (form, errors) => {
@@ -1031,9 +1032,47 @@ const showAsyncValidationErrors = (form, errors) => {
     firstInvalidField?.focus();
 };
 
+const updateConditionalRequiredFields = (form) => {
+    form.querySelectorAll('[data-required-with]').forEach((field) => {
+        const dependency = form.elements.namedItem(field.dataset.requiredWith);
+
+        if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) {
+            return;
+        }
+
+        field.required = (dependency instanceof HTMLInputElement
+            || dependency instanceof HTMLSelectElement
+            || dependency instanceof HTMLTextAreaElement)
+            && dependency.value.trim() !== '';
+    });
+};
+
+const updateConditionalRequiredFieldFromEvent = (event) => {
+    const source = event.target;
+    if (!(source instanceof HTMLInputElement || source instanceof HTMLSelectElement || source instanceof HTMLTextAreaElement)) {
+        return;
+    }
+
+    const form = source.closest('form[data-master-data-form]');
+    if (form instanceof HTMLFormElement) {
+        updateConditionalRequiredFields(form);
+    }
+};
+
+document.addEventListener('input', updateConditionalRequiredFieldFromEvent);
+document.addEventListener('change', updateConditionalRequiredFieldFromEvent);
+
+document.querySelectorAll('form[data-master-data-form]').forEach((form) => {
+    if (form instanceof HTMLFormElement) {
+        updateConditionalRequiredFields(form);
+    }
+});
+
 const submitAsyncInternalAction = async (form, submitter) => {
     const isTransportScheduleForm = form.matches('[data-transaction-form]');
-    if (isTransportScheduleForm) {
+    const isMasterDataForm = form.matches('[data-master-data-form]');
+    const expectsJsonResponse = isTransportScheduleForm || isMasterDataForm;
+    if (expectsJsonResponse) {
         clearAsyncValidationErrors(form);
     }
 
@@ -1069,25 +1108,47 @@ const submitAsyncInternalAction = async (form, submitter) => {
             body: formData,
             credentials: 'same-origin',
             headers: {
-                Accept: isTransportScheduleForm ? 'application/json' : 'text/html',
+                Accept: expectsJsonResponse ? 'application/json' : 'text/html',
                 'X-Requested-With': 'XMLHttpRequest',
             },
         });
         const responseText = await response.text();
+        const redirectedToLogin = response.url.includes('/masuk');
+        let jsonResponse = null;
 
-        if (isTransportScheduleForm && response.status === 422) {
-            const validationResponse = JSON.parse(responseText);
-            if (validationResponse.errors && typeof validationResponse.errors === 'object') {
-                showAsyncValidationErrors(form, validationResponse.errors);
+        if (expectsJsonResponse && response.headers.get('content-type')?.includes('application/json')) {
+            jsonResponse = JSON.parse(responseText);
+        }
 
-                return;
+        if (expectsJsonResponse && jsonResponse?.errors && typeof jsonResponse.errors === 'object') {
+            showAsyncValidationErrors(form, jsonResponse.errors);
+
+            if (response.ok && response.status !== 422) {
+                throw new Error(jsonResponse.message || 'Penyimpanan tidak berhasil.');
             }
+
+            return;
+        }
+
+        if (isMasterDataForm) {
+            if (!response.ok || redirectedToLogin) {
+                throw new Error(jsonResponse?.message || `Penyimpanan tidak berhasil (HTTP ${response.status}).`);
+            }
+
+            if (typeof jsonResponse?.message !== 'string') {
+                throw new Error('Respons penyimpanan tidak dikenali. Data belum dapat dipastikan tersimpan.');
+            }
+
+            form.closest('dialog')?.close();
+            showInternalSuccessToast(jsonResponse.message);
+            void refreshInternalContent(jsonResponse.message);
+
+            return;
         }
 
         const responseDocument = new DOMParser().parseFromString(responseText, 'text/html');
         const successMessage = responseDocument.querySelector('.internal-alert.is-success')?.textContent?.trim();
         const errorMessage = responseDocument.querySelector('.internal-alert.is-error, .internal-field-error')?.textContent?.trim();
-        const redirectedToLogin = response.url.includes('/masuk');
 
         if (!response.ok || redirectedToLogin || (!successMessage && (!response.redirected || errorMessage))) {
             throw new Error(errorMessage || `Tindakan tidak dapat diselesaikan (HTTP ${response.status}).`);
@@ -1118,6 +1179,7 @@ const submitAsyncInternalAction = async (form, submitter) => {
             const alert = document.createElement('div');
             alert.className = 'internal-alert is-error';
             alert.setAttribute('role', 'alert');
+            alert.dataset.asyncActionError = 'true';
             alert.textContent = message;
             const errorContainer = form.closest('.internal-modal-shell') || form;
             errorContainer.prepend(alert);
@@ -1191,6 +1253,7 @@ const initializeInternalModalForm = (container) => {
     container.querySelectorAll('form').forEach((form) => {
         if (form instanceof HTMLFormElement) {
             form.dataset.asyncInternalAction = '1';
+            updateConditionalRequiredFields(form);
         }
     });
 
@@ -1307,8 +1370,8 @@ const initializeInternalModalForm = (container) => {
                     button.setAttribute('aria-selected', String(locationSelect.value === option.value));
                     const name = document.createElement('strong');
                     name.textContent = [
-                        option.dataset.locationCompany,
                         option.dataset.locationName,
+                        option.dataset.locationCompany,
                     ].filter(Boolean).join(' · ');
                     const address = document.createElement('small');
                     address.textContent = option.dataset.locationAddress || 'Alamat belum tersedia';

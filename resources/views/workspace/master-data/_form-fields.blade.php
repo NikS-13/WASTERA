@@ -3,7 +3,7 @@
 @php($modalContext = $record->exists ? 'edit' : 'create')
 @php($oldInputMatchesForm = ! $isModalForm || (old('master_data_form_context') === $modalContext && (! $record->exists || (string) old('master_data_form_record_id') === (string) $record->getKey())))
 
-<form method="POST" action="{{ $record->exists ? route($routePrefix.'.update', [$resource, $record->id]) : route($routePrefix.'.store', $resource) }}" @if ($isModalForm) data-async-internal-action="1" @endif>
+<form method="POST" action="{{ $record->exists ? route($routePrefix.'.update', [$resource, $record->id]) : route($routePrefix.'.store', $resource) }}" data-master-data-form @if ($isModalForm) data-async-internal-action="1" @endif>
     @csrf
     @if ($record->exists)
         @method('PUT')
@@ -39,8 +39,16 @@
                         </small>
                     @endif
                 @elseif ($metadata['type'] === 'select')
-                    <select id="{{ $fieldId }}" name="{{ $field }}" @required(in_array('required', $metadata['rules'], true))>
-                        @if (! in_array('required', $metadata['rules'], true))
+                    @php($fieldIsRequired = in_array('required', $metadata['rules'], true))
+                    <select
+                        id="{{ $fieldId }}"
+                        name="{{ $field }}"
+                        @required($fieldIsRequired)
+                        @if ($metadata['required_with'] ?? false) data-required-with="{{ $metadata['required_with'] }}" @endif
+                    >
+                        @if ($fieldIsRequired)
+                            <option value="" disabled @selected(blank($value))>Pilih {{ mb_strtolower($metadata['label']) }}</option>
+                        @else
                             <option value="">Tidak ditentukan</option>
                         @endif
                         @foreach ($metadata['options'] ?? [] as $optionValue => $optionLabel)
@@ -52,16 +60,6 @@
                 @endif
                 @if ($metadata['help'] ?? false)
                     <small class="internal-field-help">{{ $metadata['help'] }}</small>
-                @endif
-                @if ($resource === 'vendors' && $field === 'xendit_account_number')
-                    @php($legacyAccountNumber = $record->xenditAccountNumberData())
-                    @if ($legacyAccountNumber['status'] === 'unreadable')
-                        <small class="internal-field-error">Nomor rekening legacy tersimpan tidak dapat dibaca. Isi nomor baru untuk memperbaikinya. Kolom kosong tidak menghapus atau mengganti data lama.</small>
-                    @elseif ($legacyAccountNumber['value'] !== null)
-                        <small class="internal-field-help">Rekening tersimpan berakhiran •••• {{ substr($legacyAccountNumber['value'], -4) }}. Kosongkan untuk mempertahankan data ini.</small>
-                    @else
-                        <small class="internal-field-help">Belum ada nomor rekening legacy yang tersimpan.</small>
-                    @endif
                 @endif
                 @if (config('user-guide.master_fields.'.$resource.'.'.$field))
                     <small class="internal-field-help">{{ config('user-guide.master_fields.'.$resource.'.'.$field) }}</small>

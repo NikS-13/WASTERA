@@ -128,7 +128,7 @@ class PermissionAccessTest extends TestCase
         $this->assertSame('Jalan vendor terverifikasi', $vendor->street_line_1);
     }
 
-    public function test_admin_can_replace_an_unreadable_legacy_vendor_account_without_reading_or_auditing_it(): void
+    public function test_legacy_vendor_account_remains_compatible_but_is_not_exposed_in_master_data_ui(): void
     {
         $administrator = User::factory()->create([
             'role' => Role::Admin,
@@ -147,28 +147,21 @@ class PermissionAccessTest extends TestCase
         $this->actingAs($administrator, 'admin')
             ->get(route('admin.master-data.index', 'vendors'))
             ->assertOk()
-            ->assertSee('Rekening Xendit legacy')
-            ->assertSee('Tidak dapat dibaca · perlu diperbarui')
+            ->assertDontSee('Rekening Xendit legacy')
             ->assertDontSee('invalid-vendor-account-ciphertext');
 
         $this->get(route('admin.master-data.edit', ['vendors', $vendor->id]))
             ->assertOk()
-            ->assertSee('name="xendit_account_number"', false)
-            ->assertSee('Nomor rekening legacy tersimpan tidak dapat dibaca')
+            ->assertDontSee('name="xendit_account_number"', false)
             ->assertDontSee('invalid-vendor-account-ciphertext');
 
         $this->put(route('admin.master-data.update', ['vendors', $vendor->id]), [
             'name' => 'Vendor Rekening Legacy Rusak',
-            'xendit_account_number' => '001234567890',
         ])->assertRedirect(route('admin.master-data.index', 'vendors'));
 
         $updatedVendor = $vendor->fresh();
-        $this->assertSame('readable', $updatedVendor->xenditAccountNumberData()['status']);
-        $this->assertSame('001234567890', $updatedVendor->xenditAccountNumberData()['value']);
-        $this->assertNotSame(
-            '001234567890',
-            DB::table('vendors')->where('id', $vendor->id)->value('xendit_account_number'),
-        );
+        $this->assertSame('unreadable', $updatedVendor->xenditAccountNumberData()['status']);
+        $this->assertSame('invalid-vendor-account-ciphertext', DB::table('vendors')->where('id', $vendor->id)->value('xendit_account_number'));
         $this->assertArrayNotHasKey('xendit_account_number', $updatedVendor->toArray());
 
         $audit = AuditLog::query()
@@ -176,8 +169,7 @@ class PermissionAccessTest extends TestCase
             ->where('subject_id', $vendor->id)
             ->latest('id')
             ->firstOrFail();
-        $this->assertTrue($audit->properties['after']['xendit_account_number_updated']);
-        $this->assertStringNotContainsString('001234567890', json_encode($audit->properties));
+        $this->assertArrayNotHasKey('xendit_account_number_updated', $audit->properties['after']);
         $this->assertStringNotContainsString('invalid-vendor-account-ciphertext', json_encode($audit->properties));
     }
 
