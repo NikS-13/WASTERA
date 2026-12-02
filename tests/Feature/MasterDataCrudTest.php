@@ -8,6 +8,7 @@ use App\Models\Location;
 use App\Models\User;
 use App\Models\Vehicle;
 use App\Models\Vendor;
+use App\Models\Warehouse;
 use App\Models\WasteType;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
@@ -143,6 +144,111 @@ class MasterDataCrudTest extends TestCase
             ->assertSee('name="company_id"', false)
             ->assertSee('value="'.$company->getKey().'" selected', false)
             ->assertSee('value="WWT"', false);
+    }
+
+    public function test_warehouse_create_refreshes_list_and_names_are_unique_per_company(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $firstCompany = Company::query()->create(['name' => 'PT Gudang Pertama', 'is_active' => true]);
+        $secondCompany = Company::query()->create(['name' => 'PT Gudang Kedua', 'is_active' => true]);
+        $url = route('admin.master-data.store', 'warehouses');
+        $warehouseData = [
+            'company_id' => $firstCompany->getKey(),
+            'name' => 'Gudang Sentral',
+            'address' => 'Alamat Gudang Sentral',
+        ];
+
+        $this->postJson($url, $warehouseData)
+            ->assertCreated()
+            ->assertJsonPath('message', 'Gudang berhasil ditambahkan.');
+        $this->assertDatabaseHas('warehouses', $warehouseData);
+
+        $this->get(route('admin.master-data.index', 'warehouses'))
+            ->assertOk()
+            ->assertSee('Gudang Sentral')
+            ->assertSee('Alamat Gudang Sentral');
+
+        $this->postJson($url, $warehouseData)
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.name.0', 'Nama gudang sudah terdaftar pada perusahaan ini.');
+
+        $this->postJson($url, [
+            ...$warehouseData,
+            'company_id' => $secondCompany->getKey(),
+        ])->assertCreated();
+
+        $this->assertSame(2, Warehouse::query()->where('name', 'Gudang Sentral')->count());
+    }
+
+    public function test_warehouse_edit_ignores_its_own_name_and_address_is_required(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $company = Company::query()->create(['name' => 'PT Gudang Edit', 'is_active' => true]);
+        $warehouse = Warehouse::query()->create([
+            'company_id' => $company->getKey(),
+            'name' => 'Gudang Lama',
+            'address' => 'Alamat Lama',
+            'is_active' => true,
+        ]);
+        $updateUrl = route('admin.master-data.update', ['warehouses', $warehouse->getKey()]);
+
+        $this->putJson($updateUrl, [
+            'company_id' => $company->getKey(),
+            'name' => 'Gudang Lama',
+            'address' => 'Alamat Diperbarui',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('warehouses', [
+            'id' => $warehouse->getKey(),
+            'address' => 'Alamat Diperbarui',
+        ]);
+
+        $this->putJson($updateUrl, [
+            'company_id' => $company->getKey(),
+            'name' => 'Gudang Lama',
+            'address' => '',
+        ])->assertUnprocessable()
+            ->assertJsonPath('errors.address.0', 'Alamat lengkap gudang wajib diisi.');
+
+        $formResponse = $this->get(route('admin.master-data.create', 'warehouses'))->assertOk();
+        $this->assertMatchesRegularExpression(
+            '/<textarea[^>]*name="address"[^>]*required/s',
+            $formResponse->getContent(),
+        );
+    }
+
+    public function test_concurrent_warehouse_duplicate_is_returned_as_a_validation_error(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $company = Company::query()->create(['name' => 'PT Gudang Race', 'is_active' => true]);
+        $injectedDuplicate = false;
+
+        DB::listen(static function (QueryExecuted $query) use (&$injectedDuplicate, $company): void {
+            $sql = strtolower(ltrim($query->sql));
+            if ($injectedDuplicate || ! str_starts_with($sql, 'select count(') || ! str_contains($sql, 'from "warehouses"')) {
+                return;
+            }
+
+            $injectedDuplicate = true;
+            DB::table('warehouses')->insert([
+                'company_id' => $company->getKey(),
+                'name' => 'Gudang Serentak',
+                'address' => 'Alamat Gudang Serentak',
+                'is_active' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        });
+
+        $this->postJson(route('admin.master-data.store', 'warehouses'), [
+            'company_id' => $company->getKey(),
+            'name' => 'Gudang Serentak',
+            'address' => 'Alamat Gudang Serentak',
+        ])->assertUnprocessable()
+            ->assertJsonPath('errors.name.0', 'Nama gudang sudah terdaftar pada perusahaan ini.');
+
+        $this->assertTrue($injectedDuplicate);
+        $this->assertSame(1, Warehouse::query()->where('name', 'Gudang Serentak')->count());
     }
 
     public function test_database_enforces_material_name_and_classification_uniqueness(): void

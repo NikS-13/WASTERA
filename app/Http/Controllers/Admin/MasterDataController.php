@@ -15,6 +15,7 @@ use App\Models\WasteType;
 use App\Services\AuditTrail;
 use App\Support\AdminPermissionModules;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -78,19 +79,28 @@ class MasterDataController extends Controller
     {
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
-        $data = $this->validatedData($request, $this->rules($definition), $resource === 'vendors');
+        $data = $this->validatedData(
+            $request,
+            $this->rules($definition),
+            $resource === 'vendors',
+            $this->validationMessages($resource),
+        );
 
         $auditValues = $this->auditValues($resource, $data);
         $model = $definition['model'];
-        DB::transaction(function () use ($model, $data, $resource, $auditTrail, $auditValues): void {
-            $record = new $model;
-            $record->fill($data + ['is_active' => true]);
-            $record->save();
-            $auditTrail->record('master_data.created', $record, [
-                'resource' => $resource,
-                'values' => $auditValues,
-            ]);
-        });
+        try {
+            DB::transaction(function () use ($model, $data, $resource, $auditTrail, $auditValues): void {
+                $record = new $model;
+                $record->fill($data + ['is_active' => true]);
+                $record->save();
+                $auditTrail->record('master_data.created', $record, [
+                    'resource' => $resource,
+                    'values' => $auditValues,
+                ]);
+            });
+        } catch (QueryException $exception) {
+            $this->rethrowUnlessWarehouseNameConflict($resource, $exception);
+        }
 
         $message = $definition['label'].' berhasil ditambahkan.';
 
@@ -121,7 +131,12 @@ class MasterDataController extends Controller
         $this->authorizeAdministrator($resource);
         $model = $definition['model'];
         $item = $model::findOrFail($record);
-        $data = $this->validatedData($request, $this->rules($definition, $item), $resource === 'vendors');
+        $data = $this->validatedData(
+            $request,
+            $this->rules($definition, $item),
+            $resource === 'vendors',
+            $this->validationMessages($resource),
+        );
 
         if ($resource === 'vendors' && blank($data['xendit_account_number'] ?? null)) {
             unset($data['xendit_account_number']);
@@ -129,27 +144,31 @@ class MasterDataController extends Controller
 
         $auditValues = $this->auditValues($resource, $data);
 
-        DB::transaction(function () use ($model, $record, $data, $resource, $auditTrail, $auditValues): void {
-            $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
-            $before = Arr::except(Arr::only($item->getAttributes(), array_keys($data)), ['xendit_account_number']);
+        try {
+            DB::transaction(function () use ($model, $record, $data, $resource, $auditTrail, $auditValues): void {
+                $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
+                $before = Arr::except(Arr::only($item->getAttributes(), array_keys($data)), ['xendit_account_number']);
 
-            if (
-                $resource === 'vendors'
-                && array_key_exists('xendit_account_number', $data)
-                && $item->xenditAccountNumberData()['status'] === 'unreadable'
-            ) {
-                $attributes = $item->getAttributes();
-                unset($attributes['xendit_account_number']);
-                $item->setRawAttributes($attributes, true);
-            }
+                if (
+                    $resource === 'vendors'
+                    && array_key_exists('xendit_account_number', $data)
+                    && $item->xenditAccountNumberData()['status'] === 'unreadable'
+                ) {
+                    $attributes = $item->getAttributes();
+                    unset($attributes['xendit_account_number']);
+                    $item->setRawAttributes($attributes, true);
+                }
 
-            $item->update($data);
-            $auditTrail->record('master_data.updated', $item, [
-                'resource' => $resource,
-                'before' => $before,
-                'after' => $auditValues,
-            ]);
-        });
+                $item->update($data);
+                $auditTrail->record('master_data.updated', $item, [
+                    'resource' => $resource,
+                    'before' => $before,
+                    'after' => $auditValues,
+                ]);
+            });
+        } catch (QueryException $exception) {
+            $this->rethrowUnlessWarehouseNameConflict($resource, $exception);
+        }
 
         $message = $definition['label'].' berhasil diperbarui.';
 
@@ -468,16 +487,47 @@ class MasterDataController extends Controller
     }
 
     /**
-     * @param  array<string, mixed>  $rules
-     * @return array<string, mixed>
+     * @return array<string, string>
      */
-    private function validatedData(Request $request, array $rules, bool $protectLegacyAccount): array
+    private function validationMessages(string $resource): array
     {
-        if (! $protectLegacyAccount) {
-            return $request->validate($rules);
+        if ($resource !== 'warehouses') {
+            return [];
         }
 
-        $validator = Validator::make($request->all(), $rules);
+        return [
+            'name.unique' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
+            'address.required' => 'Alamat lengkap gudang wajib diisi.',
+        ];
+    }
+
+    private function rethrowUnlessWarehouseNameConflict(string $resource, QueryException $exception): never
+    {
+        $message = mb_strtolower($exception->getMessage());
+        $isWarehouseNameConflict = str_contains($message, 'warehouses_company_id_name_unique')
+            || str_contains($message, 'unique constraint failed: warehouses.company_id, warehouses.name');
+
+        if ($resource !== 'warehouses' || ! $isWarehouseNameConflict) {
+            throw $exception;
+        }
+
+        throw ValidationException::withMessages([
+            'name' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $rules
+     * @param  array<string, string>  $messages
+     * @return array<string, mixed>
+     */
+    private function validatedData(Request $request, array $rules, bool $protectLegacyAccount, array $messages = []): array
+    {
+        if (! $protectLegacyAccount) {
+            return $request->validate($rules, $messages);
+        }
+
+        $validator = Validator::make($request->all(), $rules, $messages);
 
         if ($validator->fails()) {
             $request->replace($request->except('xendit_account_number'));

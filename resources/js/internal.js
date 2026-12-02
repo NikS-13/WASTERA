@@ -923,6 +923,7 @@ const refreshInternalContent = async (status) => {
     try {
         const response = await fetch(window.location.href, {
             credentials: 'same-origin',
+            cache: 'no-store',
             headers: {
                 Accept: 'text/html',
                 'X-Requested-With': 'XMLHttpRequest',
@@ -974,6 +975,7 @@ const refreshInternalContent = async (status) => {
         alert.setAttribute('role', 'status');
         alert.textContent = `${status} Halaman belum dapat diperbarui; muat ulang halaman untuk melihat data terbaru.`;
         currentContent.prepend(alert);
+        window.location.reload();
     }
 };
 
@@ -997,9 +999,11 @@ const showAsyncValidationErrors = (form, errors) => {
     clearAsyncValidationErrors(form);
     let firstInvalidField = null;
     const unassignedMessages = [];
+    const validationMessages = [];
 
     Object.entries(errors).forEach(([fieldName, messages]) => {
         const message = Array.isArray(messages) ? messages[0] : String(messages);
+        validationMessages.push(message);
         const field = [...form.querySelectorAll('input[name], select[name], textarea[name]')]
             .find((candidate) => candidate.name === fieldName);
         const fieldContainer = field?.closest('.internal-field');
@@ -1020,12 +1024,14 @@ const showAsyncValidationErrors = (form, errors) => {
         firstInvalidField ||= field;
     });
 
-    if (unassignedMessages.length > 0) {
+    if (unassignedMessages.length > 0 || form.matches('[data-master-data-form]')) {
         const summary = document.createElement('div');
         summary.className = 'internal-alert is-error';
         summary.setAttribute('role', 'alert');
         summary.dataset.asyncValidationSummary = 'true';
-        summary.textContent = unassignedMessages.join(' ');
+        summary.textContent = form.matches('[data-master-data-form]')
+            ? [...new Set(validationMessages)].join(' ')
+            : unassignedMessages.join(' ');
         (form.closest('.internal-modal-shell') || form).prepend(summary);
     }
 

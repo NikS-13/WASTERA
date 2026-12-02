@@ -25,7 +25,7 @@
             <div class="internal-field">
                 <label for="{{ $fieldId }}">{{ $metadata['label'] }}</label>
                 @if ($metadata['type'] === 'textarea')
-                    <textarea id="{{ $fieldId }}" name="{{ $field }}" rows="4" maxlength="2000">{{ $value }}</textarea>
+                    <textarea id="{{ $fieldId }}" name="{{ $field }}" rows="4" maxlength="2000" @required(in_array('required', $metadata['rules'], true))>{{ $value }}</textarea>
                     @if ($resource === 'locations' && $field === 'address')
                         <button class="internal-button internal-button-secondary location-map-trigger" type="button" data-open-location-map>
                             <span aria-hidden="true">⌖</span> Pilih alamat dari peta
