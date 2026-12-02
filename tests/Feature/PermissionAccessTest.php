@@ -10,7 +10,6 @@ use App\Models\AdminAccessChangeRequest;
 use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Location;
-use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -647,7 +646,6 @@ class PermissionAccessTest extends TestCase
             'is_active' => true,
         ]);
         $company = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $receiver = Company::query()->create(['name' => 'PT Penerima Uji', 'is_active' => true]);
         Location::create([
             'company_id' => $company->id,
@@ -687,15 +685,13 @@ class PermissionAccessTest extends TestCase
             ->assertSee('data-location-filter="destination"', false)
             ->assertSee('data-location-select="origin"', false)
             ->assertSee('data-location-select="destination"', false)
-            ->assertSee('name="destination_company_id"', false)
-            ->assertSee('data-location-company-id="'.$receiver->id.'"', false)
+            ->assertDontSee('name="destination_company_id"', false)
+            ->assertDontSee('name="warehouse_id"', false)
             ->assertSee('WWT Uji')
-            ->assertSee('Alamat WWT, Cikarang')
+            ->assertDontSee('Alamat WWT, Cikarang')
             ->assertSee('Pabrik Penerima Uji')
-            ->assertDontSee('Tujuan Tidak Valid')
-            ->assertDontSee('Asal Tidak Valid')
-            ->assertSee('perusahaan asal utama')
-            ->assertSee('Gudang (opsional)');
+            ->assertSee('Perusahaan asal ditentukan otomatis')
+            ->assertSee('Perusahaan tujuan ditentukan otomatis');
 
         $content = $response->getContent();
         preg_match('/<select[^>]*data-location-select="origin"[^>]*>(.*?)<\/select>/s', $content, $originSelect);
@@ -704,8 +700,12 @@ class PermissionAccessTest extends TestCase
         $this->assertSame(2, count($originSelect));
         $this->assertSame(2, count($destinationSelect));
         $this->assertStringContainsString('WWT Uji', $originSelect[1]);
+        $this->assertStringContainsString('Asal Tidak Valid', $originSelect[1]);
         $this->assertStringNotContainsString('Pabrik Penerima Uji', $originSelect[1]);
+        $this->assertStringNotContainsString('Tujuan Tidak Valid', $originSelect[1]);
         $this->assertStringContainsString('Pabrik Penerima Uji', $destinationSelect[1]);
+        $this->assertStringContainsString('Tujuan Tidak Valid', $destinationSelect[1]);
+        $this->assertStringNotContainsString('Asal Tidak Valid', $destinationSelect[1]);
     }
 
     public function test_admin_and_super_admin_remain_inside_the_administrator_workspace(): void
@@ -1363,10 +1363,9 @@ class PermissionAccessTest extends TestCase
             ->assertRedirect(route('admin.master-data.index', 'companies'));
 
         $companyId = DB::table('companies')->where('name', 'PT Pindo Deli')->value('id');
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $companyId]);
         $locationPayload = [
             'company_id' => $companyId,
-            'location_type' => 'keduanya',
+            'location_type' => 'asal',
             'address' => 'Alamat lengkap Master Data',
         ];
 
@@ -1505,12 +1504,16 @@ class PermissionAccessTest extends TestCase
             'category' => 'B3',
             'is_active' => true,
         ]);
+        $originCompany = Company::create(['name' => 'PT Asal Uji', 'is_active' => true]);
+        $destinationCompany = Company::create(['name' => 'PT Tujuan Uji', 'is_active' => true]);
         $origin = Location::create([
+            'company_id' => $originCompany->id,
             'name' => 'Lokasi Asal Uji',
             'location_type' => 'asal',
             'is_active' => true,
         ]);
         $destination = Location::create([
+            'company_id' => $destinationCompany->id,
             'name' => 'Lokasi Tujuan Uji',
             'location_type' => 'tujuan',
             'is_active' => true,

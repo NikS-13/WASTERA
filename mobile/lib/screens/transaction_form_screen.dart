@@ -32,13 +32,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   String? _wasteTypeId;
   String? _originId;
   String? _destinationId;
-  String? _destinationCompanyId;
-  String? _warehouseId;
   String? _errorMessage;
-  String? _locationError;
   bool _isLoading = true;
   bool _isSaving = false;
-  bool _isLoadingDestinationLocations = false;
 
   bool get _isEditing => widget.transactionId != null;
 
@@ -77,13 +73,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         _transaction = transaction?['transaction'] as Map<String, dynamic>?;
       });
       _populateFields();
-      if (_destinationCompanyId != null &&
-          _items('destination_locations').isEmpty) {
-        await _loadDestinationLocations(
-          _destinationCompanyId!,
-          showLoading: false,
-        );
-      }
     } on AuthFailure catch (failure) {
       if (mounted) {
         setState(() {
@@ -120,60 +109,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     _wasteTypeId = transaction['waste_type_id']?.toString();
     _originId = transaction['origin_location_id']?.toString();
     _destinationId = transaction['destination_location_id']?.toString();
-    _destinationCompanyId = transaction['destination_company_id']?.toString();
-    _warehouseId = transaction['warehouse_id']?.toString();
-  }
-
-  Future<void> _loadDestinationLocations(
-    String companyId, {
-    bool showLoading = true,
-  }) async {
-    if (showLoading && mounted) {
-      setState(() {
-        _isLoadingDestinationLocations = true;
-        _locationError = null;
-      });
-    }
-
-    try {
-      final options = await widget.repository.fetchTransactionOptions(
-        transactionId: widget.transactionId,
-        destinationCompanyId: companyId,
-      );
-      if (mounted) {
-        setState(() {
-          _options = {...?_options, ...options};
-          _locationError = null;
-        });
-      }
-    } on AuthFailure catch (failure) {
-      if (mounted) {
-        setState(() {
-          _locationError = failure.message;
-        });
-      }
-    } finally {
-      if (showLoading && mounted) {
-        setState(() {
-          _isLoadingDestinationLocations = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _changeDestinationCompany(String? companyId) async {
-    setState(() {
-      _destinationCompanyId = companyId;
-      _destinationId = null;
-      _locationError = null;
-      if (_options != null) {
-        _options = {..._options!, 'destination_locations': <dynamic>[]};
-      }
-    });
-
-    if (companyId != null && companyId.isNotEmpty) {
-      await _loadDestinationLocations(companyId);
-    }
   }
 
   String _formatDateTime(DateTime value) {
@@ -211,8 +146,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       'waste_type_id': _wasteTypeId,
       'origin_location_id': _originId,
       'destination_location_id': _destinationId,
-      'destination_company_id': _destinationCompanyId,
-      'warehouse_id': _warehouseId?.isEmpty == true ? null : _warehouseId,
       'document_tonnage': _tonnageController.text.trim().isEmpty
           ? null
           : _tonnageController.text.trim(),
@@ -314,15 +247,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  if (_options?['configuration_message'] is String &&
-                      (_options?['configuration_message'] as String)
-                          .isNotEmpty) ...[
-                    WasteraErrorState(
-                      title: 'Perusahaan asal belum dikonfigurasi',
-                      message: _options!['configuration_message'] as String,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
                   TextFormField(
                     controller: _imlController,
                     decoration: const InputDecoration(
@@ -449,59 +373,47 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   ),
                   const SizedBox(height: 12),
                   _dropdown(
-                    label: 'Perusahaan tujuan',
-                    value: _destinationCompanyId,
-                    items: _items('destination_companies'),
-                    itemLabel: 'label',
-                    onChanged: _changeDestinationCompany,
-                  ),
-                  const SizedBox(height: 12),
-                  _dropdown(
                     label: 'Lokasi asal',
                     value: _originId,
                     items: _items('origin_locations'),
                     itemLabel: 'label',
                     onChanged: (value) => setState(() => _originId = value),
                   ),
+                  if (_originId != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _originLocationDescription(),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   _dropdown(
                     label: 'Lokasi tujuan',
                     value: _destinationId,
                     items: _items('destination_locations')
                         .where(
-                          (location) =>
-                              location['id'].toString() != _originId &&
-                              location['company_id'].toString() ==
-                                  _destinationCompanyId,
+                          (location) => location['id'].toString() != _originId,
                         )
                         .toList(),
                     itemLabel: 'label',
                     onChanged: (value) =>
                         setState(() => _destinationId = value),
-                    enabled:
-                        _destinationCompanyId != null &&
-                        !_isLoadingDestinationLocations,
                   ),
-                  if (_isLoadingDestinationLocations) ...[
-                    const SizedBox(height: 8),
-                    const LinearProgressIndicator(),
-                  ],
-                  if (_locationError != null) ...[
-                    const SizedBox(height: 8),
-                    WasteraErrorState(
-                      title: 'Lokasi tujuan tidak dapat dimuat',
-                      message: _locationError!,
+                  if (_destinationId != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _destinationLocationDescription(),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  _dropdown(
-                    label: 'Gudang (opsional)',
-                    value: _warehouseId,
-                    items: _items('warehouses'),
-                    itemLabel: 'label',
-                    onChanged: (value) => setState(() => _warehouseId = value),
-                    required: false,
-                  ),
+                  if (_items('origin_locations').isEmpty ||
+                      _items('destination_locations').isEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Lokasi asal atau tujuan belum tersedia. Periksa Master Data Lokasi.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _tonnageController,
@@ -554,6 +466,33 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ),
             ),
     );
+  }
+
+  String _originLocationDescription() {
+    final location = _items('origin_locations').where(
+      (item) => item['id'].toString() == _originId,
+    );
+    if (location.isEmpty) {
+      return '';
+    }
+
+    final warehouse = location.first['warehouse'];
+    if (warehouse is Map<String, dynamic> && warehouse['name'] != null) {
+      return 'Perusahaan asal: ${location.first['company'] ?? '—'} · Gudang: ${warehouse['name']}';
+    }
+
+    return 'Perusahaan asal: ${location.first['company'] ?? '—'} · Tanpa gudang; pemuatan langsung dari lokasi.';
+  }
+
+  String _destinationLocationDescription() {
+    final location = _items('destination_locations').where(
+      (item) => item['id'].toString() == _destinationId,
+    );
+    if (location.isEmpty) {
+      return '';
+    }
+
+    return 'Perusahaan tujuan: ${location.first['company'] ?? '—'}';
   }
 }
 

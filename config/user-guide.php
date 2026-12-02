@@ -293,14 +293,15 @@ return [
             'function' => 'Menyimpan lokasi yang dapat dipilih sebagai asal atau tujuan transaksi.',
             'users' => 'Petugas Operasional atau Administrator dengan permission master data',
             'when' => 'Sebelum lokasi digunakan dalam jadwal pengangkutan.',
-            'steps' => ['Pilih perusahaan pemilik lokasi.', 'Isi nama lokasi, peran lokasi, dan alamat lengkap secara manual.', 'Pilih lokasi tersimpan pada form jadwal sesuai peran asal atau tujuan.'],
+            'steps' => ['Pilih perusahaan pemilik lokasi.', 'Pilih peran Asal atau Tujuan, lalu isi nama dan alamat lengkap.', 'Untuk peran Asal, pilih gudang milik perusahaan yang sama bila diperlukan.', 'Pilih lokasi tersimpan pada form jadwal sesuai peran asal atau tujuan.'],
             'fields' => [
                 ['name' => 'Nama lokasi', 'description' => 'Nama lokasi agar mudah ditemukan.'],
-                ['name' => 'Peran lokasi', 'description' => 'Pilih Asal, Tujuan, atau Asal dan tujuan.'],
+                ['name' => 'Peran lokasi', 'description' => 'Pilih Asal atau Tujuan. Field Gudang hanya tersedia untuk lokasi Asal.'],
                 ['name' => 'Perusahaan', 'description' => 'Perusahaan pemilik lokasi, termasuk perusahaan penerima limbah.'],
+                ['name' => 'Gudang', 'description' => 'Gudang milik perusahaan lokasi asal; jadwal mengambilnya otomatis dari lokasi.'],
                 ['name' => 'Alamat lengkap', 'description' => 'Alamat lokasi yang diisi dan diperiksa secara manual.'],
             ],
-            'tips' => ['Lokasi asal pengangkutan harus terhubung dengan perusahaan asal utama yang dipilih administrator.', 'Pilih perusahaan penerima sebelum memilih lokasi tujuan.'],
+            'tips' => ['Perusahaan asal dan tujuan ditentukan dari pemilik lokasi yang dipilih pada jadwal.', 'Lokasi tanpa gudang tetap dapat digunakan untuk pemuatan langsung.'],
         ],
         'master-vendor-rates' => [
             'title' => 'Master Data Tarif Vendor',
@@ -607,8 +608,9 @@ return [
         'locations' => [
             'company_id' => 'Perusahaan induk lokasi; menambahkan perusahaan tidak otomatis membuat lokasi.',
             'name' => 'Nama lokasi fisik di bawah perusahaan, misalnya WWT atau Area Produksi.',
-            'location_type' => 'Pilih asal, tujuan, atau keduanya.',
-            'address' => 'Alamat terpilih atau yang diketahui; tombol peta dapat membantu mengisi alamat dan koordinat.',
+            'location_type' => 'Pilih peran Asal atau Tujuan.',
+            'warehouse_id' => 'Untuk lokasi asal, pilih gudang milik perusahaan yang sama bila digunakan; lokasi tanpa gudang tetap dapat dipakai untuk pemuatan langsung.',
+            'address' => 'Alamat lengkap lokasi operasional.',
         ],
         'vendor-rates' => [
             'vendor_id' => 'Pilih vendor yang terkait tarif.',

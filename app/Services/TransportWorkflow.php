@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Enums\TransactionStatus;
 use App\Enums\WeighingRecordStatus;
 use App\Models\Approval;
+use App\Models\Location;
 use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\User;
@@ -53,9 +54,13 @@ class TransportWorkflow
                 ]);
             }
 
+            $origin = $this->requireOriginLocation((int) $data['origin_location_id']);
+            $this->requireDestinationLocation((int) $data['destination_location_id']);
+            unset($data['destination_company_id'], $data['warehouse_id']);
             $data['scheduled_at'] = $this->localDateTimeToUtc($data['scheduled_at']);
             $transaction = TransportTransaction::create([
                 ...$data,
+                'warehouse_id' => $origin->warehouse_id,
                 'iml_number' => $imlNumber,
                 'iml_recorded_at' => now(),
                 'iml_recorded_by' => $actor->id,
@@ -89,6 +94,23 @@ class TransportWorkflow
                 ]);
             }
 
+            $originLocationId = (int) ($data['origin_location_id'] ?? $locked->origin_location_id);
+            $destinationLocationId = (int) ($data['destination_location_id'] ?? $locked->destination_location_id);
+            if ($originLocationId === $destinationLocationId) {
+                throw ValidationException::withMessages([
+                    'destination_location_id' => 'Lokasi asal dan tujuan harus berbeda.',
+                ]);
+            }
+
+            $warehouseId = $originLocationId === (int) $locked->origin_location_id
+                ? $locked->warehouse_id
+                : $this->requireOriginLocation($originLocationId)->warehouse_id;
+
+            if ($destinationLocationId !== (int) $locked->destination_location_id) {
+                $this->requireDestinationLocation($destinationLocationId);
+            }
+
+            unset($data['destination_company_id'], $data['warehouse_id']);
             $imlNumber = (string) ($data['iml_number'] ?? $locked->iml_number ?? '');
 
             if (preg_match('/\A[0-9]{8}\z/', $imlNumber) !== 1) {
@@ -121,6 +143,16 @@ class TransportWorkflow
             }
 
             $before = $this->safeTransactionSnapshot($locked);
+            $previousDocumentSnapshot = $locked->document_snapshot;
+            $previousReferences = $locked->only([
+                'vendor_id',
+                'vehicle_id',
+                'driver_id',
+                'waste_type_id',
+                'origin_location_id',
+                'destination_location_id',
+                'warehouse_id',
+            ]);
             $imlChanged = $imlNumber !== $locked->iml_number;
             if ($imlChanged) {
                 if ($this->imlNumberRegistry->isReserved($imlNumber)) {
@@ -134,6 +166,9 @@ class TransportWorkflow
 
             $locked->update([
                 ...$data,
+                'origin_location_id' => $originLocationId,
+                'destination_location_id' => $destinationLocationId,
+                'warehouse_id' => $warehouseId,
                 'scheduled_at' => $scheduledAt,
                 'iml_number' => $imlNumber,
                 ...($imlChanged || $locked->iml_recorded_at === null ? [
@@ -143,8 +178,24 @@ class TransportWorkflow
                 'updated_by' => $actor->id,
             ]);
             $locked->unsetRelations();
+            $capturedSnapshot = $this->transportSnapshots->capture($locked);
+            foreach ([
+                'vendor_id' => 'vendor',
+                'vehicle_id' => 'vehicle',
+                'driver_id' => 'driver',
+                'waste_type_id' => 'waste_type',
+                'origin_location_id' => 'origin',
+                'destination_location_id' => 'destination',
+                'warehouse_id' => 'warehouse',
+            ] as $reference => $snapshotKey) {
+                if (($previousReferences[$reference] ?? null) === $locked->{$reference}
+                    && is_array($previousDocumentSnapshot)
+                    && array_key_exists($snapshotKey, $previousDocumentSnapshot)) {
+                    $capturedSnapshot[$snapshotKey] = $previousDocumentSnapshot[$snapshotKey];
+                }
+            }
             $locked->update([
-                'document_snapshot' => $this->transportSnapshots->capture($locked),
+                'document_snapshot' => $capturedSnapshot,
             ]);
 
             $this->auditTrail->record('transport.updated', $locked, [
@@ -154,6 +205,51 @@ class TransportWorkflow
 
             return $locked->fresh();
         });
+    }
+
+    private function requireOriginLocation(int $locationId): Location
+    {
+        $location = Location::query()
+            ->whereKey($locationId)
+            ->where('is_active', true)
+            ->whereIn('location_type', ['asal', 'keduanya'])
+            ->whereHas('company', fn ($query) => $query->where('is_active', true))
+            ->with(['company', 'warehouse'])
+            ->first();
+
+        if ($location === null) {
+            throw ValidationException::withMessages([
+                'origin_location_id' => 'Pilih lokasi asal aktif yang memiliki perusahaan aktif dan peran Asal.',
+            ]);
+        }
+
+        if ($location->warehouse !== null
+            && (! $location->warehouse->is_active
+                || (int) $location->warehouse->company_id !== (int) $location->company_id)) {
+            throw ValidationException::withMessages([
+                'origin_location_id' => 'Gudang yang terhubung ke lokasi asal tidak aktif atau bukan milik perusahaan tersebut.',
+            ]);
+        }
+
+        return $location;
+    }
+
+    private function requireDestinationLocation(int $locationId): Location
+    {
+        $location = Location::query()
+            ->whereKey($locationId)
+            ->where('is_active', true)
+            ->whereIn('location_type', ['tujuan', 'keduanya'])
+            ->whereHas('company', fn ($query) => $query->where('is_active', true))
+            ->first();
+
+        if ($location === null) {
+            throw ValidationException::withMessages([
+                'destination_location_id' => 'Pilih lokasi tujuan aktif yang memiliki perusahaan aktif dan peran Tujuan.',
+            ]);
+        }
+
+        return $location;
     }
 
     public function markInTransit(TransportTransaction $transaction, User $actor): void

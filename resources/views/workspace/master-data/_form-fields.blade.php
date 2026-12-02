@@ -22,7 +22,12 @@
                 <input id="{{ $fieldId }}" name="{{ $field }}" type="hidden" value="{{ $value }}">
                 @continue
             @endif
-            <div class="internal-field">
+            <div class="internal-field"
+                @if ($resource === 'locations' && $field === 'warehouse_id')
+                    data-location-warehouse-field
+                    @if (old('location_type', $record->location_type) === 'tujuan') hidden @endif
+                @endif
+            >
                 <label for="{{ $fieldId }}">{{ $metadata['label'] }}</label>
                 @if ($metadata['type'] === 'textarea')
                     <textarea id="{{ $fieldId }}" name="{{ $field }}" rows="4" maxlength="2000" @required(in_array('required', $metadata['rules'], true))>{{ $value }}</textarea>
@@ -32,6 +37,9 @@
                         id="{{ $fieldId }}"
                         name="{{ $field }}"
                         @required($fieldIsRequired)
+                        @if ($resource === 'locations' && $field === 'company_id') data-location-company-select @endif
+                        @if ($resource === 'locations' && $field === 'location_type') data-location-role-select @endif
+                        @if ($resource === 'locations' && $field === 'warehouse_id') data-location-warehouse-select @endif
                     >
                         @if ($fieldIsRequired)
                             <option value="" disabled @selected(blank($value))>Pilih {{ mb_strtolower($metadata['label']) }}</option>
@@ -39,14 +47,26 @@
                             <option value="">Tidak ditentukan</option>
                         @endif
                         @foreach ($metadata['options'] ?? [] as $optionValue => $optionLabel)
-                            <option value="{{ $optionValue }}" @selected((string) $value === (string) $optionValue)>{{ $optionLabel }}</option>
+                            <option
+                                value="{{ $optionValue }}"
+                                @if ($resource === 'locations' && $field === 'warehouse_id')
+                                    data-company-id="{{ $metadata['option_company_ids'][$optionValue] ?? '' }}"
+                                @endif
+                                @selected((string) $value === (string) $optionValue)
+                            >{{ $optionLabel }}</option>
                         @endforeach
+                        @if ($resource === 'locations' && $field === 'location_type' && $record->location_type === 'keduanya')
+                            <option value="keduanya" selected>Asal dan Tujuan (data lama)</option>
+                        @endif
                     </select>
                 @else
                     <input id="{{ $fieldId }}" name="{{ $field }}" type="{{ $metadata['type'] }}" value="{{ $value }}" @if ($metadata['type'] === 'password') autocomplete="new-password" @endif @if ($metadata['type'] === 'number') step="any" min="0" @endif @required(in_array('required', $metadata['rules'], true))>
                 @endif
                 @if ($metadata['help'] ?? false)
                     <small class="internal-field-help">{{ $metadata['help'] }}</small>
+                @endif
+                @if ($resource === 'locations' && $field === 'warehouse_id')
+                    <small class="internal-field-help" data-location-warehouse-empty hidden>Belum ada gudang aktif milik perusahaan ini. Lokasi tetap dapat digunakan untuk pemuatan langsung.</small>
                 @endif
                 @if (config('user-guide.master_fields.'.$resource.'.'.$field))
                     <small class="internal-field-help">{{ config('user-guide.master_fields.'.$resource.'.'.$field) }}</small>

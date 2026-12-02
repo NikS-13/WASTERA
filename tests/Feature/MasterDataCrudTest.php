@@ -6,7 +6,6 @@ use App\Enums\Role;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
-use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -103,48 +102,62 @@ class MasterDataCrudTest extends TestCase
             ->assertDontSee('name="capacity_unit"', false);
     }
 
-    public function test_location_form_loads_only_company_options_and_crud_preserves_company_relation(): void
+    public function test_location_form_includes_company_and_warehouse_options_and_validates_company_relationship(): void
     {
         $this->actingAs($this->administrator(), 'admin');
         $company = Company::query()->create(['name' => 'PT Lokasi Uji', 'is_active' => true]);
         $coordinates = ['latitude' => -6.2, 'longitude' => 107.1];
-        $companyOptionQueries = [];
-        $unrelatedMasterQueries = [];
-
-        DB::listen(static function (QueryExecuted $query) use (&$companyOptionQueries, &$unrelatedMasterQueries): void {
-            $sql = strtolower($query->sql);
-            if (str_contains($sql, 'from "companies"')) {
-                $companyOptionQueries[] = $sql;
-            }
-
-            foreach (['vendors', 'vehicles', 'drivers', 'waste_types', 'vendor_rates', 'warehouses'] as $table) {
-                if (str_contains($sql, 'from "'.$table.'"')) {
-                    $unrelatedMasterQueries[] = $sql;
-                }
-            }
-        });
+        $warehouse = Warehouse::query()->create([
+            'company_id' => $company->getKey(),
+            'name' => 'Gudang Lokasi Uji',
+            'address' => 'Alamat Gudang Uji',
+            'is_active' => true,
+        ]);
 
         $this->get(route('admin.master-data.create', 'locations'))
             ->assertOk()
             ->assertSee('name="company_id"', false)
-            ->assertSee('PT Lokasi Uji');
-
-        $this->assertCount(1, $companyOptionQueries);
-        $this->assertStringContainsString('select "name", "id" from "companies"', $companyOptionQueries[0]);
-        $this->assertSame([], $unrelatedMasterQueries);
+            ->assertSee('name="location_type"', false)
+            ->assertSee('name="warehouse_id"', false)
+            ->assertSee('data-location-warehouse-field', false)
+            ->assertSee('PT Lokasi Uji')
+            ->assertSee('Gudang Lokasi Uji');
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
             'name' => 'WWT',
-            'location_type' => 'keduanya',
+            'location_type' => 'asal',
             'address' => 'Alamat WWT',
+            'warehouse_id' => $warehouse->getKey(),
             ...$coordinates,
         ])->assertCreated();
 
         $location = Location::query()->where('name', 'WWT')->sole();
         $this->assertSame($company->getKey(), $location->company_id);
+        $this->assertSame($warehouse->getKey(), $location->warehouse_id);
         $this->assertSame('PT Lokasi Uji', $location->company->name);
         $location->update($coordinates);
+
+        $this->postJson(route('admin.master-data.store', 'locations'), [
+            'company_id' => $company->getKey(),
+            'name' => 'Lokasi Tujuan Uji',
+            'location_type' => 'tujuan',
+            'warehouse_id' => $warehouse->getKey(),
+            'address' => 'Alamat Tujuan',
+        ])->assertCreated();
+        $this->assertDatabaseHas('locations', [
+            'name' => 'Lokasi Tujuan Uji',
+            'location_type' => 'tujuan',
+            'warehouse_id' => null,
+        ]);
+
+        $this->postJson(route('admin.master-data.store', 'locations'), [
+            'company_id' => $company->getKey(),
+            'name' => 'Lokasi Tujuan Tanpa Gudang',
+            'location_type' => 'tujuan',
+            'address' => 'Alamat Tujuan',
+            'warehouse_id' => null,
+        ])->assertCreated();
 
         $this->postJson(route('admin.master-data.store', 'locations'), [
             'company_id' => $company->getKey(),
@@ -157,19 +170,22 @@ class MasterDataCrudTest extends TestCase
         $this->putJson(route('admin.master-data.update', ['locations', $location->getKey()]), [
             'company_id' => $company->getKey(),
             'name' => 'WWT',
-            'location_type' => 'keduanya',
+            'location_type' => 'tujuan',
             'address' => 'Alamat WWT Diperbarui',
         ])->assertOk();
         $this->assertDatabaseHas('locations', [
             'id' => $location->getKey(),
+            'location_type' => 'tujuan',
             'address' => 'Alamat WWT Diperbarui',
+            'warehouse_id' => null,
             ...$coordinates,
         ]);
 
         $this->get(route('admin.master-data.edit', ['locations', $location->getKey()]))
             ->assertOk()
             ->assertSee('name="company_id"', false)
-            ->assertSee('value="'.$company->getKey().'" selected', false)
+            ->assertSee('value="'.$company->getKey().'"', false)
+            ->assertSee('selected', false)
             ->assertSee('value="WWT"', false);
     }
 
@@ -177,7 +193,6 @@ class MasterDataCrudTest extends TestCase
     {
         $this->actingAs($this->administrator(), 'admin');
         $firstCompany = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $firstCompany->id]);
         $secondCompany = Company::query()->create(['name' => 'Perusahaan Penerima', 'is_active' => true]);
         $url = route('admin.master-data.store', 'warehouses');
         $warehouseData = [
@@ -194,7 +209,7 @@ class MasterDataCrudTest extends TestCase
         $this->get(route('admin.master-data.create', 'warehouses'))
             ->assertOk()
             ->assertSee('PT Indah Kiat Karawang')
-            ->assertDontSee('Perusahaan Penerima');
+            ->assertSee('Perusahaan Penerima');
 
         $this->get(route('admin.master-data.index', 'warehouses'))
             ->assertOk()
@@ -208,17 +223,15 @@ class MasterDataCrudTest extends TestCase
         $this->postJson($url, [
             ...$warehouseData,
             'company_id' => $secondCompany->getKey(),
-        ])->assertUnprocessable()
-            ->assertJsonPath('errors.company_id.0', 'Gudang harus terhubung dengan perusahaan asal utama yang aktif dan telah dikonfigurasi.');
+        ])->assertCreated();
 
-        $this->assertSame(1, Warehouse::query()->where('name', 'Gudang Sentral')->count());
+        $this->assertSame(2, Warehouse::query()->where('name', 'Gudang Sentral')->count());
     }
 
     public function test_warehouse_edit_ignores_its_own_name_and_address_is_required(): void
     {
         $this->actingAs($this->administrator(), 'admin');
         $company = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $warehouse = Warehouse::query()->create([
             'company_id' => $company->getKey(),
             'name' => 'Gudang Lama',
@@ -236,19 +249,6 @@ class MasterDataCrudTest extends TestCase
         $this->assertDatabaseHas('warehouses', [
             'id' => $warehouse->getKey(),
             'address' => 'Alamat Diperbarui',
-        ]);
-
-        $receiver = Company::query()->create(['name' => 'PT Penerima Gudang', 'is_active' => true]);
-        $this->putJson($updateUrl, [
-            'company_id' => $receiver->getKey(),
-            'name' => 'Gudang Lama',
-            'address' => 'Alamat Diperbarui',
-        ])->assertUnprocessable()
-            ->assertJsonPath('errors.company_id.0', 'Gudang harus terhubung dengan perusahaan asal utama yang aktif dan telah dikonfigurasi.');
-
-        $this->assertDatabaseHas('warehouses', [
-            'id' => $warehouse->getKey(),
-            'company_id' => $company->getKey(),
         ]);
 
         $this->putJson($updateUrl, [
@@ -269,7 +269,6 @@ class MasterDataCrudTest extends TestCase
     {
         $this->actingAs($this->administrator(), 'admin');
         $company = Company::query()->create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $injectedDuplicate = false;
 
         DB::listen(static function (QueryExecuted $query) use (&$injectedDuplicate, $company): void {
@@ -393,12 +392,16 @@ class MasterDataCrudTest extends TestCase
             'category' => 'B3',
             'is_active' => true,
         ]);
+        $originCompany = Company::query()->create(['name' => 'PT Asal Sopir', 'is_active' => true]);
+        $destinationCompany = Company::query()->create(['name' => 'PT Tujuan Sopir', 'is_active' => true]);
         $origin = Location::query()->create([
+            'company_id' => $originCompany->getKey(),
             'name' => 'Lokasi Asal Sopir',
             'location_type' => 'asal',
             'is_active' => true,
         ]);
         $destination = Location::query()->create([
+            'company_id' => $destinationCompany->getKey(),
             'name' => 'Lokasi Tujuan Sopir',
             'location_type' => 'tujuan',
             'is_active' => true,
@@ -447,9 +450,6 @@ class MasterDataCrudTest extends TestCase
 
         $companyId = $create('companies', ['name' => 'PT CRUD Sebelum']);
         $warehouseCompanyId = $create('companies', ['name' => 'PT Pindo Deli']);
-        TransportCompanySetting::query()->firstOrFail()->update([
-            'origin_company_id' => $warehouseCompanyId,
-        ]);
         $vendorId = $create('vendors', ['name' => 'Vendor CRUD Sebelum']);
         $wasteTypeId = $create('waste-types', [
             'name' => 'Material CRUD Sebelum',
@@ -468,7 +468,7 @@ class MasterDataCrudTest extends TestCase
         $locationId = $create('locations', [
             'company_id' => $companyId,
             'name' => 'Lokasi CRUD Sebelum',
-            'location_type' => 'keduanya',
+            'location_type' => 'asal',
             'address' => 'Alamat Lokasi CRUD',
         ]);
         $warehouseId = $create('warehouses', [
@@ -502,6 +502,7 @@ class MasterDataCrudTest extends TestCase
                 'name' => 'Lokasi CRUD Sesudah',
                 'location_type' => 'asal',
                 'address' => 'Alamat Lokasi CRUD Diperbarui',
+                'warehouse_id' => null,
             ], 'Lokasi CRUD Sesudah'],
             'warehouses' => [$warehouseId, [
                 'company_id' => $warehouseCompanyId,

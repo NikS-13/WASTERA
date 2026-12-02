@@ -7,7 +7,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
-use App\Models\TransportCompanySetting;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorRate;
@@ -81,6 +80,7 @@ class MasterDataController extends Controller
     {
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
+        $this->clearWarehouseForDestinationLocation($request, $resource);
         $data = $this->validatedData(
             $request,
             $this->rules($definition),
@@ -133,9 +133,10 @@ class MasterDataController extends Controller
         $this->authorizeAdministrator($resource);
         $model = $definition['model'];
         $item = $model::findOrFail($record);
+        $this->clearWarehouseForDestinationLocation($request, $resource);
         $data = $this->validatedData(
             $request,
-            $this->rules($definition, $item),
+            $this->rules($definition, $item, $resource),
             $resource === 'vendors',
             $this->validationMessages($resource),
         );
@@ -253,7 +254,8 @@ class MasterDataController extends Controller
             'companies' => DB::table('locations')->where('company_id', $record)->exists()
                 || DB::table('warehouses')->where('company_id', $record)->exists(),
             'drivers' => DB::table('transport_transactions')->where('driver_id', $record)->exists(),
-            'warehouses' => DB::table('transport_transactions')->where('warehouse_id', $record)->exists(),
+            'warehouses' => DB::table('transport_transactions')->where('warehouse_id', $record)->exists()
+                || DB::table('locations')->where('warehouse_id', $record)->exists(),
             'vendor-rates' => false,
             default => true,
         };
@@ -267,15 +269,11 @@ class MasterDataController extends Controller
      *     columns:array<string, string>,
      *     search:list<string>,
      *     relations:list<string>,
-     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, unique?:bool, unique_with?:list<string>, help?:string, required_with?:string}>
+     *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, option_company_ids?:array<int, int>, unique?:bool, unique_with?:list<string>, help?:string, required_with?:string}>
      * }
      */
     private function definition(string $resource, bool $includeFormOptions = false): array
     {
-        $originCompanyId = $resource === 'warehouses'
-            ? TransportCompanySetting::query()->value('origin_company_id')
-            : null;
-
         $definitions = [
             'vendors' => [
                 'label' => 'Vendor',
@@ -357,14 +355,44 @@ class MasterDataController extends Controller
                 'label' => 'Lokasi',
                 'model' => Location::class,
                 'sort' => 'name',
-                'columns' => ['company.name' => 'Perusahaan', 'name' => 'Nama lokasi', 'location_type' => 'Peran lokasi', 'address' => 'Alamat'],
+                'columns' => ['company.name' => 'Perusahaan', 'name' => 'Nama lokasi', 'location_type' => 'Peran lokasi', 'warehouse.name' => 'Gudang', 'address' => 'Alamat'],
                 'search' => ['name', 'location_type', 'address'],
-                'relations' => ['company'],
+                'relations' => ['company', 'warehouse'],
                 'fields' => [
-                    'company_id' => ['label' => 'Perusahaan/PT', 'type' => 'select', 'rules' => ['required', Rule::exists('companies', 'id')]],
+                    'company_id' => [
+                        'label' => 'Perusahaan/PT',
+                        'type' => 'select',
+                        'rules' => [
+                            'required',
+                            Rule::exists('companies', 'id')->where(static function (QueryBuilder $query): void {
+                                $query->where('is_active', true);
+                            }),
+                        ],
+                    ],
                     'name' => ['label' => 'Nama lokasi', 'type' => 'text', 'rules' => ['required', 'string', 'max:255']],
-                    'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan', 'keduanya'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan', 'keduanya' => 'Asal dan tujuan']],
+                    'location_type' => ['label' => 'Peran lokasi', 'type' => 'select', 'rules' => ['required', Rule::in(['asal', 'tujuan'])], 'options' => ['asal' => 'Asal', 'tujuan' => 'Tujuan']],
                     'address' => ['label' => 'Alamat lengkap', 'type' => 'textarea', 'rules' => ['required', 'string', 'max:2000']],
+                    'warehouse_id' => [
+                        'label' => 'Gudang (lokasi asal)',
+                        'type' => 'select',
+                        'rules' => [
+                            'nullable',
+                            'integer',
+                            Rule::exists('warehouses', 'id')->where(static function (QueryBuilder $query): void {
+                                $query->where('company_id', request()->input('company_id'))
+                                    ->where(function (QueryBuilder $warehouseQuery): void {
+                                        $warehouseQuery->where('is_active', true);
+
+                                        if (request()->route('record') !== null) {
+                                            $warehouseQuery->orWhere('id', Location::query()
+                                                ->whereKey(request()->route('record'))
+                                                ->value('warehouse_id'));
+                                        }
+                                    });
+                            }),
+                        ],
+                        'help' => 'Opsional. Pilih gudang milik perusahaan yang sama; jika kosong, pengangkutan langsung dari lokasi.',
+                    ],
                 ],
             ],
             'warehouses' => [
@@ -380,14 +408,8 @@ class MasterDataController extends Controller
                         'type' => 'select',
                         'rules' => [
                             'required',
-                            Rule::exists('companies', 'id')->where(static function (QueryBuilder $query) use ($originCompanyId): void {
+                            Rule::exists('companies', 'id')->where(static function (QueryBuilder $query): void {
                                 $query->where('is_active', true);
-
-                                if ($originCompanyId === null) {
-                                    $query->whereRaw('1 = 0');
-                                } else {
-                                    $query->where('id', $originCompanyId);
-                                }
                             }),
                         ],
                     ],
@@ -435,13 +457,29 @@ class MasterDataController extends Controller
                     'vendor_id' => Vendor::query()->orderBy('name')->pluck('name', 'id')->all(),
                 ],
                 'locations' => [
-                    'company_id' => Company::query()->orderBy('name')->pluck('name', 'id')->all(),
+                    'company_id' => Company::query()
+                        ->where('is_active', true)
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all(),
+                    'warehouse_id' => Warehouse::query()
+                        ->where('is_active', true)
+                        ->with('company:id,name')
+                        ->orderBy('name')
+                        ->get()
+                        ->mapWithKeys(static fn (Warehouse $warehouse): array => [
+                            $warehouse->getKey() => $warehouse->name.' · '.$warehouse->company?->name,
+                        ])
+                        ->all(),
+                    'warehouse_id_company_ids' => Warehouse::query()
+                        ->where('is_active', true)
+                        ->pluck('company_id', 'id')
+                        ->map(static fn ($companyId): int => (int) $companyId)
+                        ->all(),
                 ],
                 'warehouses' => [
                     'company_id' => Company::query()
                         ->where('is_active', true)
-                        ->when($originCompanyId !== null, fn ($query) => $query->whereKey($originCompanyId))
-                        ->when($originCompanyId === null, fn ($query) => $query->whereRaw('1 = 0'))
                         ->orderBy('name')
                         ->pluck('name', 'id')
                         ->all(),
@@ -460,7 +498,11 @@ class MasterDataController extends Controller
             }
 
             foreach ($options as $field => $fieldOptions) {
-                $definitions[$resource]['fields'][$field]['options'] = $fieldOptions;
+                if ($field === 'warehouse_id_company_ids') {
+                    $definitions[$resource]['fields']['warehouse_id']['option_company_ids'] = $fieldOptions;
+                } elseif (isset($definitions[$resource]['fields'][$field])) {
+                    $definitions[$resource]['fields'][$field]['options'] = $fieldOptions;
+                }
             }
         }
 
@@ -471,12 +513,36 @@ class MasterDataController extends Controller
      * @param  array<string, mixed>  $definition
      * @return array<string, array<int, mixed>>
      */
-    private function rules(array $definition, ?Model $record = null): array
+    private function rules(array $definition, ?Model $record = null, ?string $resource = null): array
     {
         $rules = [];
 
         foreach ($definition['fields'] as $field => $metadata) {
             $rules[$field] = $metadata['rules'];
+
+            if ($resource === 'locations' && $field === 'location_type' && $record instanceof Location) {
+                $rules[$field] = [
+                    'required',
+                    Rule::in($record->location_type === 'keduanya'
+                        ? ['asal', 'tujuan', 'keduanya']
+                        : ['asal', 'tujuan']),
+                ];
+            }
+
+            if ($resource === 'locations' && $field === 'warehouse_id' && $record instanceof Location) {
+                $rules[$field][2] = Rule::exists('warehouses', 'id')->where(
+                    static function (QueryBuilder $query) use ($record): void {
+                        $query->where('company_id', request()->input('company_id'))
+                            ->where(function (QueryBuilder $warehouseQuery) use ($record): void {
+                                $warehouseQuery->where('is_active', true);
+
+                                if ($record->warehouse_id !== null) {
+                                    $warehouseQuery->orWhere('id', $record->warehouse_id);
+                                }
+                            });
+                    },
+                );
+            }
 
             if ($metadata['unique'] ?? false) {
                 $unique = Rule::unique($record?->getTable() ?? (new $definition['model'])->getTable(), $field);
@@ -527,7 +593,7 @@ class MasterDataController extends Controller
 
         return $resource === 'warehouses'
             ? [
-                'company_id.exists' => 'Gudang harus terhubung dengan perusahaan asal utama yang aktif dan telah dikonfigurasi.',
+                'company_id.exists' => 'Pilih perusahaan aktif yang memiliki gudang.',
                 'name.unique' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
                 'address.required' => 'Alamat lengkap gudang wajib diisi.',
             ]
@@ -547,6 +613,13 @@ class MasterDataController extends Controller
         throw ValidationException::withMessages([
             'name' => 'Nama gudang sudah terdaftar pada perusahaan ini.',
         ]);
+    }
+
+    private function clearWarehouseForDestinationLocation(Request $request, string $resource): void
+    {
+        if ($resource === 'locations' && $request->input('location_type') === 'tujuan') {
+            $request->merge(['warehouse_id' => null]);
+        }
     }
 
     /**

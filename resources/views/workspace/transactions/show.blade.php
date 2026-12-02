@@ -4,6 +4,10 @@
 @section('breadcrumb', 'PENGANGKUTAN / '.$transaction->transaction_number)
 
 @section('content')
+    @php($transportSnapshot = $transaction->document_snapshot ?? [])
+    @php($originSnapshot = $transportSnapshot['origin'] ?? [])
+    @php($destinationSnapshot = $transportSnapshot['destination'] ?? [])
+    @php($warehouseSnapshot = $transportSnapshot['warehouse'] ?? null)
     @if (session('document_generation_failures'))
         <div class="internal-alert internal-alert-warning" role="status">
             PDF belum tersedia untuk: {{ collect(session('document_generation_failures'))->map(fn ($type) => $type === 'iml' ? 'IML' : 'Surat Jalan')->join(', ') }}.
@@ -38,8 +42,11 @@
             <div><dt>Nomor IML</dt><dd>{{ $transaction->iml_number ?: 'Belum dicatat' }}</dd></div>
             <div><dt>Kedatangan kendaraan</dt><dd>{{ $transaction->arrived_at ? $transaction->arrived_at->timezone('Asia/Jakarta')->format('d M Y, H:i') : 'Belum dicatat' }}@if ($transaction->arrived_at)<br><small>Dicatat oleh {{ $transaction->arrivalRecorder?->name ?? 'pengguna yang tidak lagi tersedia' }} · @if ($transaction->arrival_delay_minutes > 0) terlambat {{ intdiv($transaction->arrival_delay_minutes, 60) }} jam {{ $transaction->arrival_delay_minutes % 60 }} menit @else tepat waktu atau lebih awal @endif</small>@endif</dd></div>
             <div><dt>Tonase dokumen</dt><dd>{{ $transaction->document_tonnage !== null ? number_format((float) $transaction->document_tonnage, 3, ',', '.') : 'Belum dicatat' }}</dd></div>
-            <div><dt>Lokasi asal</dt><dd>{{ $transaction->origin->name }}{{ $transaction->origin->address ? ' · '.$transaction->origin->address : '' }}</dd></div>
-            <div><dt>Lokasi tujuan</dt><dd>{{ $transaction->destination->name }}{{ $transaction->destination->address ? ' · '.$transaction->destination->address : '' }}</dd></div>
+            <div><dt>Perusahaan asal</dt><dd>{{ $originSnapshot['company_name'] ?? $transaction->origin->company?->name ?? '—' }}</dd></div>
+            <div><dt>Lokasi asal</dt><dd>{{ $originSnapshot['name'] ?? $transaction->origin->name }}{{ ($originSnapshot['address'] ?? $transaction->origin->address) ? ' · '.($originSnapshot['address'] ?? $transaction->origin->address) : '' }}</dd></div>
+            <div><dt>Gudang</dt><dd>{{ $warehouseSnapshot['name'] ?? 'Tanpa gudang' }}{{ ($warehouseSnapshot['address'] ?? null) ? ' · '.$warehouseSnapshot['address'] : '' }}</dd></div>
+            <div><dt>Perusahaan tujuan</dt><dd>{{ $destinationSnapshot['company_name'] ?? $transaction->destination->company?->name ?? '—' }}</dd></div>
+            <div><dt>Lokasi tujuan</dt><dd>{{ $destinationSnapshot['name'] ?? $transaction->destination->name }}{{ ($destinationSnapshot['address'] ?? $transaction->destination->address) ? ' · '.($destinationSnapshot['address'] ?? $transaction->destination->address) : '' }}</dd></div>
             <div><dt>Dibuat oleh</dt><dd>{{ $transaction->creator->name }}</dd></div>
             <div><dt>Catatan</dt><dd>{{ $transaction->notes ?: '—' }}</dd></div>
         </dl>

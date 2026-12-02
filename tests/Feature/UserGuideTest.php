@@ -62,4 +62,20 @@ class UserGuideTest extends TestCase
             ->assertSee('Hari sebelum jatuh tempo')
             ->assertSee('Pengulangan keterlambatan');
     }
+
+    public function test_location_guide_describes_company_ownership_and_optional_origin_warehouse(): void
+    {
+        $administrator = User::factory()->create([
+            'role' => Role::Admin,
+            'is_active' => true,
+            'is_super_admin' => true,
+        ]);
+
+        $this->actingAs($administrator, 'admin')
+            ->get(route('admin.master-data.create', 'locations'))
+            ->assertOk()
+            ->assertSee('Perusahaan asal dan tujuan ditentukan dari pemilik lokasi yang dipilih pada jadwal.')
+            ->assertSee('Gudang hanya tersedia untuk lokasi Asal')
+            ->assertDontSee('perusahaan asal utama yang dipilih administrator');
+    }
 }

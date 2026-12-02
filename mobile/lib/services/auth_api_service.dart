@@ -102,12 +102,9 @@ class AuthApiService {
   Future<Map<String, dynamic>> fetchTransactionOptions(
     String token, {
     String? transactionId,
-    String? destinationCompanyId,
   }) async {
     final parameters = <String, String>{
       if (transactionId != null) 'transaction_id': transactionId,
-      if (destinationCompanyId != null)
-        'destination_company_id': destinationCompanyId,
     };
     final query = parameters.isEmpty
         ? ''

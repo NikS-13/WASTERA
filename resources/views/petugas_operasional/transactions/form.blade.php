@@ -58,24 +58,14 @@
                         <div id="origin-location-options" class="transaction-location-options" data-location-options="origin" role="listbox" aria-label="Saran lokasi asal"></div>
                     </div>
                     <select id="origin-location-id" name="origin_location_id" data-location-select="origin" required>
-                        <option value="">Pilih lokasi asal</option>
+                        <option value="">{{ $originLocations->isEmpty() ? 'Lokasi asal belum tersedia' : 'Pilih lokasi asal' }}</option>
                         @foreach ($originLocations as $location)
-                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-address="{{ $location->address }}" data-location-type="{{ $location->location_type }}" @selected((string) old('origin_location_id', $transaction->origin_location_id) === (string) $location->id)>{{ $location->name }}{{ $location->company?->name ? ' · '.$location->company->name : '' }}{{ $location->address ? ' · '.$location->address : '' }} · {{ $location->location_type }}{{ $location->is_active ? '' : ' · diarsipkan' }}</option>
+                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-warehouse="{{ $location->warehouse?->name }}" data-location-type="{{ $location->location_type }}" @selected((string) old('origin_location_id', $transaction->origin_location_id) === (string) $location->id)>{{ $location->name }}{{ $location->company?->name ? ' · '.$location->company->name : '' }}{{ $location->is_active ? '' : ' · riwayat' }}</option>
                         @endforeach
                     </select>
-                    <small class="internal-field-help">Pilih lokasi milik perusahaan asal utama yang berperan sebagai Asal atau Keduanya.</small>
+                    <small class="internal-field-help">Perusahaan asal ditentukan otomatis dari pemilik lokasi. Gudang mengikuti relasi pada Master Lokasi.</small>
+                    <small class="internal-field-help" data-origin-warehouse-info role="status" aria-live="polite"></small>
                     @error('origin_location_id')<small class="internal-field-error">{{ $message }}</small>@enderror
-                </div>
-                <div class="internal-field">
-                    <label for="destination-company-id">Perusahaan tujuan</label>
-                    <select id="destination-company-id" name="destination_company_id" data-destination-company-select required>
-                        <option value="">Pilih perusahaan tujuan aktif</option>
-                        @foreach ($destinationCompanies as $company)
-                            <option value="{{ $company->id }}" @selected((string) old('destination_company_id', $destinationCompanyId) === (string) $company->id)>{{ $company->name }}{{ $company->is_active ? '' : ' · riwayat' }}</option>
-                        @endforeach
-                    </select>
-                    <small class="internal-field-help">Perusahaan tujuan adalah penerima limbah, bukan Vendor pengangkut.</small>
-                    @error('destination_company_id')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 <div class="internal-field">
                     <label for="destination-location-search">Lokasi tujuan</label>
@@ -83,21 +73,15 @@
                         <input id="destination-location-search" type="search" placeholder="Cari lokasi terdaftar..." autocomplete="off" data-location-filter="destination" aria-controls="destination-location-options">
                         <div id="destination-location-options" class="transaction-location-options" data-location-options="destination" role="listbox" aria-label="Saran lokasi tujuan"></div>
                     </div>
-                    <select id="destination-location-id" name="destination_location_id" data-location-select="destination" required @disabled(blank(old('destination_company_id', $destinationCompanyId)))>
-                        <option value="">Pilih lokasi tujuan</option>
+                    <select id="destination-location-id" name="destination_location_id" data-location-select="destination" required>
+                        <option value="">{{ $destinationLocations->isEmpty() ? 'Lokasi tujuan belum tersedia' : 'Pilih lokasi tujuan' }}</option>
                         @foreach ($destinationLocations as $location)
-                            <option value="{{ $location->id }}" data-location-company-id="{{ $location->company_id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-address="{{ $location->address }}" data-location-type="{{ $location->location_type }}" @selected((string) old('destination_location_id', $transaction->destination_location_id) === (string) $location->id)>{{ $location->name }}{{ $location->company?->name ? ' · '.$location->company->name : '' }}{{ $location->address ? ' · '.$location->address : '' }} · {{ $location->location_type }}{{ $location->is_active ? '' : ' · diarsipkan' }}</option>
+                            <option value="{{ $location->id }}" data-location-company="{{ $location->company?->name }}" data-location-name="{{ $location->name }}" data-location-type="{{ $location->location_type }}" @selected((string) old('destination_location_id', $transaction->destination_location_id) === (string) $location->id)>{{ $location->name }}{{ $location->company?->name ? ' · '.$location->company->name : '' }}{{ $location->is_active ? '' : ' · riwayat' }}</option>
                         @endforeach
                     </select>
-                    <small class="internal-field-help">Pilih lokasi tujuan milik perusahaan penerima dengan peran Tujuan atau Asal dan tujuan.</small>
+                    <small class="internal-field-help">Perusahaan tujuan ditentukan otomatis dari pemilik lokasi.</small>
                     @error('destination_location_id')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
-                @if ($originCompanyConfigurationMessage)
-                    <div class="internal-field transaction-schedule-field-full">
-                        <small class="internal-field-error" role="alert">{{ $originCompanyConfigurationMessage }}</small>
-                    </div>
-                @endif
-                <div class="internal-field"><label for="warehouse-id">Gudang (opsional)</label><select id="warehouse-id" name="warehouse_id"><option value="">Tanpa gudang — pemuatan langsung dari lokasi</option>@foreach ($warehouses as $warehouse)<option value="{{ $warehouse->id }}" @selected((string) old('warehouse_id', $transaction->warehouse_id) === (string) $warehouse->id)>{{ $warehouse->name }} · {{ $warehouse->company?->name }}{{ $warehouse->address ? ' · '.$warehouse->address : '' }}{{ $warehouse->is_active ? '' : ' · diarsipkan' }}</option>@endforeach</select><small class="internal-field-help">Pilih Gudang bila digunakan; kosongkan untuk pengangkutan langsung dari lokasi.</small>@error('warehouse_id')<small class="internal-field-error">{{ $message }}</small>@enderror</div>
                 <div class="internal-field transaction-schedule-field-full"><label for="transaction-notes">Catatan</label><textarea id="transaction-notes" name="notes" rows="4" maxlength="4000">{{ old('notes', $transaction->notes) }}</textarea><small class="internal-field-help">Keterangan tambahan untuk transaksi, maksimal 4.000 karakter.</small>@error('notes')<small class="internal-field-error">{{ $message }}</small>@enderror</div>
                 @if ($transaction->exists)
                     <div class="internal-field transaction-schedule-field-full"><label for="schedule-change-reason">Alasan perubahan jadwal</label><textarea id="schedule-change-reason" name="schedule_change_reason" rows="3" maxlength="2000">{{ old('schedule_change_reason') }}</textarea><small class="internal-field-help">Wajib diisi minimal 5 karakter bila tanggal atau jam rencana berubah. Perubahan disimpan bersama pengguna, waktu, jadwal lama, dan jadwal baru.</small>@error('schedule_change_reason')<small class="internal-field-error">{{ $message }}</small>@enderror</div>

@@ -5,14 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operational\TransportTransactionController as WebTransportTransactionController;
-use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
-use App\Models\Warehouse;
 use App\Models\WasteType;
 use App\Services\GeneratedTransportDocumentService;
 use App\Services\TransportProgressTimeline;
@@ -62,44 +60,27 @@ class TransportTransactionController extends Controller
     ): JsonResponse {
         $validated = $request->validate([
             'transaction_id' => ['nullable', 'integer', Rule::exists('transport_transactions', 'id')],
-            'destination_company_id' => ['nullable', 'integer', Rule::exists('companies', 'id')->where('is_active', true)],
         ]);
         $transaction = isset($validated['transaction_id'])
             ? TransportTransaction::query()->findOrFail($validated['transaction_id'])
             : null;
-        $transaction?->loadMissing('destination.company');
-        $options = $transactions->formOptions(
-            $transaction,
-            isset($validated['destination_company_id'])
-                ? (int) $validated['destination_company_id']
-                : ($transaction?->destination?->company_id ?? 0),
-        );
+        $options = $transactions->formOptions($transaction);
         $formatLocation = static fn (Location $location): array => [
             'id' => $location->id,
             'name' => $location->name,
             'company_id' => $location->company_id,
             'company' => $location->company?->name,
-            'address' => $location->address,
             'location_type' => $location->location_type,
             'label' => $location->name.' · '.$location->company?->name,
+            'warehouse_id' => $location->warehouse_id,
+            'warehouse' => $location->warehouse === null ? null : [
+                'id' => $location->warehouse->id,
+                'name' => $location->warehouse->name,
+            ],
         ];
 
         return response()->json([
             'data' => [
-                'origin_company' => $options['originCompany'] === null
-                    ? null
-                    : [
-                        'id' => $options['originCompany']->id,
-                        'name' => $options['originCompany']->name,
-                    ],
-                'configuration_message' => $options['originCompanyConfigurationMessage'],
-                'destination_companies' => $options['destinationCompanies']
-                    ->map(static fn (Company $company): array => [
-                        'id' => $company->id,
-                        'name' => $company->name,
-                        'label' => $company->name.($company->is_active ? '' : ' · riwayat'),
-                    ])
-                    ->values(),
                 'vendors' => $options['vendorOptions']->map(static fn (Vendor $vendor): array => [
                     'id' => $vendor->id,
                     'name' => $vendor->name,
@@ -127,13 +108,6 @@ class TransportTransactionController extends Controller
                 'locations' => $options['locations']->map($formatLocation)->values(),
                 'origin_locations' => $options['originLocations']->map($formatLocation)->values(),
                 'destination_locations' => $options['destinationLocations']->map($formatLocation)->values(),
-                'warehouses' => $options['warehouses']->map(static fn (Warehouse $warehouse): array => [
-                    'id' => $warehouse->id,
-                    'name' => $warehouse->name,
-                    'company' => $warehouse->company?->name,
-                    'address' => $warehouse->address,
-                    'label' => $warehouse->name.' · '.$warehouse->company?->name,
-                ])->values(),
             ],
         ]);
     }
@@ -280,8 +254,11 @@ class TransportTransactionController extends Controller
             'vehicle:id,plate_number,vehicle_type',
             'driver:id,name,phone',
             'wasteType:id,name,category',
-            'origin:id,name',
-            'destination:id,name',
+            'origin:id,name,address,company_id,warehouse_id',
+            'origin.company:id,name',
+            'origin.warehouse:id,name,company_id',
+            'destination:id,name,address,company_id',
+            'destination.company:id,name',
             'warehouse:id,name,company_id',
             'currentWeighing',
             'weighingRecords',
@@ -296,6 +273,11 @@ class TransportTransactionController extends Controller
      */
     private function transactionData(TransportTransaction $transaction): array
     {
+        $snapshot = $transaction->document_snapshot ?? [];
+        $originSnapshot = $snapshot['origin'] ?? [];
+        $destinationSnapshot = $snapshot['destination'] ?? [];
+        $warehouseSnapshot = $snapshot['warehouse'] ?? null;
+
         return [
             'id' => $transaction->getKey(),
             'transaction_number' => $transaction->transaction_number,
@@ -306,8 +288,15 @@ class TransportTransactionController extends Controller
             'vehicle' => $transaction->vehicle?->plate_number,
             'waste_type' => $transaction->wasteType?->name,
             'waste_category' => $transaction->wasteType?->category,
-            'origin' => $transaction->origin?->name,
-            'destination' => $transaction->destination?->name,
+            'origin' => $originSnapshot['name'] ?? $transaction->origin?->name,
+            'origin_address' => $originSnapshot['address'] ?? $transaction->origin?->address,
+            'origin_company' => $originSnapshot['company_name'] ?? $transaction->origin?->company?->name,
+            'destination' => $destinationSnapshot['name'] ?? $transaction->destination?->name,
+            'destination_address' => $destinationSnapshot['address'] ?? $transaction->destination?->address,
+            'destination_company' => $destinationSnapshot['company_name'] ?? $transaction->destination?->company?->name,
+            'warehouse' => is_array($warehouseSnapshot)
+                ? $warehouseSnapshot['name']
+                : $transaction->warehouse?->name,
             'document_tonnage' => $transaction->document_tonnage,
             'net_weight' => $transaction->currentWeighing?->net_weight,
             'vendor_id' => $transaction->vendor_id,
@@ -316,7 +305,6 @@ class TransportTransactionController extends Controller
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
-            'destination_company_id' => $transaction->destination?->company_id,
             'warehouse_id' => $transaction->warehouse_id,
             'notes' => $transaction->notes,
             'arrived_at' => $transaction->arrived_at?->toISOString(),

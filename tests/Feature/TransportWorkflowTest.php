@@ -11,7 +11,6 @@ use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
-use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -397,7 +396,7 @@ class TransportWorkflowTest extends TestCase
         [$operator, , , $fixtureTransaction] = $this->createWorkflowFixture();
         $owner = $fixtureTransaction->origin->company;
         $owner->update(['name' => 'PT Pindo Deli']);
-        $fixtureTransaction->origin->update(['name' => 'WWT']);
+        $fixtureTransaction->origin->update(['name' => 'WWT', 'warehouse_id' => null]);
         $receiver = $fixtureTransaction->destination->company;
         $powerPlant = Location::create([
             'company_id' => $owner->id,
@@ -435,22 +434,17 @@ class TransportWorkflowTest extends TestCase
         }
     }
 
-    public function test_edit_keeps_legacy_location_ids_valid_after_the_configured_origin_company_changes(): void
+    public function test_edit_keeps_legacy_location_ids_valid_after_master_data_changes(): void
     {
         [$operator, , , $transaction] = $this->createWorkflowFixture();
-        $newOriginCompany = Company::query()->create([
-            'name' => 'PT Indah Kiat Karawang Site Dua',
-            'is_active' => true,
-        ]);
-        TransportCompanySetting::query()->firstOrFail()->update([
-            'origin_company_id' => $newOriginCompany->id,
-        ]);
-
+        $transaction->origin->update(['name' => 'Nama Asal Berubah']);
+        $transaction->origin->company->update(['name' => 'Perusahaan Asal Berubah']);
         $this->actingAs($operator, 'web')
             ->get(route('transactions.edit', $transaction))
             ->assertOk()
             ->assertSee('value="'.$transaction->origin_location_id.'"', false)
-            ->assertSee('value="'.$transaction->destination->company_id.'" selected', false);
+            ->assertDontSee('name="destination_company_id"', false)
+            ->assertDontSee('name="warehouse_id"', false);
 
         $this->put(route('transactions.update', $transaction), [
             'iml_number' => $transaction->iml_number,
@@ -467,6 +461,8 @@ class TransportWorkflowTest extends TestCase
 
         $this->assertSame($transaction->origin_location_id, $transaction->fresh()->origin_location_id);
         $this->assertSame($transaction->destination_location_id, $transaction->fresh()->destination_location_id);
+        $this->assertSame('Lokasi Asal Uji', $transaction->fresh()->document_snapshot['origin']['name']);
+        $this->assertSame('PT Indah Kiat Karawang', $transaction->fresh()->document_snapshot['origin']['company_name']);
     }
 
     public function test_iml_timeline_requires_an_official_eight_digit_number_and_a_generated_pdf(): void
@@ -2261,7 +2257,6 @@ class TransportWorkflowTest extends TestCase
         $supervisor = User::factory()->create(['role' => Role::Supervisor, 'is_active' => true]);
         $vendor = Vendor::create(['name' => 'Vendor Uji', 'is_active' => true]);
         $company = Company::create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $receiverCompany = Company::create(['name' => 'PT Penerima Uji', 'is_active' => true]);
         $vehicle = Vehicle::create([
             'vendor_id' => $vendor->id,
@@ -2288,6 +2283,7 @@ class TransportWorkflowTest extends TestCase
         ]);
         $origin = Location::create([
             'company_id' => $company->id,
+            'warehouse_id' => $warehouse->id,
             'name' => 'Lokasi Asal Uji',
             'address' => 'Alamat Asal Uji',
             'location_type' => 'asal',

@@ -9,7 +9,6 @@ use App\Models\AccessPermission;
 use App\Models\Company;
 use App\Models\Driver;
 use App\Models\Location;
-use App\Models\TransportCompanySetting;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\Vehicle;
@@ -307,7 +306,6 @@ class ApiAuthenticationTest extends TestCase
             'is_active' => true,
         ]);
         $company = Company::create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $company->id]);
         $receiverCompany = Company::create(['name' => 'PT Penerima API', 'is_active' => true]);
         $warehouse = Warehouse::create([
             'company_id' => $company->id,
@@ -323,6 +321,7 @@ class ApiAuthenticationTest extends TestCase
         ]);
         $origin = Location::create([
             'company_id' => $company->id,
+            'warehouse_id' => $warehouse->id,
             'name' => 'WWT API',
             'address' => 'Alamat Asal API',
             'location_type' => 'asal',
@@ -351,14 +350,12 @@ class ApiAuthenticationTest extends TestCase
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $origin->id,
             'destination_location_id' => $destination->id,
-            'destination_company_id' => $receiverCompany->id,
-            'warehouse_id' => $warehouse->id,
             'document_tonnage' => '12.500',
             'notes' => 'Dibuat melalui client mobile',
         ];
 
         $this->withToken($token)
-            ->getJson(route('api.v1.transactions.options', ['destination_company_id' => $receiverCompany->id]))
+            ->getJson(route('api.v1.transactions.options'))
             ->assertOk()
             ->assertJsonPath('data.vendors.0.name', 'Vendor API')
             ->assertJsonPath('data.vehicles.0.plate_number', 'MOB-001')
@@ -379,7 +376,7 @@ class ApiAuthenticationTest extends TestCase
                 'location_type' => 'tujuan',
             ])
             ->assertJsonPath('data.destination_locations.0.id', $destination->id)
-            ->assertJsonPath('data.warehouses.0.name', 'Gudang API');
+            ->assertJsonMissingPath('data.warehouses');
 
         $created = $this->withToken($token)
             ->postJson(route('api.v1.transactions.store'), $payload)
@@ -422,14 +419,14 @@ class ApiAuthenticationTest extends TestCase
         $changedPayload = [
             ...$payload,
             'scheduled_at' => now()->addDays(2)->format('Y-m-d H:i:s'),
-            'warehouse_id' => null,
+            'warehouse_id' => 999999,
             'schedule_change_reason' => 'Penyesuaian jadwal operasional',
         ];
         $this->withToken($token)
             ->putJson(route('api.v1.transactions.update', $transaction), $changedPayload)
             ->assertOk()
             ->assertJsonPath('data.transaction.iml_number', '55000100')
-            ->assertJsonPath('data.transaction.warehouse_id', null);
+            ->assertJsonPath('data.transaction.warehouse_id', $warehouse->id);
 
         $this->withToken($token)
             ->patchJson(route('api.v1.transactions.in-transit', $transaction))
@@ -452,7 +449,7 @@ class ApiAuthenticationTest extends TestCase
         $this->assertSame(TransactionStatus::AwaitingWeighing, $transaction->fresh()->status);
     }
 
-    public function test_mobile_transaction_api_rejects_locations_with_wrong_company_or_role(): void
+    public function test_mobile_transaction_api_uses_location_owners_and_rejects_invalid_roles(): void
     {
         Storage::fake('transport_documents');
         $operator = User::factory()->create([
@@ -473,9 +470,7 @@ class ApiAuthenticationTest extends TestCase
             'is_active' => true,
         ]);
         $owner = Company::create(['name' => 'PT Indah Kiat Karawang', 'is_active' => true]);
-        TransportCompanySetting::query()->firstOrFail()->update(['origin_company_id' => $owner->id]);
         $receiver = Company::create(['name' => 'PT Penerima API', 'is_active' => true]);
-        $otherReceiver = Company::create(['name' => 'PT Penerima API Lain', 'is_active' => true]);
         $wasteType = WasteType::create([
             'name' => 'Limbah Lokasi API',
             'code' => 'LOC',
@@ -486,21 +481,14 @@ class ApiAuthenticationTest extends TestCase
             'company_id' => $owner->id,
             'name' => 'WWT',
             'address' => 'Alamat WWT',
-            'location_type' => 'keduanya',
+            'location_type' => 'asal',
             'is_active' => true,
         ]);
         $validDestination = Location::create([
             'company_id' => $receiver->id,
             'name' => 'Penerima',
             'address' => 'Alamat Penerima',
-            'location_type' => 'keduanya',
-            'is_active' => true,
-        ]);
-        $wrongOwnerOrigin = Location::create([
-            'company_id' => $receiver->id,
-            'name' => 'Asal Salah Perusahaan',
-            'address' => 'Alamat Tidak Valid',
-            'location_type' => 'asal',
+            'location_type' => 'tujuan',
             'is_active' => true,
         ]);
         $wrongRoleOrigin = Location::create([
@@ -510,17 +498,25 @@ class ApiAuthenticationTest extends TestCase
             'location_type' => 'tujuan',
             'is_active' => true,
         ]);
-        $wrongOwnerDestination = Location::create([
-            'company_id' => $owner->id,
-            'name' => 'Tujuan Milik Pindo',
-            'address' => 'Alamat Tidak Valid',
-            'location_type' => 'tujuan',
-            'is_active' => true,
-        ]);
         $wrongRoleDestination = Location::create([
             'company_id' => $receiver->id,
             'name' => 'Asal Saja',
             'address' => 'Alamat Tidak Valid',
+            'location_type' => 'asal',
+            'is_active' => true,
+        ]);
+        Location::create([
+            'company_id' => $owner->id,
+            'name' => 'Lokasi Asal Nonaktif',
+            'address' => 'Alamat Nonaktif',
+            'location_type' => 'asal',
+            'is_active' => false,
+        ]);
+        $inactiveOwner = Company::create(['name' => 'PT Nonaktif', 'is_active' => false]);
+        Location::create([
+            'company_id' => $inactiveOwner->id,
+            'name' => 'Lokasi Perusahaan Nonaktif',
+            'address' => 'Alamat Perusahaan Nonaktif',
             'location_type' => 'asal',
             'is_active' => true,
         ]);
@@ -533,28 +529,25 @@ class ApiAuthenticationTest extends TestCase
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $validOrigin->id,
             'destination_location_id' => $validDestination->id,
-            'destination_company_id' => $receiver->id,
-            'warehouse_id' => null,
         ];
 
         $options = $this->withToken($token)
-            ->getJson(route('api.v1.transactions.options', ['destination_company_id' => $receiver->id]))
+            ->getJson(route('api.v1.transactions.options'))
             ->assertOk();
         $this->assertSame(
-            [$validOrigin->id],
+            [$wrongRoleDestination->id, $validOrigin->id],
             array_column($options->json('data.origin_locations'), 'id'),
         );
         $this->assertSame(
-            [$validDestination->id],
+            [$validDestination->id, $wrongRoleOrigin->id],
             array_column($options->json('data.destination_locations'), 'id'),
         );
+        $this->assertArrayNotHasKey('address', $options->json('data.origin_locations.0'));
+        $this->assertArrayNotHasKey('address', $options->json('data.destination_locations.0'));
 
         foreach ([
-            [['origin_location_id' => $wrongOwnerOrigin->id], 'origin_location_id'],
             [['origin_location_id' => $wrongRoleOrigin->id], 'origin_location_id'],
-            [['destination_location_id' => $wrongOwnerDestination->id], 'destination_location_id'],
             [['destination_location_id' => $wrongRoleDestination->id], 'destination_location_id'],
-            [['destination_company_id' => $otherReceiver->id], 'destination_location_id'],
         ] as [$changes, $field]) {
             $this->withToken($token)
                 ->postJson(route('api.v1.transactions.store'), [...$payload, ...$changes])
@@ -562,15 +555,12 @@ class ApiAuthenticationTest extends TestCase
                 ->assertJsonValidationErrors($field);
         }
 
-        $withoutDestinationCompany = $payload;
-        unset($withoutDestinationCompany['destination_company_id']);
         $this->withToken($token)
             ->postJson(route('api.v1.transactions.store'), [
-                ...$withoutDestinationCompany,
+                ...$payload,
                 'iml_number' => '55000104',
             ])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('destination_company_id');
+            ->assertCreated();
 
         $this->withToken($token)
             ->postJson(route('api.v1.transactions.store'), [
@@ -608,12 +598,16 @@ class ApiAuthenticationTest extends TestCase
             'category' => 'Non-B3',
             'is_active' => true,
         ]);
+        $originCompany = Company::create(['name' => 'PT Asal Dokumen API', 'is_active' => true]);
+        $destinationCompany = Company::create(['name' => 'PT Tujuan Dokumen API', 'is_active' => true]);
         $origin = Location::create([
+            'company_id' => $originCompany->id,
             'name' => 'Asal Dokumen API',
             'location_type' => 'asal',
             'is_active' => true,
         ]);
         $destination = Location::create([
+            'company_id' => $destinationCompany->id,
             'name' => 'Tujuan Dokumen API',
             'location_type' => 'tujuan',
             'is_active' => true,

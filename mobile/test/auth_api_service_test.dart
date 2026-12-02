@@ -160,7 +160,7 @@ void main() {
     );
 
     test(
-      'fetches transaction locations for the selected destination company',
+      'fetches origin and destination locations together from transaction options',
       () async {
         http.Request? capturedRequest;
         final api = AuthApiService(
@@ -187,15 +187,10 @@ void main() {
           }),
         );
 
-        final options = await api.fetchTransactionOptions(
-          'token-uji',
-          destinationCompanyId: '3',
-        );
+        final options = await api.fetchTransactionOptions('token-uji');
 
         expect(capturedRequest?.url.path, '/api/v1/transactions/options');
-        expect(capturedRequest?.url.queryParameters, {
-          'destination_company_id': '3',
-        });
+        expect(capturedRequest?.url.queryParameters, isEmpty);
         expect(options['destination_locations'].single['company_id'], 3);
         api.close();
       },

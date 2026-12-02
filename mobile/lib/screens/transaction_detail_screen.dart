@@ -641,8 +641,20 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                       value: transaction['waste_type'],
                     ),
                     _DetailRow(
+                      label: 'Perusahaan asal',
+                      value: transaction['origin_company'],
+                    ),
+                    _DetailRow(
                       label: 'Lokasi asal',
                       value: transaction['origin'],
+                    ),
+                    _DetailRow(
+                      label: 'Gudang',
+                      value: transaction['warehouse'] ?? 'Tanpa gudang',
+                    ),
+                    _DetailRow(
+                      label: 'Perusahaan tujuan',
+                      value: transaction['destination_company'],
                     ),
                     _DetailRow(
                       label: 'Lokasi tujuan',

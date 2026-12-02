@@ -382,50 +382,75 @@ const initializeVendorScopedOptions = (form) => {
     });
 };
 
-const initializeDestinationLocationOptions = (form) => {
-    const companySelect = form.querySelector('[data-destination-company-select]');
-    const locationSelect = form.querySelector('[data-location-select="destination"]');
-    const filter = form.querySelector('[data-location-filter="destination"]');
-    const optionsContainer = form.querySelector('[data-location-options="destination"]');
+const initializeLocationWarehouseOptions = (container) => {
+    container.querySelectorAll('[data-location-warehouse-field]').forEach((field) => {
+        const form = field.closest('form');
+        const companySelect = form?.querySelector('[data-location-company-select]');
+        const roleSelect = form?.querySelector('[data-location-role-select]');
+        const warehouseSelect = field.querySelector('[data-location-warehouse-select]');
+        const emptyMessage = field.querySelector('[data-location-warehouse-empty]');
 
-    if (!(companySelect instanceof HTMLSelectElement)
-        || !(locationSelect instanceof HTMLSelectElement)
-        || !(filter instanceof HTMLInputElement)
-        || !(optionsContainer instanceof HTMLElement)) {
+        if (!(companySelect instanceof HTMLSelectElement)
+            || !(roleSelect instanceof HTMLSelectElement)
+            || !(warehouseSelect instanceof HTMLSelectElement)) {
+            return;
+        }
+
+        const updateOptions = () => {
+            const isOrigin = roleSelect.value === 'asal' || roleSelect.value === 'keduanya';
+            field.hidden = !isOrigin;
+            warehouseSelect.disabled = !isOrigin;
+            let availableCount = 0;
+
+            [...warehouseSelect.options].forEach((option) => {
+                if (option.value === '') {
+                    option.hidden = false;
+                    option.disabled = !isOrigin;
+                    return;
+                }
+
+                const matchesCompany = option.dataset.companyId === companySelect.value;
+                option.hidden = !matchesCompany;
+                option.disabled = !matchesCompany;
+                if (matchesCompany) {
+                    availableCount += 1;
+                }
+            });
+
+            if (warehouseSelect.selectedOptions.item(0)?.disabled) {
+                warehouseSelect.value = '';
+            }
+
+            if (emptyMessage instanceof HTMLElement) {
+                emptyMessage.hidden = !isOrigin || availableCount > 0;
+            }
+        };
+
+        companySelect.addEventListener('change', updateOptions);
+        roleSelect.addEventListener('change', updateOptions);
+        updateOptions();
+    });
+};
+
+const initializeOriginWarehouseInfo = (form) => {
+    const originSelect = form.querySelector('[data-location-select="origin"]');
+    const warehouseInfo = form.querySelector('[data-origin-warehouse-info]');
+
+    if (!(originSelect instanceof HTMLSelectElement) || !(warehouseInfo instanceof HTMLElement)) {
         return;
     }
 
-    const clearOptions = () => {
-        optionsContainer.replaceChildren();
-        filter.setAttribute('aria-expanded', 'false');
+    const updateWarehouseInfo = () => {
+        const selected = originSelect.selectedOptions.item(0);
+        warehouseInfo.textContent = !selected?.value
+            ? ''
+            : selected.dataset.locationWarehouse
+                ? `Gudang terkait: ${selected.dataset.locationWarehouse}.`
+                : 'Lokasi ini tidak terhubung ke gudang; pemuatan langsung dari lokasi.';
     };
 
-    const applyCompanyFilter = () => {
-        [...locationSelect.options].forEach((option) => {
-            if (option.value === '') {
-                option.hidden = false;
-                option.disabled = false;
-                return;
-            }
-
-            const matchesCompany = companySelect.value !== ''
-                && option.dataset.locationCompanyId === companySelect.value;
-            option.hidden = !matchesCompany;
-            option.disabled = !matchesCompany;
-        });
-
-        if (locationSelect.selectedOptions.item(0)?.disabled) {
-            locationSelect.value = '';
-        }
-
-        locationSelect.disabled = companySelect.value === '';
-        filter.disabled = companySelect.value === '';
-        filter.value = '';
-        clearOptions();
-    };
-
-    companySelect.addEventListener('change', applyCompanyFilter);
-    applyCompanyFilter();
+    originSelect.addEventListener('change', updateWarehouseInfo);
+    updateWarehouseInfo();
 };
 
 const transactionForm = document.querySelector('[data-transaction-form]');
@@ -433,7 +458,7 @@ const transactionForm = document.querySelector('[data-transaction-form]');
 if (transactionForm instanceof HTMLFormElement) {
     initializeImlNumberField(transactionForm);
     initializeVendorScopedOptions(transactionForm);
-    initializeDestinationLocationOptions(transactionForm);
+    initializeOriginWarehouseInfo(transactionForm);
     const locationFilters = [...transactionForm.querySelectorAll('[data-location-filter]')];
 
     locationFilters.forEach((filter) => {
@@ -482,9 +507,7 @@ if (transactionForm instanceof HTMLFormElement) {
                     option.dataset.locationCompany,
                     option.dataset.locationName || option.textContent.trim(),
                 ].filter(Boolean).join(' · ');
-                const address = document.createElement('small');
-                address.textContent = option.dataset.locationAddress || 'Alamat belum tersedia';
-                button.append(name, address);
+                button.append(name);
                 button.addEventListener('click', () => {
                     locationSelect.value = option.value;
                     locationSelect.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1282,6 +1305,8 @@ const pageFormContent = pageFormDialog?.querySelector('[data-internal-form-conte
 const pageFormTitle = pageFormDialog?.querySelector('[data-internal-form-modal-title]');
 
 const initializeInternalModalForm = (container) => {
+    initializeLocationWarehouseOptions(container);
+
     container.querySelectorAll('form').forEach((form) => {
         if (form instanceof HTMLFormElement) {
             form.dataset.asyncInternalAction = '1';
@@ -1356,7 +1381,7 @@ const initializeInternalModalForm = (container) => {
     if (transactionForm instanceof HTMLFormElement) {
         initializeImlNumberField(transactionForm);
         initializeVendorScopedOptions(transactionForm);
-        initializeDestinationLocationOptions(transactionForm);
+        initializeOriginWarehouseInfo(transactionForm);
 
         transactionForm.querySelectorAll('[data-location-filter]').forEach((filter) => {
             if (!(filter instanceof HTMLInputElement)) {
@@ -1375,6 +1400,8 @@ const initializeInternalModalForm = (container) => {
                 optionsContainer.replaceChildren();
                 filter.setAttribute('aria-expanded', 'false');
             };
+
+            initializeLocationWarehouseOptions(document);
 
             const renderOptions = () => {
                 const query = filter.value.trim().toLocaleLowerCase();
