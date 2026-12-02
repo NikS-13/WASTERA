@@ -763,16 +763,28 @@ class TransportWorkflowTest extends TestCase
         }
     }
 
-    public function test_transport_form_keeps_vehicle_choices_visible_until_vendor_is_selected(): void
+    public function test_transport_form_searches_master_data_choices_and_scopes_vehicle_options_to_vendor(): void
     {
         [$operator, , , $transaction] = $this->createWorkflowFixture();
 
         $this->actingAs($operator, 'web')
             ->get(route('transactions.create'))
             ->assertOk()
-            ->assertSee('id="vehicle-id"', false)
-            ->assertSee('value="'.$transaction->vehicle_id.'" data-vendor="'.$transaction->vendor_id.'"', false)
-            ->assertSee('Pilih kendaraan dari vendor yang sama');
+            ->assertSee('data-searchable-select-input="vendor"', false)
+            ->assertSee('data-searchable-select-input="vehicle"', false)
+            ->assertSee('data-searchable-select-input="driver"', false)
+            ->assertSee('data-searchable-select-input="waste-type"', false)
+            ->assertSee('data-searchable-select-options="vendor"', false)
+            ->assertSee('data-searchable-select-options="vehicle"', false)
+            ->assertSee('data-searchable-select-options="driver"', false)
+            ->assertSee('data-searchable-select-options="waste-type"', false)
+            ->assertSee('data-search-text="Kendaraan TEST-001"', false)
+            ->assertSee('data-search-text="Sopir Uji"', false)
+            ->assertSee('data-search-text="Jenis Uji B3"', false)
+            ->assertSee('data-vendor-scoped', false)
+            ->assertSee('data-vendor="'.$transaction->vendor_id.'"', false)
+            ->assertSee('name="vehicle_id"', false)
+            ->assertSee('name="driver_id"', false);
     }
 
     public function test_schedule_forms_hide_document_tonnage_and_edit_preserves_existing_value(): void
