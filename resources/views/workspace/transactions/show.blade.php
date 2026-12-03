@@ -42,10 +42,10 @@
             <div><dt>Nomor IML</dt><dd>{{ $transaction->iml_number ?: 'Belum dicatat' }}</dd></div>
             <div><dt>Kedatangan kendaraan</dt><dd>{{ $transaction->arrived_at ? $transaction->arrived_at->timezone('Asia/Jakarta')->format('d M Y, H:i') : 'Belum dicatat' }}@if ($transaction->arrived_at)<br><small>Dicatat oleh {{ $transaction->arrivalRecorder?->name ?? 'pengguna yang tidak lagi tersedia' }} · @if ($transaction->arrival_delay_minutes > 0) terlambat {{ intdiv($transaction->arrival_delay_minutes, 60) }} jam {{ $transaction->arrival_delay_minutes % 60 }} menit @else tepat waktu atau lebih awal @endif</small>@endif</dd></div>
             <div><dt>Tonase dokumen</dt><dd>{{ $transaction->document_tonnage !== null ? number_format((float) $transaction->document_tonnage, 3, ',', '.') : 'Belum dicatat' }}</dd></div>
-            <div><dt>Perusahaan asal</dt><dd>{{ $originSnapshot['company_name'] ?? $transaction->origin->company?->name ?? '—' }}</dd></div>
-            <div><dt>Alamat/tempat asal</dt><dd>{{ ($originSnapshot['name'] ?? null) ?: ($originSnapshot['address'] ?? $transaction->origin->address) }}</dd></div>
-            <div><dt>Gudang</dt><dd>{{ $warehouseSnapshot['name'] ?? 'Tanpa gudang' }}{{ ($warehouseSnapshot['address'] ?? null) ? ' · '.$warehouseSnapshot['address'] : '' }}</dd></div>
-            <div><dt>Perusahaan tujuan</dt><dd>{{ $destinationSnapshot['company_name'] ?? $transaction->destination->company?->name ?? '—' }}</dd></div>
+            <div><dt>Lokasi Asal</dt><dd>{{ $originSnapshot['company_name'] ?? $transaction->origin->company?->name ?? '—' }}</dd></div>
+            <div><dt>Alamat Lengkap</dt><dd>{{ $originSnapshot['address'] ?? $transaction->origin->address ?? '—' }}</dd></div>
+            <div><dt>Gudang</dt><dd>{{ $warehouseSnapshot['name'] ?? 'Tanpa gudang' }}</dd></div>
+            <div><dt>Lokasi Tujuan</dt><dd>{{ $destinationSnapshot['company_name'] ?? $transaction->destination->company?->name ?? '—' }}</dd></div>
             <div><dt>Alamat tujuan</dt><dd>{{ $destinationSnapshot['address'] ?? $transaction->destination->address }}</dd></div>
             <div><dt>Dibuat oleh</dt><dd>{{ $transaction->creator->name }}</dd></div>
             <div><dt>Catatan</dt><dd>{{ $transaction->notes ?: '—' }}</dd></div>

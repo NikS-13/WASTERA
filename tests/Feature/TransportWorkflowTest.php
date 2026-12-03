@@ -339,14 +339,19 @@ class TransportWorkflowTest extends TestCase
             ]))
                 ->assertOk()
                 ->assertSee('DOKUMEN VALID')
-                ->assertSee($created->transaction_number);
+                ->assertSee($created->transaction_number)
+                ->assertSee('Lokasi Asal')
+                ->assertSee('Alamat Lengkap')
+                ->assertSee('Lokasi Tujuan')
+                ->assertDontSee('Perusahaan asal')
+                ->assertDontSee('Perusahaan tujuan');
         }
     }
 
     public function test_schedule_snapshots_master_data_for_documents_and_keeps_it_unchanged_after_master_edits(): void
     {
         Storage::fake('transport_documents');
-        [, , , $transaction] = $this->createWorkflowFixture();
+        [$operator, , , $transaction] = $this->createWorkflowFixture();
         $transaction = $transaction->fresh([
             'vehicle',
             'driver',
@@ -392,9 +397,51 @@ class TransportWorkflowTest extends TestCase
         $this->assertStringContainsString('TEST-001', $renderedDocument);
         $this->assertStringContainsString('Gudang Uji', $renderedDocument);
         $this->assertStringContainsString('Alamat Tujuan Uji', $renderedDocument);
+        $this->assertStringContainsString('<th>Lokasi Asal</th><td>PT Indah Kiat Karawang</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Alamat Lengkap</th><td>Alamat Asal Uji</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Lokasi Tujuan</th><td>PT Penerima Uji</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Gudang</th><td>Gudang Uji</td>', $renderedDocument);
+        $this->assertStringNotContainsString('Perusahaan asal', $renderedDocument);
+        $this->assertStringNotContainsString('Perusahaan tujuan', $renderedDocument);
+        $this->assertStringNotContainsString('Tempat asal', $renderedDocument);
         $this->assertStringNotContainsString('Lokasi Asal Uji', $renderedDocument);
         $this->assertStringNotContainsString('Lokasi Tujuan Uji', $renderedDocument);
         $this->assertStringNotContainsString('Sopir Baru', $renderedDocument);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.show', $transaction->fresh()))
+            ->assertOk()
+            ->assertSee('Lokasi Asal')
+            ->assertSee('Alamat Lengkap')
+            ->assertSee('Lokasi Tujuan')
+            ->assertDontSee('Perusahaan asal')
+            ->assertDontSee('Perusahaan tujuan')
+            ->assertDontSee('Alamat/tempat asal');
+    }
+
+    public function test_legacy_generated_transport_pdfs_refresh_their_presentation_without_changing_snapshots(): void
+    {
+        Storage::fake('transport_documents');
+        [, , , $transaction] = $this->createWorkflowFixture();
+        $documents = app(GeneratedTransportDocumentService::class);
+        $disk = Storage::disk('transport_documents');
+        $metadataPath = 'generated/'.$transaction->id.'/iml.metadata.json';
+
+        $this->assertTrue($documents->regenerate($transaction, 'iml'));
+        $metadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
+        $snapshot = $transaction->document_snapshot;
+        unset($metadata['presentation_version']);
+        $disk->put($metadataPath, json_encode($metadata, JSON_THROW_ON_ERROR));
+
+        $transaction->origin->company->update(['name' => 'PT Perusahaan Terbaru']);
+        $documents->contents($transaction->fresh(), 'iml');
+
+        $refreshedMetadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
+        $resolvedSnapshot = app(TransportSnapshotService::class)->resolve($transaction->fresh());
+
+        $this->assertSame(1, $refreshedMetadata['presentation_version']);
+        $this->assertSame($snapshot, $transaction->fresh()->document_snapshot);
+        $this->assertSame('PT Indah Kiat Karawang', $resolvedSnapshot['origin']['company_name']);
     }
 
     public function test_web_schedule_supports_direct_loading_from_wwt_and_power_plant_without_a_warehouse(): void
@@ -1748,6 +1795,27 @@ class TransportWorkflowTest extends TestCase
         ])->render();
         $this->assertStringContainsString('Belum diverifikasi Supervisor', $renderedDocument);
         $this->assertStringContainsString('400,000', $renderedDocument);
+        $this->assertStringContainsString('<th>Lokasi Asal</th><td>PT Indah Kiat Karawang</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Alamat Lengkap</th><td>Alamat Asal Uji</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Lokasi Tujuan</th><td>PT Penerima Uji</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Gudang</th><td>Gudang Uji</td>', $renderedDocument);
+        $this->assertStringNotContainsString('Perusahaan asal', $renderedDocument);
+        $this->assertStringNotContainsString('Perusahaan tujuan', $renderedDocument);
+        $this->assertStringNotContainsString('Tempat asal', $renderedDocument);
+
+        $weighingDocuments = app(WeighingResultDocumentService::class);
+        $artifact = $weighingDocuments->persistSnapshot($transaction, $record, 'gross');
+        $metadataPath = $artifact['path'].'.metadata.json';
+        $disk = Storage::disk('transport_documents');
+        $metadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
+        unset($metadata['presentation_version']);
+        $disk->put($metadataPath, json_encode($metadata, JSON_THROW_ON_ERROR));
+
+        $refreshedPdf = $weighingDocuments->render($transaction, $record, 'gross');
+        $refreshedMetadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertStringStartsWith('%PDF', $refreshedPdf);
+        $this->assertSame(1, $refreshedMetadata['presentation_version']);
 
         $unauthorizedUser = User::factory()->create([
             'role' => Role::Operational,

@@ -41,11 +41,11 @@
                 <tr><th>Nomor HP sopir</th><td>{{ $documentSnapshot['driver']['phone'] }}</td></tr>
             @endif
             <tr><th>Nama Barang</th><td>{{ $documentSnapshot['waste_type']['name'] ?: '—' }}{{ $documentSnapshot['waste_type']['category'] ? ' · '.$documentSnapshot['waste_type']['category'] : '' }}</td></tr>
-            <tr><th>Perusahaan asal</th><td>{{ $origin['company_name'] ?: '—' }}</td></tr>
-            <tr><th>Tempat asal</th><td>{{ $origin['name'] ?: ($origin['address'] ?: '—') }}{{ $origin['name'] && $origin['address'] ? ' · '.$origin['address'] : '' }}</td></tr>
-            <tr><th>Perusahaan tujuan</th><td>{{ $destination['company_name'] ?: '—' }}</td></tr>
+            <tr><th>Lokasi Asal</th><td>{{ $origin['company_name'] ?: '—' }}</td></tr>
+            <tr><th>Alamat Lengkap</th><td>{{ $origin['address'] ?: '—' }}</td></tr>
+            <tr><th>Lokasi Tujuan</th><td>{{ $destination['company_name'] ?: '—' }}</td></tr>
             <tr><th>Alamat tujuan</th><td>{{ $destination['address'] ?: '—' }}</td></tr>
-            <tr><th>Gudang</th><td>{{ $warehouse['name'] ?? '—' }}{{ ($warehouse['address'] ?? null) ? ' · '.$warehouse['address'] : '' }}{{ ($warehouse['company_name'] ?? null) ? ' · '.$warehouse['company_name'] : '' }}</td></tr>
+            <tr><th>Gudang</th><td>{{ $warehouse['name'] ?? '—' }}</td></tr>
             <tr><th>Status saat dokumen dibuat</th><td>{{ $transaction->status->label() }}</td></tr>
         </tbody>
     </table>

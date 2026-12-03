@@ -30,14 +30,14 @@
                         <dd>{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i') }} WIB</dd>
                         <dt>Nama Barang</dt>
                         <dd>{{ $documentSnapshot['waste_type']['name'] ?: '—' }} · {{ $documentSnapshot['waste_type']['category'] }}</dd>
-                        <dt>Perusahaan asal</dt>
+                        <dt>Lokasi Asal</dt>
                         <dd>{{ $documentSnapshot['origin']['company_name'] ?: '—' }}</dd>
-                        <dt>Asal pengangkutan</dt>
-                        <dd>{{ $documentSnapshot['origin']['name'] ?: ($documentSnapshot['origin']['address'] ?: 'Alamat belum tersedia') }}{{ $documentSnapshot['origin']['name'] && $documentSnapshot['origin']['address'] ? ' · '.$documentSnapshot['origin']['address'] : '' }}</dd>
-                        <dt>Perusahaan tujuan</dt>
+                        <dt>Alamat Lengkap</dt>
+                        <dd>{{ $documentSnapshot['origin']['address'] ?: 'Alamat belum tersedia' }}</dd>
+                        <dt>Lokasi Tujuan</dt>
                         <dd>{{ $documentSnapshot['destination']['company_name'] ?: '—' }}</dd>
-                        <dt>Tujuan pengangkutan</dt>
-                        <dd>{{ $documentSnapshot['destination']['name'] && $documentSnapshot['destination']['name'] !== $documentSnapshot['destination']['company_name'] ? $documentSnapshot['destination']['name'].' · ' : '' }}{{ $documentSnapshot['destination']['address'] ?: 'Alamat belum tersedia' }}</dd>
+                        <dt>Alamat tujuan</dt>
+                        <dd>{{ $documentSnapshot['destination']['address'] ?: 'Alamat belum tersedia' }}</dd>
                         <dt>Jenis kendaraan</dt>
                         <dd>{{ $documentSnapshot['vehicle']['vehicle_type'] ?: '—' }}</dd>
                         <dt>Nomor polisi</dt>

@@ -15,6 +15,8 @@ use RuntimeException;
 
 class WeighingResultDocumentService
 {
+    private const PRESENTATION_VERSION = 1;
+
     private const RELATIONS = [
         'vendor',
         'vehicle',
@@ -56,6 +58,7 @@ class WeighingResultDocumentService
 
             if (is_array($metadata)
                 && ($metadata['fingerprint'] ?? null) === $fingerprint
+                && ($metadata['presentation_version'] ?? null) === self::PRESENTATION_VERSION
                 && is_string($metadata['pdf_sha256'] ?? null)
                 && hash_equals($metadata['pdf_sha256'], hash('sha256', $existingPdf))) {
                 return [
@@ -86,6 +89,7 @@ class WeighingResultDocumentService
         $pdfHash = hash('sha256', $pdf);
         $metadata = json_encode([
             'schema_version' => 1,
+            'presentation_version' => self::PRESENTATION_VERSION,
             'transaction_id' => (string) $context['transaction']->getKey(),
             'weighing_record_id' => (string) $context['record']->getKey(),
             'snapshot' => $context['snapshot'],
@@ -167,6 +171,7 @@ class WeighingResultDocumentService
             || ($metadata['transaction_id'] ?? null) !== (string) $transaction->getKey()
             || ($metadata['weighing_record_id'] ?? null) !== (string) $record->getKey()
             || ($metadata['snapshot'] ?? null) !== $snapshot
+            || ($metadata['presentation_version'] ?? null) !== self::PRESENTATION_VERSION
             || ! is_string($metadata['pdf_sha256'] ?? null)
             || ! hash_equals($metadata['pdf_sha256'], hash('sha256', $pdf))) {
             return null;

@@ -17,6 +17,8 @@ class GeneratedTransportDocumentService
 {
     private const DOCUMENT_TYPES = ['iml', 'surat-jalan'];
 
+    private const PRESENTATION_VERSION = 1;
+
     private const DOCUMENT_RELATIONS = [
         'vendor',
         'vehicle',
@@ -136,7 +138,8 @@ class GeneratedTransportDocumentService
     {
         $this->assertDocumentType($documentType);
 
-        if (! $this->exists($transaction, $documentType)) {
+        if (! $this->exists($transaction, $documentType)
+            || ! $this->hasCurrentPresentationVersion($transaction, $documentType)) {
             if (! $this->regenerate($transaction, $documentType)) {
                 abort(503, 'Dokumen PDF belum tersedia. Silakan coba pembuatan ulang.');
             }
@@ -149,6 +152,24 @@ class GeneratedTransportDocumentService
 
             abort(503, 'Dokumen PDF belum dapat dibaca. Silakan coba pembuatan ulang.');
         }
+    }
+
+    private function hasCurrentPresentationVersion(TransportTransaction $transaction, string $documentType): bool
+    {
+        try {
+            $metadata = json_decode(
+                Storage::disk('transport_documents')->get($this->metadataPath($transaction, $documentType)),
+                true,
+                flags: JSON_THROW_ON_ERROR,
+            );
+        } catch (FilesystemException|JsonException|RuntimeException $exception) {
+            $this->logFailure($transaction, $documentType, $exception);
+
+            return false;
+        }
+
+        return is_array($metadata)
+            && ($metadata['presentation_version'] ?? null) === self::PRESENTATION_VERSION;
     }
 
     private function generate(TransportTransaction $transaction, string $documentType): void
@@ -180,6 +201,7 @@ class GeneratedTransportDocumentService
 
         $metadata = json_encode([
             'schema_version' => 1,
+            'presentation_version' => self::PRESENTATION_VERSION,
             'transaction_id' => (string) $transaction->getKey(),
             'document_type' => $documentType,
             'qr_token' => $snapshot->qr_token,
