@@ -364,26 +364,45 @@ const initializeVendorScopedOptions = (form) => {
 
             const name = select.dataset.searchableSelectValue;
             const searchInput = form.querySelector(`[data-searchable-select-input="${name}"]`);
-            const emptyMessage = form.querySelector(`[data-searchable-select-empty="${name}"]`);
+            const optionsContainer = form.querySelector(`[data-searchable-select-options="${name}"]`);
 
             if (!(searchInput instanceof HTMLInputElement)
-                || !(emptyMessage instanceof HTMLElement)) {
+                || !(optionsContainer instanceof HTMLElement)) {
                 return null;
             }
 
-            return { name, select, searchInput, emptyMessage };
+            return { name, select, searchInput, optionsContainer };
         })
         .filter((control) => control !== null);
     const controlsByName = new Map(controls.map((control) => [control.name, control]));
 
-    const updateOptions = (control) => {
-        const { name, select, searchInput, emptyMessage } = control;
-        const isVendorScoped = name === 'vehicle' || name === 'driver';
-        const query = searchInput.value.trim().toLocaleLowerCase();
-        const currentVendorId = vendorSelect.value;
-        let visibleOptionCount = 0;
+    const closeOptions = (control) => {
+        control.optionsContainer.replaceChildren();
+        control.searchInput.setAttribute('aria-expanded', 'false');
+    };
 
-        select.disabled = isVendorScoped && currentVendorId === '';
+    const matchesOption = (control, option, query, includeSelectedArchivedVendor = false) => {
+        const { name } = control;
+        const isVendorScoped = name === 'vehicle' || name === 'driver';
+        const currentVendorId = vendorSelect.value;
+        const isVendorMatch = !isVendorScoped
+            || (currentVendorId !== '' && option.dataset.vendor === currentVendorId);
+        const isActiveVendor = name !== 'vendor'
+            || option.dataset.active !== '0'
+            || (includeSelectedArchivedVendor && option.selected);
+        const isSearchMatch = (option.dataset.searchText || option.textContent)
+            .toLocaleLowerCase()
+            .includes(query);
+
+        return isVendorMatch && isActiveVendor && isSearchMatch;
+    };
+
+    const updateSelectOptions = (control) => {
+        const { name, select, searchInput } = control;
+        const query = searchInput.value.trim().toLocaleLowerCase();
+        const isVendorScoped = name === 'vehicle' || name === 'driver';
+
+        select.disabled = isVendorScoped && vendorSelect.value === '';
 
         [...select.options].forEach((option) => {
             if (option.value === '') {
@@ -393,22 +412,9 @@ const initializeVendorScopedOptions = (form) => {
                 return;
             }
 
-            const isVendorMatch = !isVendorScoped
-                || (currentVendorId !== '' && option.dataset.vendor === currentVendorId);
-            const isActiveVendor = name !== 'vendor'
-                || option.dataset.active !== '0'
-                || option.selected;
-            const isSearchMatch = (option.dataset.searchText || option.textContent)
-                .toLocaleLowerCase()
-                .includes(query);
-            const isVisible = isVendorMatch && isActiveVendor && isSearchMatch;
-
+            const isVisible = matchesOption(control, option, query, true);
             option.hidden = !isVisible;
             option.disabled = !isVisible;
-
-            if (isVisible) {
-                visibleOptionCount += 1;
-            }
         });
 
         const selectedOption = select.selectedOptions.item(0);
@@ -417,19 +423,110 @@ const initializeVendorScopedOptions = (form) => {
             select.value = '';
             select.dispatchEvent(new Event('change', { bubbles: true }));
         }
+    };
 
-        emptyMessage.hidden = visibleOptionCount > 0;
-        emptyMessage.textContent = isVendorScoped && currentVendorId === ''
-            ? 'Pilih vendor terlebih dahulu.'
-            : 'Data tidak ditemukan';
+    const renderOptions = (control) => {
+        const { name, select, searchInput, optionsContainer } = control;
+        const query = searchInput.value.trim().toLocaleLowerCase();
+        const isVendorScoped = name === 'vehicle' || name === 'driver';
+        const options = [...select.options]
+            .filter((option) => option.value !== '')
+            .filter((option) => matchesOption(control, option, query));
+
+        optionsContainer.replaceChildren();
+
+        if (isVendorScoped && vendorSelect.value === '') {
+            optionsContainer.append(createSearchableSelectMessage('Pilih vendor terlebih dahulu.'));
+        } else if (options.length === 0) {
+            optionsContainer.append(createSearchableSelectMessage('Data tidak ditemukan'));
+        } else {
+            options.forEach((option) => {
+                const button = document.createElement('button');
+                button.className = 'transaction-location-option';
+                button.type = 'button';
+                button.setAttribute('role', 'option');
+                button.setAttribute('aria-selected', String(select.value === option.value));
+                button.textContent = option.textContent.trim();
+                button.addEventListener('click', () => {
+                    select.value = option.value;
+                    select.dispatchEvent(new Event('change', { bubbles: true }));
+                });
+                optionsContainer.append(button);
+            });
+        }
+
+        searchInput.setAttribute('aria-expanded', 'true');
+    };
+
+    const updateSelection = (control) => {
+        const selectedOption = control.select.selectedOptions.item(0);
+        control.searchInput.value = selectedOption?.value
+            ? (selectedOption.dataset.searchText || selectedOption.textContent).trim()
+            : '';
+        closeOptions(control);
     };
 
     controls.forEach((control) => {
         control.searchInput.addEventListener('input', () => {
-            updateOptions(control);
+            const query = control.searchInput.value;
+
+            updateSelectOptions(control);
+
+            if (control.searchInput.value !== query) {
+                control.searchInput.value = query;
+                updateSelectOptions(control);
+            }
+
+            renderOptions(control);
+        });
+        control.searchInput.addEventListener('focus', () => {
+            renderOptions(control);
+        });
+        control.searchInput.addEventListener('keydown', (event) => {
+            const resultOptions = [...control.optionsContainer.querySelectorAll('[role="option"]:not([aria-disabled="true"])')];
+
+            if (event.key === 'ArrowDown' && resultOptions.length > 0) {
+                event.preventDefault();
+                resultOptions[0].focus();
+            } else if (event.key === 'ArrowUp' && resultOptions.length > 0) {
+                event.preventDefault();
+                resultOptions[resultOptions.length - 1].focus();
+            } else if (event.key === 'Enter' && resultOptions.length > 0) {
+                event.preventDefault();
+                resultOptions[0].click();
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeOptions(control);
+            }
         });
         control.select.addEventListener('change', () => {
-            updateOptions(control);
+            updateSelection(control);
+            updateSelectOptions(control);
+        });
+        control.optionsContainer.addEventListener('keydown', (event) => {
+            const resultOptions = [...control.optionsContainer.querySelectorAll('[role="option"]:not([aria-disabled="true"])')];
+            const activeIndex = resultOptions.indexOf(document.activeElement);
+
+            if (event.key === 'ArrowDown' && activeIndex < resultOptions.length - 1) {
+                event.preventDefault();
+                resultOptions[activeIndex + 1].focus();
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                if (activeIndex > 0) {
+                    resultOptions[activeIndex - 1].focus();
+                } else {
+                    control.searchInput.focus();
+                }
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeOptions(control);
+                control.searchInput.focus();
+            }
+        });
+        document.addEventListener('click', (event) => {
+            if (!control.searchInput.parentElement?.contains(event.target)) {
+                closeOptions(control);
+            }
         });
     });
 
@@ -448,6 +545,7 @@ const initializeVendorScopedOptions = (form) => {
                 }
 
                 control.searchInput.value = '';
+                closeOptions(control);
 
                 if (control.select.value !== '') {
                     control.select.value = '';
@@ -456,10 +554,23 @@ const initializeVendorScopedOptions = (form) => {
             });
         }
 
-        controls.forEach(updateOptions);
+        controls.forEach(updateSelectOptions);
     });
 
-    controls.forEach(updateOptions);
+    controls.forEach((control) => {
+        updateSelection(control);
+        updateSelectOptions(control);
+    });
+};
+
+const createSearchableSelectMessage = (message) => {
+    const item = document.createElement('div');
+    item.className = 'transaction-location-empty';
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-disabled', 'true');
+    item.textContent = message;
+
+    return item;
 };
 
 const initializeLocationWarehouseOptions = (container) => {

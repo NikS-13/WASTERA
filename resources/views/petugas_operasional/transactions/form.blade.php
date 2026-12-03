@@ -49,53 +49,61 @@
                 <div class="internal-field"><label for="scheduled-at">Jadwal pengangkutan (WIB)</label><input id="scheduled-at" name="scheduled_at" type="datetime-local" min="{{ today('Asia/Jakarta')->format('Y-m-d') }}T00:00" value="{{ old('scheduled_at', $transaction->scheduled_at?->timezone('Asia/Jakarta')->format('Y-m-d\TH:i')) }}" required><small class="internal-field-help">Pilih tanggal hari ini atau setelahnya. Waktu menggunakan zona Asia/Jakarta.</small>@error('scheduled_at')<small class="internal-field-error">{{ $message }}</small>@enderror</div>
                 <div class="internal-field">
                     <label for="vendor-id-search">Vendor pengangkutan</label>
-                    <input id="vendor-id-search" type="search" placeholder="Cari vendor terdaftar" autocomplete="off" spellcheck="false" data-searchable-select-input="vendor">
+                    <div class="transaction-location-autocomplete">
+                        <input id="vendor-id-search" type="search" placeholder="Cari vendor terdaftar" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="vendor-id-options" data-searchable-select-input="vendor">
+                        <div id="vendor-id-options" class="transaction-location-options" data-searchable-select-options="vendor" role="listbox" aria-label="Hasil pencarian vendor"></div>
+                    </div>
                     <select id="vendor-id" name="vendor_id" data-searchable-select-value="vendor" aria-label="Pilih vendor pengangkutan" required>
                         <option value="" disabled selected>Pilih vendor pengangkutan</option>
                         @foreach ($vendorOptions as $vendor)
                             <option value="{{ $vendor->id }}" data-active="{{ $vendor->is_active ? '1' : '0' }}" data-search-text="{{ $vendor->name }}" @selected((string) old('vendor_id', $transaction->vendor_id) === (string) $vendor->id)>{{ $vendor->name }}{{ $vendor->is_active ? '' : ' · diarsipkan' }}</option>
                         @endforeach
                     </select>
-                    <small class="internal-field-help" data-searchable-select-empty="vendor" role="status" aria-live="polite" hidden></small>
                     <small class="internal-field-help">Vendor adalah pihak ketiga penyedia jasa pengangkutan.</small>
                     @error('vendor_id')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 <div class="internal-field">
                     <label for="vehicle-id-search">Kendaraan</label>
-                    <input id="vehicle-id-search" type="search" placeholder="Cari kendaraan terdaftar" autocomplete="off" spellcheck="false" data-searchable-select-input="vehicle">
+                    <div class="transaction-location-autocomplete">
+                        <input id="vehicle-id-search" type="search" placeholder="Cari kendaraan terdaftar" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="vehicle-id-options" data-searchable-select-input="vehicle">
+                        <div id="vehicle-id-options" class="transaction-location-options" data-searchable-select-options="vehicle" role="listbox" aria-label="Hasil pencarian kendaraan"></div>
+                    </div>
                     <select id="vehicle-id" name="vehicle_id" data-searchable-select-value="vehicle" aria-label="Pilih kendaraan" required>
                         <option value="" disabled selected>Pilih kendaraan</option>
                         @foreach ($vehicles as $vehicle)
                             <option value="{{ $vehicle->id }}" data-vendor="{{ $vehicle->vendor_id }}" data-search-text="{{ trim(($vehicle->vehicle_type ?: 'Kendaraan').' '.$vehicle->plate_number) }}" @selected((string) old('vehicle_id', $transaction->vehicle_id) === (string) $vehicle->id)>{{ $vehicle->vehicle_type ?: 'Kendaraan' }} · {{ $vehicle->plate_number }}{{ $vehicle->vendor ? ' · '.$vehicle->vendor->name : '' }}{{ $vehicle->is_active ? '' : ' · diarsipkan' }}</option>
                         @endforeach
                     </select>
-                    <small class="internal-field-help" data-searchable-select-empty="vehicle" role="status" aria-live="polite" hidden></small>
                     <small class="internal-field-help">Pilih kendaraan dari vendor yang sama; pencarian mencakup jenis dan nomor polisi.</small>
                     @error('vehicle_id')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 <div class="internal-field">
                     <label for="driver-id-search">Sopir</label>
-                    <input id="driver-id-search" type="search" placeholder="Cari sopir terdaftar" autocomplete="off" spellcheck="false" data-searchable-select-input="driver">
+                    <div class="transaction-location-autocomplete">
+                        <input id="driver-id-search" type="search" placeholder="Cari sopir terdaftar" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="driver-id-options" data-searchable-select-input="driver">
+                        <div id="driver-id-options" class="transaction-location-options" data-searchable-select-options="driver" role="listbox" aria-label="Hasil pencarian sopir"></div>
+                    </div>
                     <select id="driver-id" name="driver_id" data-searchable-select-value="driver" aria-label="Pilih sopir" required>
                         <option value="" disabled selected>Pilih sopir</option>
                         @foreach ($drivers as $driver)
                             <option value="{{ $driver->id }}" data-vendor="{{ $driver->vendor_id }}" data-search-text="{{ $driver->name }}" @selected((string) old('driver_id', $transaction->driver_id) === (string) $driver->id)>{{ $driver->name }} · {{ $driver->phone }}{{ $driver->is_active ? '' : ' · diarsipkan' }}</option>
                         @endforeach
                     </select>
-                    <small class="internal-field-help" data-searchable-select-empty="driver" role="status" aria-live="polite" hidden></small>
                     <small class="internal-field-help">Sopir harus berasal dari vendor kendaraan; pilihan dapat berbeda dari jadwal sebelumnya.</small>
                     @error('driver_id')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 <div class="internal-field">
                     <label for="waste-type-id-search">Barang</label>
-                    <input id="waste-type-id-search" type="search" placeholder="Cari barang terdaftar" autocomplete="off" spellcheck="false" data-searchable-select-input="waste-type">
+                    <div class="transaction-location-autocomplete">
+                        <input id="waste-type-id-search" type="search" placeholder="Cari barang terdaftar" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="waste-type-id-options" data-searchable-select-input="waste-type">
+                        <div id="waste-type-id-options" class="transaction-location-options" data-searchable-select-options="waste-type" role="listbox" aria-label="Hasil pencarian barang"></div>
+                    </div>
                     <select id="waste-type-id" name="waste_type_id" data-searchable-select-value="waste-type" aria-label="Pilih barang" required>
                         <option value="" disabled selected>Pilih barang</option>
                         @foreach ($wasteTypes as $wasteType)
                             <option value="{{ $wasteType->id }}" data-search-text="{{ $wasteType->name }} {{ $wasteType->category }}" @selected((string) old('waste_type_id', $transaction->waste_type_id) === (string) $wasteType->id)>{{ $wasteType->name }} · {{ $wasteType->category }}{{ $wasteType->is_active ? '' : ' · diarsipkan' }}</option>
                         @endforeach
                     </select>
-                    <small class="internal-field-help" data-searchable-select-empty="waste-type" role="status" aria-live="polite" hidden></small>
                     <small class="internal-field-help">Pilih barang/material dari Master Data; pencarian mencakup nama dan jenisnya.</small>
                     @error('waste_type_id')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
