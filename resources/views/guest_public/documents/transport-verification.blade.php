@@ -52,7 +52,14 @@
                     <p>Halaman verifikasi hanya menampilkan informasi pengangkutan yang dapat dibagikan dan tidak mengubah status transaksi.</p>
                     @if ($documentType === 'IML')
                         <div class="transport-verification-actions" aria-label="Tindakan IML">
-                            <button class="internal-button" type="button" data-print-page>Cetak IML</button>
+                            <a
+                                class="internal-button"
+                                href="{{ route('documents.public-iml-download', ['token' => request()->route('token'), 'inline' => 1]) }}"
+                                target="_blank"
+                                rel="noopener"
+                                data-public-iml-print
+                                data-label="Cetak IML"
+                            >Cetak IML</a>
                             <a class="internal-button internal-button-secondary" href="{{ route('documents.public-iml-download', ['token' => request()->route('token')]) }}">Unduh PDF</a>
                         </div>
                     @endif

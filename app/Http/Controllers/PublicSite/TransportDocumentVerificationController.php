@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\View\View;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class TransportDocumentVerificationController extends Controller
 {
@@ -86,6 +87,7 @@ class TransportDocumentVerificationController extends Controller
     }
 
     public function downloadIml(
+        Request $request,
         string $token,
         GeneratedTransportDocumentService $generatedDocuments,
     ): Response {
@@ -93,22 +95,54 @@ class TransportDocumentVerificationController extends Controller
             ->where('qr_token', $token)
             ->first();
 
-        abort_if(
+        if (
             $transaction === null
             || in_array($transaction->status, [TransactionStatus::Cancelled, TransactionStatus::Rejected], true)
             || ! is_string($transaction->iml_number)
             || preg_match('/\A[0-9]{8}\z/', $transaction->iml_number) !== 1
-            || $transaction->iml_recorded_at === null,
-            404,
-        );
+            || $transaction->iml_recorded_at === null
+            || ! $generatedDocuments->exists($transaction, 'iml')
+        ) {
+            return response(
+                'Dokumen IML tidak ditemukan atau tidak memenuhi syarat verifikasi publik.',
+                404,
+                ['Content-Type' => 'text/plain; charset=UTF-8'],
+            );
+        }
 
         $filename = 'iml-'.$transaction->iml_number.'.pdf';
-        $pdf = $generatedDocuments->contents($transaction, 'iml');
-        abort_if(in_array($transaction->fresh()->status, [TransactionStatus::Cancelled, TransactionStatus::Rejected], true), 404);
+
+        try {
+            $pdf = $generatedDocuments->contents($transaction, 'iml');
+        } catch (HttpException $exception) {
+            if ($exception->getStatusCode() !== 503) {
+                throw $exception;
+            }
+
+            return response(
+                'PDF IML belum dapat dibuat atau dibaca. Silakan kembali ke halaman verifikasi dan coba lagi.',
+                503,
+                ['Content-Type' => 'text/plain; charset=UTF-8'],
+            );
+        }
+
+        $freshTransaction = $transaction->fresh();
+        if (
+            $freshTransaction === null
+            || in_array($freshTransaction->status, [TransactionStatus::Cancelled, TransactionStatus::Rejected], true)
+            || $freshTransaction->iml_number !== $transaction->iml_number
+            || $freshTransaction->iml_recorded_at === null
+        ) {
+            return response(
+                'Dokumen IML tidak ditemukan atau tidak memenuhi syarat verifikasi publik.',
+                404,
+                ['Content-Type' => 'text/plain; charset=UTF-8'],
+            );
+        }
 
         return response($pdf, 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Content-Disposition' => ($request->boolean('inline') ? 'inline' : 'attachment').'; filename="'.$filename.'"',
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);

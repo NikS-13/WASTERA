@@ -162,6 +162,14 @@ class TransportWorkflowTest extends TestCase
             ->assertSee('Gudang Uji')
             ->assertSee('Alamat Tujuan Uji')
             ->assertSee('Cetak IML')
+            ->assertSee('href="'.route('documents.public-iml-download', [
+                'token' => $transaction->qr_token,
+                'inline' => 1,
+            ]).'"', false)
+            ->assertSee('target="_blank"', false)
+            ->assertSee('rel="noopener"', false)
+            ->assertSee('data-public-iml-print', false)
+            ->assertDontSee('data-print-page', false)
             ->assertSee('Unduh PDF')
             ->assertDontSee('>'.$transaction->qr_token.'<', false);
 
@@ -171,10 +179,54 @@ class TransportWorkflowTest extends TestCase
             ->assertHeader('content-disposition', 'attachment; filename="iml-'.$transaction->iml_number.'.pdf"')
             ->assertSee('%PDF', false);
 
+        $this->get(route('documents.public-iml-download', [
+            'token' => $transaction->qr_token,
+            'inline' => 1,
+        ]))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'inline; filename="iml-'.$transaction->iml_number.'.pdf"')
+            ->assertSee('%PDF', false);
+
         $this->assertStringStartsWith('https://wastera.web.id/verifikasi/dokumen/', $qrPayload);
         $this->assertSame(TransactionStatus::Scheduled, $transaction->fresh()->status);
         $this->assertNull($transaction->fresh()->arrived_at);
         $this->assertSame(0, AuditLog::where('event', 'transport.qr_arrival_scanned')->count());
+
+        $this->get(route('documents.public-iml-download', ['token' => str_repeat('a', 64)]))
+            ->assertNotFound()
+            ->assertSee('Dokumen IML tidak ditemukan atau tidak memenuhi syarat verifikasi publik.', false);
+
+        $transaction->update(['status' => TransactionStatus::Cancelled]);
+        $this->get(route('documents.public-iml-download', ['token' => $transaction->qr_token]))
+            ->assertNotFound();
+
+        $transaction->update(['status' => TransactionStatus::Scheduled]);
+        Storage::disk('transport_documents')->delete('generated/'.$transaction->id.'/iml.pdf');
+        $this->get(route('documents.public-iml-download', ['token' => $transaction->qr_token]))
+            ->assertNotFound();
+
+        $transaction->update([
+            'iml_number' => null,
+            'iml_recorded_at' => null,
+        ]);
+        $this->get(route('documents.public-iml-download', ['token' => $transaction->qr_token]))
+            ->assertNotFound();
+    }
+
+    public function test_public_iml_download_shows_a_clear_error_when_pdf_generation_fails(): void
+    {
+        [, , , $transaction] = $this->createWorkflowFixture();
+        $generatedDocuments = Mockery::mock(GeneratedTransportDocumentService::class);
+        $generatedDocuments->shouldReceive('exists')->once()->andReturn(true);
+        $generatedDocuments->shouldReceive('contents')
+            ->once()
+            ->andThrow(new HttpException(503));
+        $this->app->instance(GeneratedTransportDocumentService::class, $generatedDocuments);
+
+        $this->get(route('documents.public-iml-download', ['token' => $transaction->qr_token]))
+            ->assertStatus(503)
+            ->assertHeader('content-type', 'text/plain; charset=UTF-8')
+            ->assertSee('PDF IML belum dapat dibuat atau dibaca', false);
     }
 
     public function test_public_iml_qr_redirects_to_tare_only_for_authorized_authenticated_weigher_context(): void
@@ -385,6 +437,9 @@ class TransportWorkflowTest extends TestCase
 
         $this->assertSame($snapshot, $transaction->fresh()->document_snapshot);
         $this->assertSame($originalPdf, $documents->contents($transaction->fresh(), 'iml'));
+        $this->get(route('documents.public-iml-download', ['token' => $transaction->qr_token]))
+            ->assertOk()
+            ->assertContent($originalPdf);
 
         $renderedDocument = view('workspace.documents.transport', [
             'transaction' => $transaction,

@@ -12,6 +12,40 @@ document.addEventListener('click', (event) => {
     }
 });
 
+const restorePublicImlLinks = () => {
+    document.querySelectorAll('[data-public-iml-print][data-pending="1"]').forEach((link) => {
+        delete link.dataset.pending;
+        link.removeAttribute('aria-disabled');
+        link.removeAttribute('aria-busy');
+        link.textContent = link.dataset.label || 'Cetak IML';
+    });
+};
+
+document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) {
+        return;
+    }
+
+    const printLink = event.target.closest('[data-public-iml-print]');
+
+    if (!(printLink instanceof HTMLAnchorElement)) {
+        return;
+    }
+
+    if (printLink.dataset.pending === '1') {
+        event.preventDefault();
+
+        return;
+    }
+
+    printLink.dataset.pending = '1';
+    printLink.setAttribute('aria-disabled', 'true');
+    printLink.setAttribute('aria-busy', 'true');
+    printLink.textContent = 'Membuka PDF IML...';
+}, true);
+
+window.addEventListener('focus', restorePublicImlLinks);
+
 const tabAuthContextKey = 'wastera.tab-auth-context';
 const tabAuthContextMeta = document.querySelector('meta[name="tab-auth-context"]')?.content;
 let tabAuthContext = null;
