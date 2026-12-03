@@ -242,9 +242,9 @@
 .transaction-location-autocomplete { position: relative; }
 .transaction-location-autocomplete > input { min-height: 41px; padding: 9px 11px; color: #2f4935; background: #fbfdf9; border: 1px solid #dce6d9; border-radius: 6px; font: inherit; font-size: 12px; }
 .transaction-location-autocomplete > input:focus { outline: 2px solid rgba(74, 154, 100, .25); border-color: #75a982; }
-.transaction-location-options { position: absolute; z-index: 4; top: calc(100% + 4px); right: 0; left: 0; max-height: 220px; overflow: auto; background: #fff; border: 1px solid #dce6d9; border-radius: 8px; box-shadow: 0 12px 30px rgba(20, 45, 28, .16); }
+.transaction-location-options { position: absolute; z-index: 4; top: calc(100% + 4px); right: 0; left: 0; max-height: 180px; overflow: auto; overscroll-behavior: contain; background: #fff; border: 1px solid #dce6d9; border-radius: 8px; box-shadow: 0 12px 30px rgba(20, 45, 28, .16); }
 .transaction-location-options:empty { display: none; }
-.transaction-location-option { display: grid; width: 100%; gap: 3px; padding: 10px 12px; color: #405b46; background: #fff; border: 0; border-bottom: 1px solid #edf1eb; cursor: pointer; font: inherit; text-align: left; }
+.transaction-location-option { display: grid; width: 100%; gap: 0; padding: 6px 10px; color: #405b46; background: #fff; border: 0; border-bottom: 1px solid #edf1eb; cursor: pointer; font: inherit; font-size: 12px; font-weight: 400; line-height: 1.35; text-align: left; }
 .transaction-location-option:last-child { border-bottom: 0; }
 .transaction-location-option:hover { background: #edf6eb; }
 .transaction-location-option strong { color: #294733; font-size: 12px; }
