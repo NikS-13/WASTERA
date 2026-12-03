@@ -459,10 +459,7 @@ const initializeVendorScopedOptions = (form) => {
     };
 
     const updateSelection = (control) => {
-        const selectedOption = control.select.selectedOptions.item(0);
-        control.searchInput.value = selectedOption?.value
-            ? (selectedOption.dataset.searchText || selectedOption.textContent).trim()
-            : '';
+        control.searchInput.value = '';
         closeOptions(control);
     };
 
@@ -477,10 +474,11 @@ const initializeVendorScopedOptions = (form) => {
                 updateSelectOptions(control);
             }
 
-            renderOptions(control);
-        });
-        control.searchInput.addEventListener('focus', () => {
-            renderOptions(control);
+            if (control.searchInput.value.trim() === '') {
+                closeOptions(control);
+            } else {
+                renderOptions(control);
+            }
         });
         control.searchInput.addEventListener('keydown', (event) => {
             const resultOptions = [...control.optionsContainer.querySelectorAll('[role="option"]:not([aria-disabled="true"])')];
