@@ -431,6 +431,7 @@ class TransportWorkflow
                 'vehicle_id' => $record->weighed_vehicle_id,
                 'evidence_version_id' => $evidenceVersion?->id,
                 'correction_request_id' => $approvedCorrection?->id,
+                'role' => $actor->role->value,
                 'status_before' => TransactionStatus::AwaitingWeighing->value,
                 'status_after' => TransactionStatus::AwaitingTareVerification->value,
             ], actor: $actor);
@@ -521,6 +522,7 @@ class TransportWorkflow
                 'gross_weighed_at' => $record->gross_weighed_at?->toIso8601String(),
                 'vehicle_id' => $record->weighed_vehicle_id,
                 'evidence_version_id' => $evidenceVersion?->id,
+                'role' => $actor->role->value,
             ], actor: $actor);
 
             return $record->fresh();
@@ -639,12 +641,13 @@ class TransportWorkflow
         string $weight,
         string $reason,
         User $actor,
+        bool $webRevision = false,
     ): WeighingRecord {
         if (! in_array($stage, ['tare', 'gross'], true)) {
             throw ValidationException::withMessages(['stage' => 'Tahap timbang tidak valid.']);
         }
 
-        if (mb_strlen(trim($reason)) < 5) {
+        if (! $webRevision && mb_strlen(trim($reason)) < 5) {
             throw ValidationException::withMessages(['reason' => 'Alasan koreksi wajib diisi minimal 5 karakter.']);
         }
 
@@ -654,7 +657,7 @@ class TransportWorkflow
             && $actor->hasPermission('weighing.record');
         abort_unless($isSupervisor || $isWeigher, 403);
 
-        return DB::transaction(function () use ($transaction, $record, $stage, $weight, $reason, $actor, $isSupervisor): WeighingRecord {
+        return DB::transaction(function () use ($transaction, $record, $stage, $weight, $reason, $actor, $isSupervisor, $webRevision): WeighingRecord {
             $locked = TransportTransaction::whereKey($transaction->getKey())->lockForUpdate()->firstOrFail();
             $lockedRecord = WeighingRecord::whereKey($record->getKey())->lockForUpdate()->firstOrFail();
 
@@ -665,7 +668,25 @@ class TransportWorkflow
                 ]);
             }
 
-            if ($isSupervisor) {
+            if ($webRevision) {
+                if (! in_array($locked->status, [
+                    TransactionStatus::AwaitingTareVerification,
+                    TransactionStatus::AwaitingLoading,
+                    TransactionStatus::AwaitingGrossWeighing,
+                    TransactionStatus::AwaitingGrossVerification,
+                    TransactionStatus::AwaitingApproval,
+                    TransactionStatus::RevisionRequired,
+                    TransactionStatus::SupervisorRejected,
+                    TransactionStatus::ReverificationRequired,
+                    TransactionStatus::Approved,
+                    TransactionStatus::AwaitingAdministration,
+                    TransactionStatus::Completed,
+                ], true)) {
+                    throw ValidationException::withMessages([
+                        'transaction' => 'Hasil timbang tidak dapat direvisi pada status transaksi saat ini.',
+                    ]);
+                }
+            } elseif ($isSupervisor) {
                 if (! in_array($locked->status, [
                     TransactionStatus::AwaitingApproval,
                     TransactionStatus::Approved,
@@ -729,7 +750,17 @@ class TransportWorkflow
                 $stage.'_corrected_by' => $actor->id,
             ];
 
-            if (! $isSupervisor) {
+            if ($webRevision) {
+                if ($stage === 'tare') {
+                    $updates['tare_verified_at'] = null;
+                    $updates['tare_verified_by'] = null;
+                    $updates['gross_verified_at'] = null;
+                    $updates['gross_verified_by'] = null;
+                } else {
+                    $updates['gross_verified_at'] = null;
+                    $updates['gross_verified_by'] = null;
+                }
+            } elseif (! $isSupervisor) {
                 if ($stage === 'tare') {
                     $updates['tare_verified_at'] = null;
                     $updates['tare_verified_by'] = null;
@@ -742,11 +773,15 @@ class TransportWorkflow
             }
 
             $lockedRecord->update($updates);
-            $nextStatus = $isSupervisor
+            $nextStatus = $webRevision
+                ? ($stage === 'tare' || $lockedRecord->tare_verified_at === null
+                    ? TransactionStatus::AwaitingTareVerification
+                    : TransactionStatus::AwaitingGrossVerification)
+                : ($isSupervisor
                 ? TransactionStatus::ReverificationRequired
                 : ($stage === 'tare'
                     ? TransactionStatus::AwaitingTareVerification
-                    : TransactionStatus::AwaitingGrossVerification);
+                    : TransactionStatus::AwaitingGrossVerification));
             $locked->update([
                 'status' => $nextStatus,
                 'completed_at' => null,
@@ -765,10 +800,20 @@ class TransportWorkflow
                 'role' => $actor->role->value,
                 'status_before' => $beforeStatus->value,
                 'status_after' => $nextStatus->value,
-            ], reason: trim($reason), actor: $actor);
+            ], reason: $webRevision ? null : trim($reason), actor: $actor);
 
             return $lockedRecord->fresh();
         });
+    }
+
+    public function reviseWeighing(
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        string $stage,
+        string $weight,
+        User $actor,
+    ): WeighingRecord {
+        return $this->correctWeighing($transaction, $record, $stage, $weight, '', $actor, true);
     }
 
     public function refreshCompletion(TransportTransaction $transaction, User $actor): void

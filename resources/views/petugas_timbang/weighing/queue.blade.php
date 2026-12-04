@@ -22,9 +22,9 @@
             <div class="internal-pagination">{{ $transactions->links() }}</div>
         </section>
     @endif
-    @if ($canRequestCorrection)
+    @if ($canViewApprovedResults)
         <section class="internal-panel {{ $canAccessQueue ? 'internal-section-gap' : '' }}">
-            <div class="internal-panel-heading"><div><span class="internal-eyebrow">KOREKSI HASIL TIMBANG</span><h2>Transaksi yang dapat diajukan koreksi</h2></div></div>
+            <div class="internal-panel-heading"><div><span class="internal-eyebrow">RIWAYAT TIMBANG</span><h2>Hasil yang telah disetujui Supervisor</h2></div></div>
             <div class="internal-table-wrap"><table class="internal-table">
                 <thead><tr><th>Nomor transaksi</th><th>Vendor</th><th>Jadwal</th><th>Netto aktif</th><th></th></tr></thead>
                 <tbody>
@@ -38,12 +38,9 @@
                                 @if (auth()->user()->hasPermission('documents.download'))
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', [$transaction, $transaction->currentWeighing]) }}">Bukti timbang</a>
                                 @endif
-                                <form method="POST" action="{{ route('weighing.correction.request', [$transaction, $transaction->currentWeighing]) }}" class="internal-correction-decision">
-                                    @csrf
-                                    <label class="sr-only" for="correction-reason-{{ $transaction->id }}">Alasan koreksi {{ $transaction->transaction_number }}</label>
-                                    <input id="correction-reason-{{ $transaction->id }}" name="reason" type="text" minlength="10" maxlength="2000" placeholder="Alasan koreksi" required>
-                                    <button class="internal-table-link" type="submit">Ajukan koreksi</button>
-                                </form>
+                                @if (auth()->user()->hasPermission('weighing.record'))
+                                    <a class="internal-table-link" href="{{ route('transactions.show', $transaction) }}">Lihat atau ubah hasil</a>
+                                @endif
                             </td>
                         </tr>
                     @empty
@@ -52,7 +49,7 @@
                 </tbody>
             </table></div>
             <div class="internal-pagination">{{ $correctionTransactions->links() }}</div>
-            <p class="internal-field-help">Permintaan koreksi diperiksa Supervisor. Hasil timbang lama tetap tersimpan sampai koreksi disetujui.</p>
+            <p class="internal-field-help">Nilai yang direvisi membatalkan verifikasi sebelumnya dan harus diverifikasi kembali sebelum persetujuan akhir Supervisor.</p>
         </section>
     @endif
 @endsection

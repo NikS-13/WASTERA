@@ -140,6 +140,59 @@ if (menuToggle instanceof HTMLButtonElement && sidebar instanceof HTMLElement) {
     menuClose?.addEventListener('click', () => setMenuOpen(false));
 }
 
+const normalizeWeightValue = (value) => {
+    const trimmed = value.trim().replace(/\s/g, '');
+
+    if (trimmed.includes(',')) {
+        return trimmed.replace(/\./g, '').replace(',', '.');
+    }
+
+    if (/^[+-]?\d{1,3}(?:\.\d{3})+$/.test(trimmed)) {
+        return trimmed.replace(/\./g, '');
+    }
+
+    return trimmed;
+};
+
+const parseWeightValue = (value) => {
+    const normalized = normalizeWeightValue(value);
+
+    return /^[+-]?\d+(?:\.\d{0,3})?$/.test(normalized) ? Number(normalized) : Number.NaN;
+};
+
+const formatWeightValue = (value) => {
+    const normalized = normalizeWeightValue(value);
+
+    if (!/^[+-]?\d+(?:\.\d{0,3})?$/.test(normalized)) {
+        return value;
+    }
+
+    const [whole, fraction = ''] = normalized.split('.');
+    const sign = whole.startsWith('-') || whole.startsWith('+') ? whole[0] : '';
+    const digits = sign ? whole.slice(1) : whole;
+    const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const trimmedFraction = fraction.replace(/0+$/, '');
+
+    return `${sign}${grouped}${trimmedFraction ? `,${trimmedFraction}` : ''}`;
+};
+
+document.querySelectorAll('[data-weight-input]').forEach((input) => {
+    if (!(input instanceof HTMLInputElement)) {
+        return;
+    }
+
+    input.value = formatWeightValue(input.value);
+    input.addEventListener('focus', () => {
+        input.value = normalizeWeightValue(input.value);
+    });
+    input.addEventListener('blur', () => {
+        input.value = formatWeightValue(input.value);
+    });
+    input.form?.addEventListener('submit', () => {
+        input.value = normalizeWeightValue(input.value);
+    });
+});
+
 const nettoForm = document.querySelector('[data-netto-form]');
 
 if (nettoForm instanceof HTMLFormElement) {
@@ -152,11 +205,11 @@ if (nettoForm instanceof HTMLFormElement) {
             return;
         }
 
-        const gross = Number(grossInput.value);
-        const tare = Number(nettoForm.dataset.tareWeight);
+        const gross = parseWeightValue(grossInput.value);
+        const tare = parseWeightValue(nettoForm.dataset.tareWeight || '');
 
         netPreview.textContent = grossInput.value !== '' && Number.isFinite(tare) && gross >= tare
-            ? (gross - tare).toFixed(3)
+            ? new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(gross - tare)
             : '—';
     };
 

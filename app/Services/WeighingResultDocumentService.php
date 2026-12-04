@@ -17,7 +17,7 @@ use RuntimeException;
 
 class WeighingResultDocumentService
 {
-    private const PRESENTATION_VERSION = 3;
+    private const PRESENTATION_VERSION = 4;
 
     private const RELATIONS = [
         'vendor',
@@ -39,7 +39,7 @@ class WeighingResultDocumentService
     }
 
     /**
-     * @return array{path: string, fingerprint: string, pdf_sha256: string, document_version: string}
+     * @return array{path: string, fingerprint: string, pdf_sha256: string, document_version: string, archive_version: int}
      */
     public function persistSnapshot(
         TransportTransaction $transaction,
@@ -73,6 +73,7 @@ class WeighingResultDocumentService
                     'archive_version' => $archiveVersion,
                 ];
             }
+
         }
 
         $pdf = Pdf::loadView('workspace.documents.weighing-result', $this->viewData($context))
@@ -119,6 +120,40 @@ class WeighingResultDocumentService
             'document_version' => $context['document_version'],
             'archive_version' => $archiveVersion,
         ];
+    }
+
+    /**
+     * @param  list<string>  $snapshots
+     * @return array<string, array{path: string, fingerprint: string, pdf_sha256: string, document_version: string, archive_version: int}>
+     */
+    public function persistStageSnapshots(
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        array $snapshots,
+    ): array {
+        if (in_array('tare', $snapshots, true) && $record->gross_weight !== null) {
+            $snapshots[] = 'gross';
+        }
+
+        $artifacts = [];
+        foreach (array_unique($snapshots) as $snapshot) {
+            abort_unless(in_array($snapshot, ['tare', 'gross'], true), 404);
+            $artifacts[$snapshot] = $this->persistSnapshot($transaction, $record, $snapshot);
+        }
+
+        if ($artifacts === []) {
+            return [];
+        }
+
+        $latestStage = $record->gross_weight !== null ? 'gross' : 'tare';
+        $updates = ['evidence_path' => $artifacts[$latestStage]['path']];
+        foreach ($artifacts as $stage => $artifact) {
+            $updates[$stage.'_evidence_path'] = $artifact['path'];
+        }
+
+        DB::table('weighing_records')->where('id', $record->id)->update($updates);
+
+        return $artifacts;
     }
 
     public function render(
@@ -294,7 +329,7 @@ class WeighingResultDocumentService
         ?WeighingCorrectionRequest $correction = null,
     ): array {
         $transaction = $transaction->fresh(self::RELATIONS);
-        $record = $record->fresh(['tareWeigher', 'grossWeigher', 'weigher']);
+        $record = $record->fresh(['tareWeigher', 'grossWeigher', 'weigher', 'tareCorrector', 'grossCorrector']);
 
         abort_unless(
             $transaction instanceof TransportTransaction
@@ -404,11 +439,15 @@ class WeighingResultDocumentService
                 'tare_weighed_by' => $record->tareWeigher?->name ?? $record->weigher?->name,
                 'tare_verified_at' => $record->tare_verified_at?->toIso8601String(),
                 'tare_verified_by' => $record->tareVerifier?->name,
+                'tare_corrected_at' => $record->tare_corrected_at?->toIso8601String(),
+                'tare_corrected_by' => $record->tareCorrector?->name,
                 'gross_weight' => $context['stage'] === 'tare' ? null : $record->gross_weight,
                 'gross_weighed_at' => $context['stage'] === 'tare' ? null : $record->gross_weighed_at?->toIso8601String(),
                 'gross_weighed_by' => $context['stage'] === 'tare' ? null : ($record->grossWeigher?->name ?? $record->weigher?->name),
                 'gross_verified_at' => $context['stage'] === 'tare' ? null : $record->gross_verified_at?->toIso8601String(),
                 'gross_verified_by' => $context['stage'] === 'tare' ? null : $record->grossVerifier?->name,
+                'gross_corrected_at' => $context['stage'] === 'tare' ? null : $record->gross_corrected_at?->toIso8601String(),
+                'gross_corrected_by' => $context['stage'] === 'tare' ? null : $record->grossCorrector?->name,
                 'net_weight' => $context['stage'] === 'tare' ? null : $record->net_weight,
                 'created_at' => $record->created_at?->toIso8601String(),
                 'updated_at' => $record->updated_at?->toIso8601String(),

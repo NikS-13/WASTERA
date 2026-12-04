@@ -71,6 +71,23 @@ class ApprovalController extends Controller
                 $request->user(),
             );
             $record = WeighingRecord::findOrFail($approval->weighing_record_id);
+            $stageArtifacts = $documents->persistStageSnapshots(
+                $transaction->fresh(),
+                $record,
+                ['tare', 'gross'],
+            );
+            foreach ($stageArtifacts as $stage => $stageArtifact) {
+                $auditTrail->record('weighing.result_document_generated', $record, [
+                    'transaction_number' => $transaction->transaction_number,
+                    'snapshot' => $stage,
+                    'path' => $stageArtifact['path'],
+                    'document_version' => $stageArtifact['document_version'],
+                    'archive_version' => $stageArtifact['archive_version'],
+                    'fingerprint' => $stageArtifact['fingerprint'],
+                    'pdf_sha256' => $stageArtifact['pdf_sha256'],
+                ], actor: $request->user());
+            }
+
             $snapshot = 'approval-'.$approval->id;
             $artifact = $documents->persistSnapshot(
                 $transaction->fresh(),

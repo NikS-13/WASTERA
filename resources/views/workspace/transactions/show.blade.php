@@ -197,34 +197,6 @@
         </section>
     @endif
 
-    @if (auth()->user()->hasPermission('weighing.correction') && $transaction->currentWeighing && $transaction->status === \App\Enums\TransactionStatus::Approved)
-        <section class="internal-panel internal-section-gap">
-            <h2>Ajukan koreksi hasil timbang</h2>
-            <p>Hasil timbang tidak dapat diedit langsung. Jelaskan alasan koreksi untuk diperiksa Supervisor; hasil lama tetap tersimpan.</p>
-            <button class="internal-button internal-button-secondary" type="button" data-open-dialog="weighing-correction-dialog">Ajukan koreksi</button>
-            <dialog class="internal-modal internal-payment-modal" id="weighing-correction-dialog" aria-labelledby="weighing-correction-title" @if (old('_modal_context') === 'weighing-correction') data-open-on-load @endif>
-                <div class="internal-modal-shell">
-                    <div class="internal-modal-heading">
-                        <div><span class="internal-eyebrow">KOREKSI TIMBANG</span><h2 id="weighing-correction-title">Ajukan koreksi hasil timbang</h2></div>
-                        <button class="internal-modal-close" type="button" aria-label="Tutup formulir koreksi" data-close-dialog>&times;</button>
-                    </div>
-                    <form method="POST" action="{{ route('weighing.correction.request', [$transaction, $transaction->currentWeighing]) }}" class="internal-correction-form" data-async-internal-action="1">
-                        @csrf
-                        <input type="hidden" name="_modal_context" value="weighing-correction">
-                        <label for="correction-reason">Alasan koreksi</label>
-                        <textarea id="correction-reason" name="reason" rows="3" minlength="10" maxlength="2000" required>{{ old('reason') }}</textarea>
-                        <small class="internal-field-help">Jelaskan alasan permintaan penimbangan ulang, minimal 10 karakter. Hasil lama tetap tersimpan.</small>
-                        @error('reason')<small class="internal-field-error">{{ $message }}</small>@enderror
-                        <div class="internal-modal-actions">
-                            <button class="internal-button internal-button-secondary" type="submit">Ajukan koreksi</button>
-                            <button class="internal-button internal-button-secondary" type="button" data-close-dialog>Batal</button>
-                        </div>
-                    </form>
-                </div>
-            </dialog>
-        </section>
-    @endif
-
     @if (auth()->user()->hasPermission('documents.manage') || auth()->user()->hasPermission('documents.verify') || auth()->user()->hasPermission('documents.download'))
     <section class="internal-panel internal-section-gap">
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">DOKUMEN</span><h2>Dokumen pengangkutan</h2></div></div>
@@ -332,35 +304,6 @@
                                 @endforeach
                                 </div>
                             @endif
-                            @if (auth()->user()->hasPermission('weighing.record') && $record->status === \App\Enums\WeighingRecordStatus::Current)
-                                @foreach (['tare' => 'Tara', 'gross' => 'Bruto'] as $stage => $label)
-                                    @if (($stage === 'tare' && $record->tare_weighed_at) || ($stage === 'gross' && $record->gross_weighed_at))
-                                        @php($evidenceDialogId = 'replace-weighing-evidence-'.$record->id.'-'.$stage)
-                                        <button class="internal-table-link" type="button" data-open-dialog="{{ $evidenceDialogId }}">Ganti bukti {{ $label }}</button>
-                                        <dialog class="internal-modal internal-payment-modal" id="{{ $evidenceDialogId }}" aria-labelledby="{{ $evidenceDialogId }}-title" @if (old('_modal_context') === $evidenceDialogId) data-open-on-load @endif>
-                                            <div class="internal-modal-shell">
-                                                <div class="internal-modal-heading">
-                                                    <div><span class="internal-eyebrow">VERSI BUKTI TIMBANG</span><h2 id="{{ $evidenceDialogId }}-title">Ganti bukti {{ $label }}</h2></div>
-                                                    <button class="internal-modal-close" type="button" aria-label="Tutup formulir bukti" data-close-dialog>&times;</button>
-                                                </div>
-                                                <p class="internal-modal-description">Berkas sebelumnya tidak ditimpa. Versi baru akan ditambahkan ke riwayat bukti.</p>
-                                                <form class="internal-evidence-replace" method="POST" action="{{ route('weighing.evidence.replace', [$transaction, $record]) }}" enctype="multipart/form-data" data-async-internal-action="1">
-                                                    @csrf
-                                                    <input type="hidden" name="stage" value="{{ $stage }}">
-                                                    <input type="hidden" name="_modal_context" value="{{ $evidenceDialogId }}">
-                                                    <label for="evidence-{{ $record->id }}-{{ $stage }}">Berkas bukti {{ $label }} (PDF/JPG/PNG/WebP, maks. 10 MB)</label>
-                                                    <input id="evidence-{{ $record->id }}-{{ $stage }}" name="evidence" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required>
-                                                    @error('evidence')<small class="internal-field-error">{{ $message }}</small>@enderror
-                                                    <div class="internal-modal-actions">
-                                                        <button class="internal-button internal-button-secondary" type="submit">Simpan versi bukti</button>
-                                                        <button class="internal-button internal-button-secondary" type="button" data-close-dialog>Batal</button>
-                                                    </div>
-                                                </form>
-                                            </div>
-                                        </dialog>
-                                    @endif
-                                @endforeach
-                            @endif
                             @if ($record->tare_weight !== null)
                                 @php($tareResultVersions = $record->resultDocuments->where('snapshot', 'tare')->sortBy('version'))
                                 @php($latestTareResult = $tareResultVersions->last())
@@ -430,8 +373,9 @@
                     <button class="internal-button" type="submit">{{ $canVerifyTare ? 'Verifikasi Tara sudah benar' : 'Verifikasi Bruto dan Netto sudah benar' }}</button>
                 </form>
             @endif
-            @php($canCorrectByWeigher = auth()->user()->role === \App\Enums\Role::Weighing && auth()->user()->hasPermission('weighing.record') && (in_array($transaction->status, [\App\Enums\TransactionStatus::AwaitingTareVerification, \App\Enums\TransactionStatus::AwaitingGrossVerification, \App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::SupervisorRejected], true) || (($canVerifyTare || $canVerifyGross) && in_array($transaction->status, $legacyVerificationStatuses, true))))
-            @php($canCorrectBySupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && in_array($transaction->status, [\App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::Approved, \App\Enums\TransactionStatus::ReverificationRequired], true))
+            @php($editableWeighingStatuses = [\App\Enums\TransactionStatus::AwaitingTareVerification, \App\Enums\TransactionStatus::AwaitingLoading, \App\Enums\TransactionStatus::AwaitingGrossWeighing, \App\Enums\TransactionStatus::AwaitingGrossVerification, \App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::RevisionRequired, \App\Enums\TransactionStatus::SupervisorRejected, \App\Enums\TransactionStatus::ReverificationRequired, \App\Enums\TransactionStatus::Approved, \App\Enums\TransactionStatus::AwaitingAdministration, \App\Enums\TransactionStatus::Completed])
+            @php($canCorrectByWeigher = auth()->user()->role === \App\Enums\Role::Weighing && auth()->user()->hasPermission('weighing.record') && (in_array($transaction->status, $editableWeighingStatuses, true) || (($canVerifyTare || $canVerifyGross) && in_array($transaction->status, $legacyVerificationStatuses, true))))
+            @php($canCorrectBySupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && in_array($transaction->status, $editableWeighingStatuses, true))
             @if ($canCorrectByWeigher || $canCorrectBySupervisor)
                 <div class="internal-form-grid">
                     @foreach (['tare' => 'Tara', 'gross' => 'Bruto'] as $stage => $label)
@@ -439,11 +383,11 @@
                             <form method="POST" action="{{ route('weighing.correct', [$transaction, $currentWeighing]) }}" class="internal-correction-form">
                                 @csrf @method('PATCH')
                                 <input type="hidden" name="stage" value="{{ $stage }}">
-                                <strong>Koreksi {{ $label }} (Kg)</strong>
-                                <input name="weight" type="number" step="0.001" min="0" max="99999999999.999" value="{{ $currentWeighing->{$stage.'_weight'} }}" required>
-                                <label for="reason-{{ $stage }}">Alasan koreksi wajib</label>
-                                <textarea id="reason-{{ $stage }}" name="reason" rows="2" minlength="5" maxlength="2000" required></textarea>
-                                <button class="internal-button internal-button-secondary" type="submit">Simpan koreksi {{ $label }}</button>
+                                <label for="weight-{{ $stage }}">Ubah {{ $label }} (Kg)</label>
+                                <input id="weight-{{ $stage }}" name="weight" type="text" inputmode="decimal" data-weight-input value="{{ \App\Support\WeightFormatter::format($currentWeighing->{$stage.'_weight'}) }}" required>
+                                @error('weight')<small class="internal-field-error">{{ $message }}</small>@enderror
+                                <small class="internal-field-help">Perubahan dicatat otomatis, dokumen diperbarui, dan verifikasi lama dibatalkan.</small>
+                                <button class="internal-button internal-button-secondary" type="submit">Simpan {{ $label }} terbaru</button>
                             </form>
                         @endif
                     @endforeach
@@ -488,7 +432,7 @@
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">RIWAYAT KEPUTUSAN</span><h2>Persetujuan dan koreksi</h2></div></div>
         <div class="internal-history-list">
             @forelse ($transaction->approvals->sortByDesc('created_at') as $approval)
-                <article class="internal-history-item"><strong>{{ $approval->decision->label() }}</strong><span>{{ $approval->approver->name }} · {{ $approval->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span><p>Aktual {{ \App\Support\WeightFormatter::format($approval->actual_tonnage) }} Kg · Dokumen {{ $approval->document_tonnage !== null ? \App\Support\WeightFormatter::format($approval->document_tonnage) : 'tidak tersedia' }} Kg · Selisih {{ $approval->tonnage_difference !== null ? \App\Support\WeightFormatter::format($approval->tonnage_difference) : 'tidak dihitung' }} Kg</p>@if ($approval->note)<p>{{ $approval->note }}</p>@endif</article>
+                <article class="internal-history-item"><strong>{{ $approval->decision->label() }}</strong><span>{{ $approval->approver->name }} · Supervisor · {{ $approval->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span><p>Aktual {{ \App\Support\WeightFormatter::format($approval->actual_tonnage) }} Kg · Dokumen {{ $approval->document_tonnage !== null ? \App\Support\WeightFormatter::format($approval->document_tonnage) : 'tidak tersedia' }} Kg · Selisih {{ $approval->tonnage_difference !== null ? \App\Support\WeightFormatter::format($approval->tonnage_difference) : 'tidak dihitung' }} Kg</p>@if ($approval->note)<p>{{ $approval->note }}</p>@endif</article>
             @empty
                 <div class="internal-empty"><strong>Belum ada keputusan Supervisor</strong></div>
             @endforelse
@@ -505,14 +449,29 @@
             <div class="internal-history-list">
                 @forelse ($weighingAuditHistory as $event)
                     @php($properties = $event->properties ?? [])
+                    @php($activityLabel = match ($event->event) {
+                        'weighing.tare_recorded' => 'Tara berhasil dicatat',
+                        'weighing.tare_verified' => 'Tara telah diverifikasi',
+                        'weighing.gross_recorded' => 'Bruto berhasil dicatat',
+                        'weighing.gross_verified' => 'Bruto telah diverifikasi',
+                        'weighing.value_corrected' => data_get($properties, 'stage') === 'tare' ? 'Angka Tara diubah' : 'Angka Bruto diubah',
+                        default => 'Aktivitas penimbangan',
+                    })
+                    @php($activityRoleValue = (string) (data_get($properties, 'role') ?? $event->user?->role?->value ?? ''))
+                    @php($activityRole = \App\Enums\Role::tryFrom($activityRoleValue)?->label() ?? 'Peran tidak tercatat')
                     <article class="internal-history-item">
-                        <strong>{{ $event->event === 'weighing.value_corrected' ? 'Koreksi '.strtoupper((string) data_get($properties, 'stage')) : ($event->event === 'weighing.tare_verified' ? 'Verifikasi Tara' : 'Verifikasi Bruto') }}</strong>
-                        <span>{{ $event->user?->name ?? 'Pengguna tidak lagi tersedia' }} · {{ data_get($properties, 'role', 'peran tidak tercatat') }} · {{ $event->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i:s') }} WIB</span>
+                        <strong>{{ $activityLabel }}</strong>
+                        <span>{{ $event->user?->name ?? 'Pengguna tidak lagi tersedia' }} · {{ $activityRole }} · {{ $event->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i:s') }} WIB</span>
                         @if ($event->event === 'weighing.value_corrected')
-                            <p>Nilai {{ data_get($properties, 'old_value') }} → {{ data_get($properties, 'new_value') }} · waktu timbang asli {{ data_get($properties, 'weighed_at_unchanged') }}</p>
-                            <p>Alasan: {{ $event->reason ?: 'Tidak tercatat' }}</p>
+                            <p>Nilai berubah dari {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'old_value')) }} Kg menjadi {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'new_value')) }} Kg.</p>
+                        @elseif ($event->event === 'weighing.tare_recorded')
+                            <p>Tara dicatat sebesar {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'tare_weight')) }} Kg.</p>
+                        @elseif ($event->event === 'weighing.gross_recorded')
+                            <p>Bruto dicatat sebesar {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'gross_weight')) }} Kg · Netto {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'net_weight')) }} Kg.</p>
+                        @elseif ($event->event === 'weighing.tare_verified')
+                            <p>Tara {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'tare_weight')) }} Kg dinyatakan benar.</p>
                         @else
-                            <p>Status {{ data_get($properties, 'status_before') }} → {{ data_get($properties, 'status_after') }}.</p>
+                            <p>Bruto {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'gross_weight')) }} Kg dan Netto {{ \App\Support\WeightFormatter::format((string) data_get($properties, 'net_weight')) }} Kg dinyatakan benar.</p>
                         @endif
                     </article>
                 @empty

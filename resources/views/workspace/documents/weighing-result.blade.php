@@ -31,6 +31,10 @@
             <tr><th>Material</th><td>{{ $transportSnapshot['waste_type']['name'] ?: '—' }}</td></tr>
             <tr><th>{{ $stage === 'tare' ? 'Tara (Kg)' : 'Bruto (Kg)' }}</th><td>{{ \App\Support\WeightFormatter::format($stage === 'tare' ? $record->tare_weight : $record->gross_weight) }}</td></tr>
             <tr><th>Waktu</th><td>{{ ($stage === 'tare' ? $record->tare_weighed_at : $record->gross_weighed_at)?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+            @if (($stage === 'tare' ? $record->tare_corrected_at : $record->gross_corrected_at) !== null)
+                <tr><th>Terakhir diubah oleh</th><td>{{ ($stage === 'tare' ? $record->tareCorrector : $record->grossCorrector)?->name ?? 'Pengguna tidak lagi tersedia' }}</td></tr>
+                <tr><th>Waktu perubahan terakhir</th><td>{{ ($stage === 'tare' ? $record->tare_corrected_at : $record->gross_corrected_at)->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') }} WIB</td></tr>
+            @endif
             <tr><th>Status verifikasi</th><td>{{ $verificationStatus }}</td></tr>
         </table>
     @else
@@ -62,10 +66,18 @@
         <tr><th>Waktu timbang Tara</th><td>{{ $record->tare_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat terpisah' }} WIB</td></tr>
         <tr><th>Petugas Tara</th><td>{{ $record->tareWeigher?->name ?? $record->weigher?->name ?? 'Tidak tercatat' }}</td></tr>
         <tr><th>Waktu pencatatan Tara di WASTERA</th><td>{{ $record->created_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+        @if ($record->tare_corrected_at)
+            <tr><th>Tara terakhir diubah oleh</th><td>{{ $record->tareCorrector?->name ?? 'Pengguna tidak lagi tersedia' }}</td></tr>
+            <tr><th>Waktu perubahan Tara terakhir</th><td>{{ $record->tare_corrected_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') }} WIB</td></tr>
+        @endif
         <tr><th>Bruto (Kg)</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? \App\Support\WeightFormatter::format($record->gross_weight) : 'Belum dicatat' }}</td></tr>
         <tr><th>Waktu timbang Bruto</th><td>{{ ! $is_tare_snapshot ? ($record->gross_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Belum dicatat') : 'Belum dicatat' }}</td></tr>
         <tr><th>Petugas Bruto</th><td>{{ ! $is_tare_snapshot ? ($record->grossWeigher?->name ?? ($record->gross_weighed_at ? $record->weigher?->name : 'Belum dicatat')) : 'Belum dicatat' }}</td></tr>
-        <tr><th>Waktu pencatatan Bruto di WASTERA</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? $record->updated_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s').' WIB' : 'Belum dicatat' }}</td></tr>
+        <tr><th>Waktu pencatatan Bruto di WASTERA</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? $record->gross_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s').' WIB' : 'Belum dicatat' }}</td></tr>
+        @if (! $is_tare_snapshot && $record->gross_corrected_at)
+            <tr><th>Bruto terakhir diubah oleh</th><td>{{ $record->grossCorrector?->name ?? 'Pengguna tidak lagi tersedia' }}</td></tr>
+            <tr><th>Waktu perubahan Bruto terakhir</th><td>{{ $record->gross_corrected_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') }} WIB</td></tr>
+        @endif
         <tr><th>Netto (Bruto − Tara) (Kg)</th><td><strong>{{ ! $is_tare_snapshot && $record->net_weight !== null ? \App\Support\WeightFormatter::format($record->net_weight) : 'Belum dihitung' }}</strong></td></tr>
         <tr><th>Status dokumen</th><td><span class="status">{{ $stage === 'tare' ? 'Belum lengkap — menunggu Bruto' : ($stage === 'correction' ? 'Koreksi disetujui — penimbangan ulang menunggu' : 'Catatan timbang '.$record->version) }}</span></td></tr>
         <tr><th>Status verifikasi</th><td><span class="status">{{ $verificationStatus }}</span></td></tr>

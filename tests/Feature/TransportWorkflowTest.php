@@ -1977,7 +1977,7 @@ class TransportWorkflowTest extends TestCase
         $refreshedMetadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
 
         $this->assertStringStartsWith('%PDF', $refreshedPdf);
-        $this->assertSame(3, $refreshedMetadata['presentation_version']);
+        $this->assertSame(4, $refreshedMetadata['presentation_version']);
 
         $unauthorizedUser = User::factory()->create([
             'role' => Role::Operational,
@@ -2049,47 +2049,178 @@ class TransportWorkflowTest extends TestCase
             ->assertDownload('surat-jalan-terbaru.pdf');
     }
 
-    public function test_weighing_evidence_replacement_is_versioned_and_does_not_change_weight_values(): void
+    public function test_web_weighing_revisions_repeat_reset_verification_and_archive_updated_pdfs(): void
     {
         Storage::fake('transport_documents');
         [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture();
         $workflow = app(TransportWorkflow::class);
         $this->markInTransitWithWaybill($workflow, $transaction, $operator);
         $workflow->sendToWeighing($transaction, $operator);
-        $record = $this->recordWeighingPair($workflow, $transaction, $weigher, [
-            'tare_weight' => '100.000',
-            'gross_weight' => '500.000',
-            'ticket_prefix' => 'TICKET-EVIDENCE-VERSION',
-        ]);
-        Storage::disk('transport_documents')->put($record->tare_evidence_path, 'original tare proof');
 
         $this->actingAs($weigher, 'web')
-            ->post(route('weighing.evidence.replace', [$transaction, $record]), [
-                'stage' => 'tare',
-                'evidence' => UploadedFile::fake()->createWithContent('tare-replacement.pdf', 'replacement tare proof'),
-            ])
+            ->post(route('weighing.store', $transaction), ['tare_weight' => '1000'])
             ->assertRedirect(route('transactions.show', $transaction));
 
-        $evidence = $record->fresh()->evidenceVersions()->firstOrFail();
-        $this->assertSame('tare', $evidence->stage);
-        $this->assertSame(1, $evidence->version);
-        $this->assertSame('400.000', $record->fresh()->net_weight);
-        Storage::disk('transport_documents')->assertExists($record->tare_evidence_path);
-        Storage::disk('transport_documents')->assertExists($evidence->storage_path);
+        $record = $transaction->currentWeighing()->firstOrFail();
+        $originalTareTime = $record->tare_weighed_at;
+        $initialTareDocument = $record->resultDocuments()->where('stage', 'tare')->firstOrFail();
+        $this->assertSame('1000.000', $record->tare_weight);
+        Storage::disk('transport_documents')->assertExists($initialTareDocument->storage_path);
 
         $this->actingAs($weigher, 'web')
-            ->get(route('weighing.evidence.version', [
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('value="1.000"', false)
+            ->assertDontSee('Alasan koreksi wajib')
+            ->assertDontSee('Ganti bukti Tara')
+            ->assertDontSee('Ganti bukti Bruto');
+
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.verify-tare', [$transaction, $record]))
+            ->assertRedirect();
+        $this->assertNotNull($record->fresh()->tare_verified_at);
+
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.correct', [$transaction, $record]), [
+                'stage' => 'tare',
+                'weight' => '1.050',
+            ])
+            ->assertRedirect();
+
+        $record->refresh();
+        $this->assertSame('1050.000', $record->tare_weight);
+        $this->assertNull($record->tare_verified_at);
+        $this->assertNull($record->tare_verified_by);
+        $this->assertSame($originalTareTime->toISOString(), $record->tare_weighed_at->toISOString());
+        $this->assertSame(TransactionStatus::AwaitingTareVerification, $transaction->fresh()->status);
+        $revisedTareDocument = $record->resultDocuments()->where('stage', 'tare')->latest('version')->firstOrFail();
+        $this->assertGreaterThan($initialTareDocument->version, $revisedTareDocument->version);
+        Storage::disk('transport_documents')->assertExists($initialTareDocument->storage_path);
+        Storage::disk('transport_documents')->assertExists($revisedTareDocument->storage_path);
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('value="1.050"', false)
+            ->assertSee('Angka Tara diubah')
+            ->assertSee('1.000 Kg menjadi 1.050 Kg')
+            ->assertDontSee('weighing.value_corrected')
+            ->assertDontSee('awaiting_tare_verification');
+
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.verify-tare', [$transaction, $record]))
+            ->assertRedirect();
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+
+        $this->actingAs($weigher, 'web')
+            ->post(route('weighing.store', $transaction), ['gross_weight' => '5000'])
+            ->assertRedirect(route('transactions.show', $transaction));
+        $record->refresh();
+        $this->assertSame('3950.000', $record->net_weight);
+        $initialGrossDocument = $record->resultDocuments()->where('stage', 'gross')->firstOrFail();
+
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.correct', [$transaction, $record]), [
+                'stage' => 'gross',
+                'weight' => '5100',
+            ])
+            ->assertRedirect();
+        $record->refresh();
+        $this->assertSame('5100.000', $record->gross_weight);
+        $this->assertSame('4050.000', $record->net_weight);
+        $this->assertNull($record->gross_verified_at);
+        $this->assertSame(TransactionStatus::AwaitingGrossVerification, $transaction->fresh()->status);
+        $updatedGrossDocument = $record->resultDocuments()->where('stage', 'gross')->latest('version')->firstOrFail();
+        $this->assertGreaterThan($initialGrossDocument->version, $updatedGrossDocument->version);
+        Storage::disk('transport_documents')->assertExists($initialGrossDocument->storage_path);
+        Storage::disk('transport_documents')->assertExists($updatedGrossDocument->storage_path);
+
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.verify-gross', [$transaction, $record]))
+            ->assertRedirect();
+
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('value="1.050"', false)
+            ->assertSee('value="5.100"', false)
+            ->assertSee('4.050');
+
+        $this->actingAs($supervisor, 'web')
+            ->patch(route('weighing.correct', [$transaction, $record]), [
+                'stage' => 'tare',
+                'weight' => '1100',
+            ])
+            ->assertRedirect();
+        $record->refresh();
+        $this->assertSame('4000.000', $record->net_weight);
+        $this->assertNull($record->tare_verified_at);
+        $this->assertNull($record->gross_verified_at);
+        $this->assertSame(TransactionStatus::AwaitingTareVerification, $transaction->fresh()->status);
+
+        $this->actingAs($supervisor, 'web')
+            ->patch(route('weighing.correct', [$transaction, $record]), [
+                'stage' => 'gross',
+                'weight' => '5200',
+            ])
+            ->assertRedirect();
+        $record->refresh();
+        $this->assertSame('1100.000', $record->tare_weight);
+        $this->assertSame('5200.000', $record->gross_weight);
+        $this->assertSame('4100.000', $record->net_weight);
+        $this->assertSame(TransactionStatus::AwaitingTareVerification, $transaction->fresh()->status);
+        $this->assertSame(0.0, app(OperationalTonnageSummary::class)->byWasteCategory()['B3']['actual']);
+        $this->assertFalse($transaction->fresh()->isReadyForVendorInvoice());
+
+        $this->actingAs($supervisor, 'web')
+            ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
+            ->assertSessionHasErrors('transaction');
+
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.verify-tare', [$transaction, $record]))
+            ->assertRedirect();
+        $this->actingAs($weigher, 'web')
+            ->patch(route('weighing.verify-gross', [$transaction, $record]))
+            ->assertRedirect();
+        $this->actingAs($supervisor, 'web')
+            ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
+            ->assertRedirect(route('supervisor.approvals.index'));
+
+        $approval = $transaction->approvals()->latest('id')->firstOrFail();
+        $this->assertSame('4100.000', $approval->actual_tonnage);
+        $this->assertSame(TransactionStatus::Approved, $transaction->fresh()->status);
+        $this->assertSame(4100.0, app(OperationalTonnageSummary::class)->byWasteCategory()['B3']['actual']);
+
+        $tareDocuments = $record->fresh()->resultDocuments()->where('stage', 'tare')->orderBy('version')->get();
+        $grossDocuments = $record->fresh()->resultDocuments()->where('stage', 'gross')->orderBy('version')->get();
+        $this->assertCount(7, $tareDocuments);
+        $this->assertCount(8, $grossDocuments);
+        foreach ([$initialTareDocument, $initialGrossDocument, $revisedTareDocument, $updatedGrossDocument] as $archivedDocument) {
+            Storage::disk('transport_documents')->assertExists($archivedDocument->storage_path);
+        }
+
+        $latestGrossDocument = $grossDocuments->last();
+        $pdfResponse = $this->actingAs($supervisor, 'web')
+            ->get(route('weighing.result-document', [
                 'transaction' => $transaction,
                 'record' => $record,
-                'evidence' => $evidence,
-                'preview' => 1,
+                'snapshot' => 'gross',
             ]))
             ->assertOk()
-            ->assertHeader('Content-Disposition', 'inline; filename="tare-replacement.pdf"');
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertSame(
+            Storage::disk('transport_documents')->get($latestGrossDocument->storage_path),
+            $pdfResponse->getContent(),
+        );
 
-        $this->actingAs($weigher, 'web')
-            ->get(route('weighing.evidence.version', [$transaction, $record, $evidence]))
-            ->assertDownload('tare-replacement.pdf');
+        $audit = AuditLog::query()
+            ->where('event', 'weighing.value_corrected')
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame('gross', data_get($audit->properties, 'stage'));
+        $this->assertSame('5200.000', data_get($audit->properties, 'new_value'));
+        $this->assertSame(Role::Supervisor->value, data_get($audit->properties, 'role'));
+        $this->assertNull($audit->reason);
     }
 
     public function test_operational_staff_can_see_weighing_results_and_evidence_from_transaction_detail(): void

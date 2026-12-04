@@ -172,6 +172,8 @@ class TransportTransactionController extends Controller
                 ->where('subject_type', (new WeighingRecord)->getMorphClass())
                 ->whereIn('subject_id', $transaction->weighingRecords->modelKeys())
                 ->whereIn('event', [
+                    'weighing.tare_recorded',
+                    'weighing.gross_recorded',
                     'weighing.value_corrected',
                     'weighing.tare_verified',
                     'weighing.gross_verified',

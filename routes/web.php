@@ -253,7 +253,6 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
     Route::middleware('permission:weighing.record')->group(function (): void {
         Route::get('/transactions/{transaction}/weighing/create', [WeighingController::class, 'create'])->name('weighing.create');
         Route::post('/transactions/{transaction}/weighing', [WeighingController::class, 'store'])->name('weighing.store');
-        Route::post('/transactions/{transaction}/weighing/{record}/evidence', [WeighingController::class, 'replaceEvidence'])->name('weighing.evidence.replace');
     });
 
     Route::middleware(['role:timbang', 'permission:weighing.record'])->group(function (): void {
