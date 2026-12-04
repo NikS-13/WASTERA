@@ -69,6 +69,7 @@ class ApprovalController extends Controller
                 ApprovalDecision::from($data['decision']),
                 isset($data['note']) ? trim($data['note']) : null,
                 $request->user(),
+                requireWeighingVerification: true,
             );
             $record = WeighingRecord::findOrFail($approval->weighing_record_id);
             $stageArtifacts = $documents->persistStageSnapshots(

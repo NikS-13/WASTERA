@@ -243,6 +243,10 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
 
     Route::middleware(['role:supervisor', 'permission:any,verification.approve,verification.reject,verification.revision'])->group(function (): void {
         Route::post('/transactions/{transaction}/approval', [ApprovalController::class, 'decide'])->name('supervisor.approvals.decide');
+        Route::patch('/transactions/{transaction}/weighing/{record}/verify/{stage}', [WeighingController::class, 'verifySupervisorStage'])
+            ->whereIn('stage', ['tare', 'gross'])
+            ->middleware('permission:verification.approve')
+            ->name('weighing.supervisor-verify');
         Route::patch('/corrections/{correction}/decision', [ApprovalController::class, 'decideCorrection'])->name('supervisor.corrections.decide');
     });
 

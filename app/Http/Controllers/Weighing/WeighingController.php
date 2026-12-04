@@ -223,6 +223,26 @@ class WeighingController extends Controller
         return back()->with('status', 'Bruto dan Netto sudah terverifikasi Petugas Timbang. Hasil sekarang menunggu persetujuan akhir Supervisor.');
     }
 
+    public function verifySupervisorStage(
+        Request $request,
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        string $stage,
+        TransportWorkflow $workflow,
+        WeighingResultDocumentService $documents,
+        AuditTrail $auditTrail,
+    ): RedirectResponse {
+        abort_unless($record->transport_transaction_id === $transaction->id, 404);
+        abort_unless(in_array($stage, ['tare', 'gross'], true), 404);
+
+        $workflow->verifySupervisorStage($transaction, $record, $stage, $request->user());
+        $this->refreshStageDocuments($transaction, $record, [$stage], $documents, $auditTrail, $request->user());
+
+        return back()->with('status', $stage === 'tare'
+            ? 'Tara terbaru berhasil diverifikasi Supervisor. Verifikasi Bruto sebelum memberikan persetujuan akhir.'
+            : 'Bruto dan Netto terbaru berhasil diverifikasi Supervisor. Hasil siap untuk persetujuan akhir.');
+    }
+
     public function correctValue(
         Request $request,
         TransportTransaction $transaction,

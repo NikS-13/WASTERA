@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ApprovalDecision;
+use App\Enums\Role;
 use App\Enums\TransactionStatus;
 use App\Models\Approval;
 use App\Models\AuditLog;
@@ -57,6 +58,11 @@ class TransportProgressTimeline
             && $weighing->net_weight !== null
             && $weighing->gross_weighed_at !== null;
         $grossVerified = $weighing?->gross_verified_at !== null;
+        $tareVerifierRole = $weighing?->tareVerifier?->role?->label() ?? Role::Weighing->label();
+        $grossVerifierRole = $weighing?->grossVerifier?->role?->label() ?? Role::Weighing->label();
+        $stageVerificationRole = $status === TransactionStatus::ReverificationRequired
+            ? Role::Supervisor->label()
+            : Role::Weighing->label();
         $invoice = $transaction->vendorInvoices->sortByDesc('created_at')->first();
         $legacyInvoice = $transaction->invoices->sortByDesc('created_at')->first();
         $invoiceRecordedAt = $invoice?->created_at ?? $legacyInvoice?->created_at;
@@ -108,7 +114,8 @@ class TransportProgressTimeline
                 },
                 $latestCorrection->decision_note ? 'Catatan Supervisor: '.$latestCorrection->decision_note : 'Belum ada catatan keputusan Supervisor.',
             ];
-        } elseif ($latestApproval instanceof Approval) {
+        } elseif (! in_array($status, [TransactionStatus::AwaitingApproval, TransactionStatus::ReverificationRequired], true)
+            && $latestApproval instanceof Approval) {
             $supervisorEventAt = $latestApproval->created_at;
             $supervisorActor = $latestApproval->approver?->name;
             $supervisorStatus = match ($latestApproval->decision) {
@@ -126,7 +133,7 @@ class TransportProgressTimeline
             $supervisorStatus = 'active';
             $supervisorDetails = [
                 $status === TransactionStatus::ReverificationRequired
-                    ? 'Hasil timbang berubah setelah persetujuan dan menunggu persetujuan ulang Supervisor.'
+                    ? 'Nilai timbang berubah dan menunggu verifikasi Supervisor tanpa mengulang pencatatan penimbangan.'
                     : 'Hasil timbang menunggu keputusan Supervisor.',
                 'Dilakukan oleh: Supervisor sesuai hak akses persetujuan.',
             ];
@@ -218,7 +225,7 @@ class TransportProgressTimeline
             $this->stage(
                 5,
                 'Penimbangan Tara',
-                'Petugas Timbang mencatat dan memverifikasi berat kendaraan kosong; PDF Timbang 1 dibuat otomatis.',
+                'Berat kendaraan kosong dicatat dan diverifikasi; PDF Timbang 1 dibuat otomatis.',
                 $tareVerified ? 'completed' : (in_array($status, [TransactionStatus::AwaitingWeighing, TransactionStatus::AwaitingTareVerification], true) ? 'active' : ($weighing?->tare_weight !== null ? 'waiting' : 'pending')),
                 $weighing?->tare_weighed_at,
                 $weighing?->tareWeigher?->name ?? $weighing?->weigher?->name,
@@ -227,8 +234,14 @@ class TransportProgressTimeline
                         ? 'Tara: '.WeightFormatter::format($weighing->tare_weight).' Kg'.($tareRecorded ? '' : ' · waktu tahap lama tidak tersedia')
                         : 'Tara belum dicatat.',
                     'Dilakukan oleh: Petugas Timbang sebelum limbah dimuat.',
-                    $tareVerified ? 'Tara telah diverifikasi dan siap dilanjutkan ke pemuatan.' : 'Tara harus diverifikasi sebelum pemuatan.',
-                    $tareRecorded ? 'Tahap berikutnya: verifikasi Tara, lalu Petugas Operasional menandai pemuatan selesai.' : 'Tindakan berikutnya: catat Tara pada antrean penimbangan.',
+                    $tareVerified ? 'Tara telah diverifikasi oleh '.$tareVerifierRole.'.' : 'Tara harus diverifikasi oleh '.$stageVerificationRole.'.',
+                    $tareRecorded
+                        ? ($status === TransactionStatus::ReverificationRequired
+                            ? ($tareVerified
+                                ? 'Tara terbaru sudah diverifikasi Supervisor; lanjutkan verifikasi Bruto dan Netto.'
+                                : 'Tindakan berikutnya: Supervisor verifikasi Tara terbaru tanpa mengulang penimbangan.')
+                            : 'Tahap berikutnya: verifikasi Tara, lalu Petugas Operasional menandai pemuatan selesai.')
+                        : 'Tindakan berikutnya: catat Tara pada antrean penimbangan.',
                 ],
             ),
             $this->stage(
@@ -259,8 +272,12 @@ class TransportProgressTimeline
                         ? 'Netto: '.WeightFormatter::format($weighing->net_weight).' Kg'
                         : 'Netto belum dihitung.',
                     'Dilakukan oleh: Petugas Timbang setelah pemuatan selesai.',
-                    $grossVerified ? 'Bruto dan Netto telah diverifikasi Petugas Timbang.' : 'Bruto dan Netto harus diverifikasi Petugas Timbang sebelum dikirim kepada Supervisor.',
-                    $grossRecorded ? 'Netto dihitung otomatis oleh sistem sebagai Bruto dikurangi Tara.' : 'Tindakan berikutnya: catat Bruto pada antrean penimbangan.',
+                    $grossVerified ? 'Bruto dan Netto telah diverifikasi oleh '.$grossVerifierRole.'.' : 'Bruto dan Netto harus diverifikasi oleh '.$stageVerificationRole.'.',
+                    $grossRecorded
+                        ? ($status === TransactionStatus::ReverificationRequired
+                            ? 'Tindakan berikutnya: Supervisor verifikasi Bruto dan Netto terbaru tanpa mengulang penimbangan.'
+                            : 'Netto dihitung otomatis oleh sistem sebagai Bruto dikurangi Tara.')
+                        : 'Tindakan berikutnya: catat Bruto pada antrean penimbangan.',
                 ],
             ),
             $this->stage(

@@ -373,6 +373,25 @@
                     <button class="internal-button" type="submit">{{ $canVerifyTare ? 'Verifikasi Tara sudah benar' : 'Verifikasi Bruto dan Netto sudah benar' }}</button>
                 </form>
             @endif
+            @php($canVerifySupervisorTare = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && $transaction->status === \App\Enums\TransactionStatus::ReverificationRequired && $currentWeighing->tare_weight !== null && $currentWeighing->tare_weighed_at !== null && $currentWeighing->tare_verified_at === null)
+            @php($canVerifySupervisorGross = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && $transaction->status === \App\Enums\TransactionStatus::ReverificationRequired && $currentWeighing->tare_verified_at !== null && $currentWeighing->gross_weight !== null && $currentWeighing->gross_weighed_at !== null && $currentWeighing->gross_verified_at === null)
+            @if ($canVerifySupervisorTare || $canVerifySupervisorGross)
+                <div class="internal-action-toolbar internal-section-gap">
+                    <p class="internal-field-help">Nilai yang diubah diverifikasi Supervisor tanpa mengulang pencatatan timbang.</p>
+                    @if ($canVerifySupervisorTare)
+                        <form method="POST" action="{{ route('weighing.supervisor-verify', [$transaction, $currentWeighing, 'tare']) }}">
+                            @csrf @method('PATCH')
+                            <button class="internal-button" type="submit">Verifikasi Tara terbaru</button>
+                        </form>
+                    @endif
+                    @if ($canVerifySupervisorGross)
+                        <form method="POST" action="{{ route('weighing.supervisor-verify', [$transaction, $currentWeighing, 'gross']) }}">
+                            @csrf @method('PATCH')
+                            <button class="internal-button" type="submit">Verifikasi Bruto dan Netto terbaru</button>
+                        </form>
+                    @endif
+                </div>
+            @endif
             @php($editableWeighingStatuses = [\App\Enums\TransactionStatus::AwaitingTareVerification, \App\Enums\TransactionStatus::AwaitingLoading, \App\Enums\TransactionStatus::AwaitingGrossWeighing, \App\Enums\TransactionStatus::AwaitingGrossVerification, \App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::RevisionRequired, \App\Enums\TransactionStatus::SupervisorRejected, \App\Enums\TransactionStatus::ReverificationRequired, \App\Enums\TransactionStatus::Approved, \App\Enums\TransactionStatus::AwaitingAdministration, \App\Enums\TransactionStatus::Completed])
             @php($canCorrectByWeigher = auth()->user()->role === \App\Enums\Role::Weighing && auth()->user()->hasPermission('weighing.record') && (in_array($transaction->status, $editableWeighingStatuses, true) || (($canVerifyTare || $canVerifyGross) && in_array($transaction->status, $legacyVerificationStatuses, true))))
             @php($canCorrectBySupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && in_array($transaction->status, $editableWeighingStatuses, true))
@@ -393,37 +412,29 @@
                     @endforeach
                 </div>
             @endif
-        </section>
-    @endif
-
-    @if ((auth()->user()->hasPermission('verification.approve') || auth()->user()->hasPermission('verification.reject') || auth()->user()->hasPermission('verification.revision')) && in_array($transaction->status, [\App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::ReverificationRequired], true))
-        @php($currentWeighing = $transaction->currentWeighing)
-        @php($difference = $currentWeighing && $transaction->document_tonnage !== null ? (float) $currentWeighing->net_weight - (float) $transaction->document_tonnage : null)
-        <section class="internal-panel internal-section-gap">
-            <div class="internal-panel-heading"><div><span class="internal-eyebrow">TINJAUAN SUPERVISOR</span><h2>Rekonsiliasi tonase</h2></div></div>
-            <div class="internal-reconciliation-grid">
-                <article><span>Tonase aktual (Netto Kg)</span><strong>{{ $currentWeighing ? \App\Support\WeightFormatter::format($currentWeighing->net_weight) : '—' }}</strong></article>
-                <article><span>Tonase dokumen (Kg)</span><strong>{{ $transaction->document_tonnage !== null ? \App\Support\WeightFormatter::format($transaction->document_tonnage) : 'Tidak tersedia' }}</strong></article>
-                <article><span>Selisih (Kg)</span><strong>{{ $difference !== null ? \App\Support\WeightFormatter::format($difference) : 'Tidak dapat dihitung' }}</strong></article>
-            </div>
-            <p class="internal-field-help">Nilai berat menggunakan kilogram (Kg). Selisih ditampilkan sebagai informasi, tanpa toleransi atau persetujuan otomatis.</p>
-            <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" class="internal-approval-form">
-                @csrf
-                <label for="approval-note">Catatan keputusan (wajib untuk penolakan/revisi)</label>
-                <textarea id="approval-note" name="note" rows="3" maxlength="4000" placeholder="Catatan pemeriksaan Supervisor"></textarea>
-                <small class="internal-field-help">Jelaskan alasan bila memilih Minta revisi atau Tolak. Periksa data dan dokumen sebelum memutuskan.</small>
-                <div class="internal-action-toolbar">
-                    @if (auth()->user()->hasPermission('verification.approve'))
-                        <button class="internal-button" type="submit" name="decision" value="approved" data-confirm="Setujui transaksi berdasarkan data yang diperiksa?">Setujui</button>
-                    @endif
-                    @if (auth()->user()->hasPermission('verification.revision'))
-                        <button class="internal-button internal-button-secondary" type="submit" name="decision" value="revision_required">Minta revisi</button>
-                    @endif
-                    @if (auth()->user()->hasPermission('verification.reject'))
-                        <button class="internal-table-link internal-danger-link" type="submit" name="decision" value="rejected" data-confirm="Tolak transaksi ini? Catatan wajib diisi.">Tolak</button>
-                    @endif
+            @php($canDecideAsSupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && (auth()->user()->hasPermission('verification.approve') || auth()->user()->hasPermission('verification.reject') || auth()->user()->hasPermission('verification.revision')) && in_array($transaction->status, [\App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::ReverificationRequired], true) && $currentWeighing->tare_verified_at !== null && $currentWeighing->gross_verified_at !== null)
+            @if ($canDecideAsSupervisor)
+                <div class="internal-section-gap">
+                    <div class="internal-panel-heading"><div><span class="internal-eyebrow">PERSETUJUAN HASIL TIMBANG</span><h3>Keputusan akhir Supervisor</h3></div></div>
+                    <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" class="internal-approval-form">
+                        @csrf
+                        <label for="approval-note">Catatan keputusan (wajib untuk penolakan/revisi)</label>
+                        <textarea id="approval-note" name="note" rows="3" maxlength="4000" placeholder="Catatan pemeriksaan Supervisor"></textarea>
+                        <small class="internal-field-help">Tara dan Bruto terbaru sudah diverifikasi. Setujui hasil ini atau minta revisi/tolak bila masih belum benar.</small>
+                        <div class="internal-action-toolbar">
+                            @if (auth()->user()->hasPermission('verification.approve'))
+                                <button class="internal-button" type="submit" name="decision" value="approved" data-confirm="Setujui hasil penimbangan terbaru?">Setujui hasil timbang</button>
+                            @endif
+                            @if (auth()->user()->hasPermission('verification.revision'))
+                                <button class="internal-button internal-button-secondary" type="submit" name="decision" value="revision_required">Minta revisi</button>
+                            @endif
+                            @if (auth()->user()->hasPermission('verification.reject'))
+                                <button class="internal-table-link internal-danger-link" type="submit" name="decision" value="rejected" data-confirm="Tolak transaksi ini? Catatan wajib diisi.">Tolak</button>
+                            @endif
+                        </div>
+                    </form>
                 </div>
-            </form>
+            @endif
         </section>
     @endif
 

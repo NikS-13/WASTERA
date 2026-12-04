@@ -2144,7 +2144,9 @@ class TransportWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('value="1.050"', false)
             ->assertSee('value="5.100"', false)
-            ->assertSee('4.050');
+            ->assertSee('4.050')
+            ->assertDontSee('TINJAUAN SUPERVISOR')
+            ->assertSee('Setujui hasil timbang');
 
         $this->actingAs($supervisor, 'web')
             ->patch(route('weighing.correct', [$transaction, $record]), [
@@ -2156,7 +2158,7 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame('4000.000', $record->net_weight);
         $this->assertNull($record->tare_verified_at);
         $this->assertNull($record->gross_verified_at);
-        $this->assertSame(TransactionStatus::AwaitingTareVerification, $transaction->fresh()->status);
+        $this->assertSame(TransactionStatus::ReverificationRequired, $transaction->fresh()->status);
 
         $this->actingAs($supervisor, 'web')
             ->patch(route('weighing.correct', [$transaction, $record]), [
@@ -2168,7 +2170,18 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame('1100.000', $record->tare_weight);
         $this->assertSame('5200.000', $record->gross_weight);
         $this->assertSame('4100.000', $record->net_weight);
-        $this->assertSame(TransactionStatus::AwaitingTareVerification, $transaction->fresh()->status);
+        $this->assertSame(TransactionStatus::ReverificationRequired, $transaction->fresh()->status);
+        $timeline = app(\App\Services\TransportProgressTimeline::class)->for($transaction->fresh());
+        $this->assertSame('waiting', $timeline[4]['status']);
+        $this->assertSame('waiting', $timeline[6]['status']);
+        $this->assertSame('active', $timeline[8]['status']);
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertDontSee('TINJAUAN SUPERVISOR')
+            ->assertSee('Verifikasi Tara terbaru')
+            ->assertDontSee('Verifikasi Bruto dan Netto terbaru')
+            ->assertDontSee('Setujui hasil timbang');
         $this->assertSame(0.0, app(OperationalTonnageSummary::class)->byWasteCategory()['B3']['actual']);
         $this->assertFalse($transaction->fresh()->isReadyForVendorInvoice());
 
@@ -2176,12 +2189,37 @@ class TransportWorkflowTest extends TestCase
             ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
             ->assertSessionHasErrors('transaction');
 
-        $this->actingAs($weigher, 'web')
-            ->patch(route('weighing.verify-tare', [$transaction, $record]))
+        $this->actingAs($supervisor, 'web')
+            ->patch(route('weighing.supervisor-verify', [$transaction, $record, 'tare']))
             ->assertRedirect();
-        $this->actingAs($weigher, 'web')
-            ->patch(route('weighing.verify-gross', [$transaction, $record]))
+        $record->refresh();
+        $this->assertNotNull($record->tare_verified_at);
+        $this->assertSame($supervisor->id, $record->tare_verified_by);
+        $this->assertNull($record->gross_verified_at);
+        $this->assertSame(TransactionStatus::ReverificationRequired, $transaction->fresh()->status);
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('Verifikasi Bruto dan Netto terbaru')
+            ->assertDontSee('Setujui hasil timbang');
+
+        $this->actingAs($supervisor, 'web')
+            ->patch(route('weighing.supervisor-verify', [$transaction, $record, 'gross']))
             ->assertRedirect();
+        $record->refresh();
+        $this->assertSame($supervisor->id, $record->gross_verified_by);
+        $this->assertSame(TransactionStatus::AwaitingApproval, $transaction->fresh()->status);
+        $supervisorVerification = AuditLog::query()
+            ->where('event', 'weighing.gross_verified')
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame(Role::Supervisor->value, data_get($supervisorVerification->properties, 'role'));
+        $this->assertSame('4100.000', data_get($supervisorVerification->properties, 'net_weight'));
+        $this->actingAs($supervisor, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertDontSee('TINJAUAN SUPERVISOR')
+            ->assertSee('Setujui hasil timbang');
         $this->actingAs($supervisor, 'web')
             ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
             ->assertRedirect(route('supervisor.approvals.index'));
