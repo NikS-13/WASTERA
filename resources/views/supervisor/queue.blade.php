@@ -17,14 +17,14 @@
                 @forelse ($transactions as $transaction)
                     @php($net = $transaction->currentWeighing?->net_weight)
                     @php($delta = $net !== null && $transaction->document_tonnage !== null ? (float) $net - (float) $transaction->document_tonnage : null)
-                    <tr><td data-label="Nomor transaksi"><strong>{{ $transaction->transaction_number }}</strong></td><td data-label="Vendor">{{ $transaction->vendor->name }}</td><td data-label="Tonase aktual">{{ $net !== null ? number_format((float) $net, 3, ',', '.') : '—' }}</td><td data-label="Tonase dokumen">{{ $transaction->document_tonnage !== null ? number_format((float) $transaction->document_tonnage, 3, ',', '.') : 'Tidak tersedia' }}</td><td data-label="Selisih">{{ $delta !== null ? number_format($delta, 3, ',', '.') : 'Tidak dapat dihitung' }}</td><td data-label="Dokumen terbaru">{{ $transaction->latestDocuments->whereIn('verification_status', ['pending', 'needs_revision'])->count() }} menunggu pemeriksaan · {{ $transaction->latestDocuments->count() }} dokumen</td><td data-label="Tindakan"><a class="internal-button internal-button-secondary" href="{{ route('transactions.show', $transaction) }}">Periksa</a></td></tr>
+                    <tr><td data-label="Nomor transaksi"><strong>{{ $transaction->transaction_number }}</strong></td><td data-label="Vendor">{{ $transaction->vendor->name }}</td><td data-label="Tonase aktual (Kg)">{{ $net !== null ? \App\Support\WeightFormatter::format($net) : '—' }}</td><td data-label="Tonase dokumen (Kg)">{{ $transaction->document_tonnage !== null ? \App\Support\WeightFormatter::format($transaction->document_tonnage) : 'Tidak tersedia' }}</td><td data-label="Selisih (Kg)">{{ $delta !== null ? \App\Support\WeightFormatter::format($delta) : 'Tidak dapat dihitung' }}</td><td data-label="Dokumen terbaru">{{ $transaction->latestDocuments->whereIn('verification_status', ['pending', 'needs_revision'])->count() }} menunggu pemeriksaan · {{ $transaction->latestDocuments->count() }} dokumen</td><td data-label="Tindakan"><a class="internal-button internal-button-secondary" href="{{ route('transactions.show', $transaction) }}">Periksa</a></td></tr>
                 @empty
                     <tr><td class="internal-table-empty" colspan="7">Tidak ada transaksi yang menunggu persetujuan.</td></tr>
                 @endforelse
             </tbody>
         </table></div>
         <div class="internal-pagination">{{ $transactions->links() }}</div>
-        <p class="internal-field-help">Satuan berat belum ditentukan; angka mengikuti satuan input dan tidak dikonversi.</p>
+        <p class="internal-field-help">Nilai berat menggunakan kilogram (Kg). Data historis dipertahankan tanpa konversi.</p>
     </section>
     <section class="internal-panel internal-section-gap">
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">KOREKSI TIMBANG</span><h2>Permintaan yang menunggu</h2></div></div>
@@ -34,7 +34,7 @@
                 @forelse ($corrections as $correction)
                     <tr>
                         <td data-label="Nomor transaksi"><a class="internal-table-link" href="{{ route('transactions.show', $correction->transaction) }}">{{ $correction->transaction->transaction_number }}</a></td>
-                        <td data-label="Hasil timbang">v{{ $correction->weighingRecord->version }} · netto {{ number_format((float) $correction->weighingRecord->net_weight, 3, ',', '.') }}</td>
+                        <td data-label="Hasil timbang">v{{ $correction->weighingRecord->version }} · netto {{ \App\Support\WeightFormatter::format($correction->weighingRecord->net_weight) }} Kg</td>
                         <td data-label="Diminta oleh">{{ $correction->requester->name }}</td>
                         <td data-label="Alasan">{{ $correction->request_reason }}</td>
                         <td data-label="Keputusan">

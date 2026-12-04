@@ -12,6 +12,7 @@ use App\Models\WeighingRecord;
 use App\Services\AuditTrail;
 use App\Services\TransportWorkflow;
 use App\Services\WeighingResultDocumentService;
+use App\Support\WeightFormatter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -149,7 +150,7 @@ class WeighingController extends Controller
 
         return redirect()->route('transactions.show', $transaction)->with('status', $isTareStage
             ? 'Tara tersimpan dengan waktu server. Verifikasi hasil Tara sebelum Petugas Operasional menandai pemuatan selesai.'
-            : 'Bruto tersimpan dengan waktu server. Netto: '.number_format((float) $record->net_weight, 3, ',', '.').'. Verifikasi Bruto untuk mengirim hasil kepada Supervisor.');
+            : 'Bruto tersimpan dengan waktu server. Netto: '.WeightFormatter::format($record->net_weight).' Kg. Verifikasi Bruto untuk mengirim hasil kepada Supervisor.');
     }
 
     public function verifyTare(

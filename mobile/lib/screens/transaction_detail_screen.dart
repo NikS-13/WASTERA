@@ -8,6 +8,7 @@ import 'package:mobile/screens/transaction_form_screen.dart';
 import 'package:mobile/services/auth_failure.dart';
 import 'package:mobile/services/auth_repository.dart';
 import 'package:mobile/theme/wastera_theme.dart';
+import 'package:mobile/utils/weight_formatter.dart';
 import 'package:mobile/widgets/common/wastera_widgets.dart';
 
 class TransactionDetailScreen extends StatefulWidget {
@@ -934,7 +935,10 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
 
     if (current != null) {
       children.addAll([
-        _DetailRow(label: 'Tara (Kg)', value: current['tare_weight']),
+        _DetailRow(
+          label: 'Tara (Kg)',
+          value: formatWeight(current['tare_weight']),
+        ),
         _DetailRow(
           label: 'Waktu Tara',
           value: current['tare_weighed_at'] ?? 'Tidak tercatat terpisah',
@@ -943,7 +947,10 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
           label: 'Verifikasi Tara',
           value: current['tare_verified_at'] ?? 'Menunggu verifikasi',
         ),
-        _DetailRow(label: 'Bruto (Kg)', value: current['gross_weight']),
+        _DetailRow(
+          label: 'Bruto (Kg)',
+          value: formatWeight(current['gross_weight']),
+        ),
         _DetailRow(
           label: 'Waktu Bruto',
           value: current['gross_weighed_at'] ?? 'Belum dicatat',
@@ -952,7 +959,10 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
           label: 'Verifikasi Bruto',
           value: current['gross_verified_at'] ?? 'Menunggu verifikasi',
         ),
-        _DetailRow(label: 'Netto (Kg)', value: current['net_weight']),
+        _DetailRow(
+          label: 'Netto (Kg)',
+          value: formatWeight(current['net_weight']),
+        ),
       ]);
     } else {
       children.add(const Text('Belum ada hasil penimbangan.'));
@@ -1230,10 +1240,13 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                               .join(' · '),
                     ),
                     _DetailRow(
-                      label: 'Tonase dokumen',
-                      value: transaction['document_tonnage'],
+                      label: 'Tonase dokumen (Kg)',
+                      value: formatWeight(transaction['document_tonnage']),
                     ),
-                    _DetailRow(label: 'Netto', value: netWeight),
+                    _DetailRow(
+                      label: 'Netto (Kg)',
+                      value: formatWeight(netWeight),
+                    ),
                     _DetailRow(label: 'Catatan', value: transaction['notes']),
                   ],
                 ),

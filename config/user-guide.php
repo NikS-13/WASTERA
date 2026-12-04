@@ -313,7 +313,7 @@ return [
                 ['name' => 'Tarif jasa pengangkutan per ton (Rp)', 'description' => 'Biaya jasa vendor per ton Netto yang dipakai dalam perhitungan invoice otomatis; bukan harga jual limbah.'],
                 ['name' => 'Berlaku sejak / sampai', 'description' => 'Rentang masa berlaku. Tanggal akhir, bila diisi, tidak boleh sebelum tanggal mulai.'],
             ],
-            'tips' => ['Pastikan nilai dan masa berlaku sesuai kesepakatan vendor.', 'Satuan berat mengikuti data sistem; jangan mengasumsikan konversi ke m³.'],
+            'tips' => ['Pastikan nilai dan masa berlaku sesuai kesepakatan vendor.', 'Berat timbang disimpan dalam kilogram (Kg); tarif per ton mengikuti kontrak vendor.'],
         ],
         'weighing-queue' => [
             'title' => 'Antrean Penimbangan',
@@ -338,9 +338,9 @@ return [
             'when' => 'Tara saat kendaraan kosong sebelum muat; Bruto setelah kendaraan membawa muatan.',
             'steps' => ['Cocokkan nomor transaksi dan pelat kendaraan.', 'Pada tahap Tara, masukkan hanya berat kendaraan kosong.', 'Simpan Tara; waktu aktual dicatat otomatis oleh server dalam zona waktu Asia/Jakarta.', 'Verifikasi Tara sebelum pemuatan ditandai selesai.', 'Setelah pemuatan, buka transaksi yang sama dan masukkan hanya berat Bruto.', 'Simpan Bruto; waktu tahap ini dicatat terpisah dan Netto dihitung otomatis di server.', 'Verifikasi Bruto sebelum hasil diteruskan kepada Supervisor.'],
             'fields' => [
-                ['name' => 'Berat Tara', 'description' => 'Berat kendaraan kosong sebelum pemuatan.'],
-                ['name' => 'Berat Bruto', 'description' => 'Berat kendaraan beserta muatan setelah pemuatan; tidak boleh lebih kecil dari Tara.'],
-                ['name' => 'Netto', 'description' => 'Dihitung otomatis oleh server dengan rumus Bruto dikurangi Tara; tidak dapat diisi manual.'],
+                ['name' => 'Berat Tara (Kg)', 'description' => 'Berat kendaraan kosong sebelum pemuatan, dicatat dalam kilogram.'],
+                ['name' => 'Berat Bruto (Kg)', 'description' => 'Berat kendaraan beserta muatan setelah pemuatan dalam kilogram; tidak boleh lebih kecil dari Tara.'],
+                ['name' => 'Netto (Kg)', 'description' => 'Dihitung otomatis oleh server dengan rumus Bruto dikurangi Tara; tidak dapat diisi manual.'],
                 ['name' => 'Waktu pencatatan', 'description' => 'Dicatat otomatis oleh server untuk setiap tahap dalam zona waktu Asia/Jakarta; petugas tidak dapat mengubahnya.'],
                 ['name' => 'Dokumen Timbang 1 dan 2', 'description' => 'PDF terpisah untuk tahap Tara dan Bruto, dibuat otomatis dari data transaksi dan snapshot.'],
             ],
@@ -373,7 +373,7 @@ return [
             'function' => 'Memeriksa transaksi, hasil penimbangan, selisih, dokumen, dan permintaan koreksi.',
             'users' => 'Supervisor dengan permission pemeriksaan atau keputusan yang sesuai',
             'when' => 'Saat transaksi telah memiliki Tara dan Bruto lengkap dan berstatus menunggu persetujuan.',
-            'steps' => ['Buka rincian transaksi.', 'Cocokkan vendor, kendaraan, jenis limbah, lokasi, dan catatan.', 'Periksa Tara, Bruto, waktu, bukti, dan Netto.', 'Bandingkan tonase dokumen bila tersedia; satuan sistem belum ditetapkan.', 'Periksa dokumen terbaru dan catatan revisi.', 'Pilih hanya keputusan yang muncul sesuai permission akun.'],
+            'steps' => ['Buka rincian transaksi.', 'Cocokkan vendor, kendaraan, jenis limbah, lokasi, dan catatan.', 'Periksa Tara, Bruto, waktu, bukti, dan Netto dalam kilogram (Kg).', 'Bandingkan tonase dokumen bila tersedia; nilai berat ditampilkan dalam kilogram (Kg).', 'Periksa dokumen terbaru dan catatan revisi.', 'Pilih hanya keputusan yang muncul sesuai permission akun.'],
             'fields' => [
                 ['name' => 'Keputusan', 'description' => 'Setujui, Tolak, atau Minta Revisi sesuai pilihan yang disediakan akun.'],
                 ['name' => 'Catatan', 'description' => 'Alasan wajib untuk Tolak atau Minta Revisi. Catatan koreksi juga wajib.'],
@@ -396,7 +396,7 @@ return [
                 ['name' => 'Dari / sampai', 'description' => 'Memfilter berdasarkan tanggal jadwal. Tanggal sampai harus sama atau sesudah tanggal dari.'],
                 ['name' => 'Vendor / kategori / status', 'description' => 'Membatasi data vendor, B3 atau Non-B3, dan status.'],
             ],
-            'tips' => ['Total final tidak menghitung transaksi belum disetujui atau timbangannya belum lengkap.', 'Selisih hanya dihitung jika tonase dokumen tersedia.', 'Satuan berat belum dikonfirmasi; sistem tidak melakukan konversi.'],
+            'tips' => ['Total final tidak menghitung transaksi belum disetujui atau timbangannya belum lengkap.', 'Selisih hanya dihitung jika tonase dokumen tersedia.', 'Semua nilai berat menggunakan kilogram (Kg); data historis tidak dikonversi.'],
         ],
         'invoice-form' => [
             'title' => 'Biaya, Invoice, dan Administrasi Pembayaran',

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile/models/authenticated_user.dart';
 import 'package:mobile/models/dashboard_snapshot.dart';
 import 'package:mobile/theme/wastera_theme.dart';
+import 'package:mobile/utils/weight_formatter.dart';
 import 'package:mobile/widgets/common/wastera_widgets.dart';
 import 'package:mobile/widgets/navigation/wastera_navigation_drawer.dart';
 
@@ -182,7 +183,7 @@ class _DashboardContent extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Tonase disetujui · ${entry.key}',
+                      'Tonase disetujui · ${entry.key} (Kg)',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 12),
@@ -203,7 +204,7 @@ class _DashboardContent extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Satuan berat mengikuti data sistem.',
+                      'Nilai berat menggunakan kilogram (Kg).',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -325,7 +326,7 @@ class _TonnageValue extends StatelessWidget {
           child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
         ),
         Text(
-          value?.toString() ?? '—',
+          formatWeight(value),
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
             fontWeight: emphasize ? FontWeight.w800 : FontWeight.w600,
             color: emphasize ? WasteraColors.primaryDeep : null,

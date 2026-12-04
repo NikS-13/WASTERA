@@ -33,7 +33,7 @@
                 </ol>
                 <div class="user-guide-note user-guide-sop-note">
                     <strong>Catatan konfirmasi SOP</strong>
-                    <p>Aplikasi tidak menetapkan jenis dokumen wajib, satuan berat, toleransi selisih, atau prosedur lapangan. Gunakan ketentuan resmi perusahaan untuk hal tersebut.</p>
+                    <p>Nilai berat dalam WASTERA menggunakan kilogram (Kg). Jenis dokumen wajib, toleransi selisih, dan prosedur lapangan mengikuti ketentuan resmi perusahaan.</p>
                 </div>
             </section>
 

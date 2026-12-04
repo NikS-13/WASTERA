@@ -34,14 +34,14 @@
 
     <section class="internal-panel">
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">RINGKASAN TRANSAKSI</span><h2>Informasi pengangkutan</h2></div></div>
-        <p class="internal-field-help">Satuan berat belum ditentukan; angka mengikuti satuan input dan tidak dikonversi.</p>
+        <p class="internal-field-help">Nilai berat menggunakan kilogram (Kg). Data historis dipertahankan tanpa konversi.</p>
         <dl class="internal-detail-grid">
             <div><dt>Vendor</dt><dd>{{ $transaction->vendor->name }}</dd></div>
             <div><dt>Kendaraan</dt><dd>{{ $transaction->vehicle->plate_number }}{{ $transaction->vehicle->vehicle_type ? ' · '.$transaction->vehicle->vehicle_type : '' }}</dd></div>
             <div><dt>Nama Barang</dt><dd>{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</dd></div>
             <div><dt>Nomor IML</dt><dd>{{ $transaction->iml_number ?: 'Belum dicatat' }}</dd></div>
             <div><dt>Kedatangan kendaraan</dt><dd>{{ $transaction->arrived_at ? $transaction->arrived_at->timezone('Asia/Jakarta')->format('d M Y, H:i') : 'Belum dicatat' }}@if ($transaction->arrived_at)<br><small>Dicatat oleh {{ $transaction->arrivalRecorder?->name ?? 'pengguna yang tidak lagi tersedia' }} · @if ($transaction->arrival_delay_minutes > 0) terlambat {{ intdiv($transaction->arrival_delay_minutes, 60) }} jam {{ $transaction->arrival_delay_minutes % 60 }} menit @else tepat waktu atau lebih awal @endif</small>@endif</dd></div>
-            <div><dt>Tonase dokumen</dt><dd>{{ $transaction->document_tonnage !== null ? number_format((float) $transaction->document_tonnage, 3, ',', '.') : 'Belum dicatat' }}</dd></div>
+            <div><dt>Tonase dokumen (Kg)</dt><dd>{{ $transaction->document_tonnage !== null ? \App\Support\WeightFormatter::format($transaction->document_tonnage) : 'Belum dicatat' }}</dd></div>
             <div><dt>Lokasi Asal</dt><dd>{{ $originSnapshot['company_name'] ?? $transaction->origin->company?->name ?? '—' }}</dd></div>
             <div><dt>Alamat Lengkap</dt><dd>{{ $originSnapshot['address'] ?? $transaction->origin->address ?? '—' }}</dd></div>
             <div><dt>Gudang</dt><dd>{{ $warehouseSnapshot['name'] ?? 'Tanpa gudang' }}</dd></div>
@@ -285,17 +285,17 @@
                 <a class="internal-button" href="{{ route('weighing.create', $transaction) }}" data-open-internal-form data-modal-title="{{ ($transaction->status === \App\Enums\TransactionStatus::AwaitingWeighing ? 'Catat Tara' : 'Catat Bruto').' · '.$transaction->transaction_number }}">{{ $transaction->status === \App\Enums\TransactionStatus::AwaitingWeighing ? 'Catat Tara' : 'Catat Bruto' }}</a>
             @endif
         </div>
-        <p class="internal-field-help">Satuan berat belum ditetapkan dan perlu dikonfirmasi. Catatan lama tidak memiliki waktu timbang per tahap.</p>
+        <p class="internal-field-help">Semua nilai berat menggunakan kilogram (Kg). Catatan lama tidak memiliki waktu timbang per tahap dan tidak dikonversi.</p>
         <div class="internal-table-wrap"><table class="internal-table">
             <thead><tr><th>Tara</th><th>Waktu Tara</th><th>Bruto</th><th>Waktu Bruto</th><th>Netto</th><th>Petugas timbang</th><th>Bukti timbang dan laporan</th><th>Status</th></tr></thead>
             <tbody>
                 @forelse ($transaction->weighingRecords->sortByDesc('version') as $record)
                     <tr>
-                        <td data-label="Tara">{{ number_format((float) $record->tare_weight, 3, ',', '.') }}</td>
+                        <td data-label="Tara">{{ \App\Support\WeightFormatter::format($record->tare_weight) }}</td>
                         <td data-label="Waktu Tara">{{ $record->tare_weighed_at?->timezone('Asia/Jakarta')->format('d M Y, H:i:s') ?? 'Tidak tercatat terpisah' }}</td>
-                        <td data-label="Bruto">{{ $record->gross_weight !== null ? number_format((float) $record->gross_weight, 3, ',', '.') : 'Menunggu Bruto' }}</td>
+                        <td data-label="Bruto">{{ $record->gross_weight !== null ? \App\Support\WeightFormatter::format($record->gross_weight) : 'Menunggu Bruto' }}</td>
                         <td data-label="Waktu Bruto">{{ $record->gross_weighed_at?->timezone('Asia/Jakarta')->format('d M Y, H:i:s') ?? 'Tidak tercatat terpisah' }}</td>
-                        <td data-label="Netto"><strong>{{ $record->net_weight !== null ? number_format((float) $record->net_weight, 3, ',', '.') : 'Belum dihitung' }}</strong></td>
+                        <td data-label="Netto"><strong>{{ $record->net_weight !== null ? \App\Support\WeightFormatter::format($record->net_weight) : 'Belum dihitung' }}</strong></td>
                         <td data-label="Petugas timbang">Tara: {{ $record->tareWeigher?->name ?? $record->weigher?->name ?? 'Tidak tercatat' }}<br>Bruto: {{ $record->grossWeigher?->name ?? ($record->gross_weighed_at ? $record->weigher?->name : 'Belum dicatat') }}</td>
                         <td data-label="Bukti">
                             @php($tareEvidenceVersions = $record->evidenceVersions->where('stage', 'tare')->sortBy('version'))
@@ -409,9 +409,9 @@
         <section class="internal-panel internal-section-gap">
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">VERIFIKASI HASIL TIMBANG</span><h2>Periksa Tara, Bruto, dan Netto</h2></div></div>
             <div class="internal-reconciliation-grid">
-                <article><span>Tara (Kg)</span><strong>{{ number_format((float) $currentWeighing->tare_weight, 3, ',', '.') }}</strong><small>{{ $currentWeighing->tare_weighed_at?->timezone('Asia/Jakarta')->format('d M Y, H:i:s') ?? 'Waktu lama tidak tercatat terpisah' }} WIB</small></article>
-                <article><span>Bruto (Kg)</span><strong>{{ $currentWeighing->gross_weight !== null ? number_format((float) $currentWeighing->gross_weight, 3, ',', '.') : 'Belum dicatat' }}</strong><small>{{ $currentWeighing->gross_weighed_at?->timezone('Asia/Jakarta')->format('d M Y, H:i:s') ?? '—' }}@if ($currentWeighing->gross_weighed_at) WIB @endif</small></article>
-                <article><span>Netto (Kg)</span><strong>{{ $currentWeighing->net_weight !== null ? number_format((float) $currentWeighing->net_weight, 3, ',', '.') : 'Belum dihitung' }}</strong><small>Bruto − Tara</small></article>
+                <article><span>Tara (Kg)</span><strong>{{ \App\Support\WeightFormatter::format($currentWeighing->tare_weight) }}</strong><small>{{ $currentWeighing->tare_weighed_at?->timezone('Asia/Jakarta')->format('d M Y, H:i:s') ?? 'Waktu lama tidak tercatat terpisah' }} WIB</small></article>
+                <article><span>Bruto (Kg)</span><strong>{{ $currentWeighing->gross_weight !== null ? \App\Support\WeightFormatter::format($currentWeighing->gross_weight) : 'Belum dicatat' }}</strong><small>{{ $currentWeighing->gross_weighed_at?->timezone('Asia/Jakarta')->format('d M Y, H:i:s') ?? '—' }}@if ($currentWeighing->gross_weighed_at) WIB @endif</small></article>
+                <article><span>Netto (Kg)</span><strong>{{ $currentWeighing->net_weight !== null ? \App\Support\WeightFormatter::format($currentWeighing->net_weight) : 'Belum dihitung' }}</strong><small>Bruto − Tara</small></article>
             </div>
             @php($legacyVerificationStatuses = [\App\Enums\TransactionStatus::AwaitingLoading, \App\Enums\TransactionStatus::AwaitingGrossWeighing, \App\Enums\TransactionStatus::AwaitingAdministration, \App\Enums\TransactionStatus::Completed, \App\Enums\TransactionStatus::AwaitingApproval])
             @php($canVerifyTare = $currentWeighing->tare_weight !== null && $currentWeighing->tare_verified_at === null && ($transaction->status === \App\Enums\TransactionStatus::AwaitingTareVerification || in_array($transaction->status, $legacyVerificationStatuses, true)))
@@ -450,11 +450,11 @@
         <section class="internal-panel internal-section-gap">
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">TINJAUAN SUPERVISOR</span><h2>Rekonsiliasi tonase</h2></div></div>
             <div class="internal-reconciliation-grid">
-                <article><span>Tonase aktual (netto)</span><strong>{{ $currentWeighing ? number_format((float) $currentWeighing->net_weight, 3, ',', '.') : '—' }}</strong></article>
-                <article><span>Tonase dokumen</span><strong>{{ $transaction->document_tonnage !== null ? number_format((float) $transaction->document_tonnage, 3, ',', '.') : 'Tidak tersedia' }}</strong></article>
-                <article><span>Selisih (aktual − dokumen)</span><strong>{{ $difference !== null ? number_format($difference, 3, ',', '.') : 'Tidak dapat dihitung' }}</strong></article>
+                <article><span>Tonase aktual (Netto Kg)</span><strong>{{ $currentWeighing ? \App\Support\WeightFormatter::format($currentWeighing->net_weight) : '—' }}</strong></article>
+                <article><span>Tonase dokumen (Kg)</span><strong>{{ $transaction->document_tonnage !== null ? \App\Support\WeightFormatter::format($transaction->document_tonnage) : 'Tidak tersedia' }}</strong></article>
+                <article><span>Selisih (Kg)</span><strong>{{ $difference !== null ? \App\Support\WeightFormatter::format($difference) : 'Tidak dapat dihitung' }}</strong></article>
             </div>
-            <p class="internal-field-help">Satuan berat belum ditentukan; angka menggunakan satuan input yang sama dan tanpa konversi. Selisih ditampilkan sebagai informasi, tanpa toleransi atau persetujuan otomatis.</p>
+            <p class="internal-field-help">Nilai berat menggunakan kilogram (Kg). Selisih ditampilkan sebagai informasi, tanpa toleransi atau persetujuan otomatis.</p>
             <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" class="internal-approval-form">
                 @csrf
                 <label for="approval-note">Catatan keputusan (wajib untuk penolakan/revisi)</label>
@@ -480,7 +480,7 @@
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">RIWAYAT KEPUTUSAN</span><h2>Persetujuan dan koreksi</h2></div></div>
         <div class="internal-history-list">
             @forelse ($transaction->approvals->sortByDesc('created_at') as $approval)
-                <article class="internal-history-item"><strong>{{ $approval->decision->label() }}</strong><span>{{ $approval->approver->name }} · {{ $approval->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span><p>Aktual {{ number_format((float) $approval->actual_tonnage, 3, ',', '.') }} · Dokumen {{ $approval->document_tonnage !== null ? number_format((float) $approval->document_tonnage, 3, ',', '.') : 'tidak tersedia' }} · Selisih {{ $approval->tonnage_difference !== null ? number_format((float) $approval->tonnage_difference, 3, ',', '.') : 'tidak dihitung' }}</p>@if ($approval->note)<p>{{ $approval->note }}</p>@endif</article>
+                <article class="internal-history-item"><strong>{{ $approval->decision->label() }}</strong><span>{{ $approval->approver->name }} · {{ $approval->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span><p>Aktual {{ \App\Support\WeightFormatter::format($approval->actual_tonnage) }} Kg · Dokumen {{ $approval->document_tonnage !== null ? \App\Support\WeightFormatter::format($approval->document_tonnage) : 'tidak tersedia' }} Kg · Selisih {{ $approval->tonnage_difference !== null ? \App\Support\WeightFormatter::format($approval->tonnage_difference) : 'tidak dihitung' }} Kg</p>@if ($approval->note)<p>{{ $approval->note }}</p>@endif</article>
             @empty
                 <div class="internal-empty"><strong>Belum ada keputusan Supervisor</strong></div>
             @endforelse

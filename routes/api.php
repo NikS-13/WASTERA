@@ -113,7 +113,11 @@ Route::prefix('v1')
             ->whereNumber('transaction')
             ->name('transactions.cancel');
 
-        Route::middleware('permission:weighing.record')->group(function (): void {
+        Route::middleware([
+            'auth:sanctum',
+            EnsureApiAccountIsActive::class,
+            'permission:weighing.record',
+        ])->group(function (): void {
             Route::post('/transactions/{transaction}/weighings/tare', [WeighingController::class, 'recordTare'])
                 ->whereNumber('transaction')
                 ->name('transactions.weighings.tare');

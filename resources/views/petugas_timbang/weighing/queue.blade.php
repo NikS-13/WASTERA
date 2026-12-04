@@ -22,7 +22,7 @@
                             <td data-label="Nomor transaksi"><strong>{{ $transaction->transaction_number }}</strong></td>
                             <td data-label="Vendor">{{ $transaction->vendor->name }}</td>
                             <td data-label="Jadwal">{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</td>
-                            <td data-label="Netto aktif">{{ number_format((float) $transaction->currentWeighing->net_weight, 3, ',', '.') }}</td>
+                            <td data-label="Netto aktif (Kg)">{{ \App\Support\WeightFormatter::format($transaction->currentWeighing->net_weight) }}</td>
                             <td data-label="Tindakan">
                                 @if (auth()->user()->hasPermission('documents.download'))
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', [$transaction, $transaction->currentWeighing]) }}">Bukti timbang</a>

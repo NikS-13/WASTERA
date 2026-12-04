@@ -75,11 +75,11 @@ class ReportController extends Controller
                 'Nama Barang',
                 'Lokasi asal',
                 'Lokasi tujuan',
-                'Tonase dokumen (satuan belum ditentukan)',
-                'Bruto (satuan belum ditentukan)',
-                'Tara (satuan belum ditentukan)',
-                'Tonase aktual (satuan belum ditentukan)',
-                'Selisih tonase (satuan belum ditentukan)',
+                'Tonase dokumen (Kg)',
+                'Bruto (Kg)',
+                'Tara (Kg)',
+                'Tonase aktual (Kg)',
+                'Selisih tonase (Kg)',
                 'Status',
             ], ',', '"', '');
 

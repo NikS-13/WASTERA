@@ -41,13 +41,13 @@
             @foreach ($tonnageByCategory as $category => $totals)
                 <article class="internal-tonnage-chart">
                     <span>Tonase disetujui · {{ $category }}</span>
-                    <strong>{{ number_format($totals['actual'], 3, ',', '.') }} aktual</strong>
+                    <strong>{{ \App\Support\WeightFormatter::format($totals['actual']) }} Kg aktual</strong>
                     <div class="internal-chart-row"><span>Aktual</span><div class="internal-chart-track"><i class="is-actual" style="width: {{ $totals['actual_percent'] }}%"></i></div></div>
                     <div class="internal-chart-row"><span>Dokumen</span><div class="internal-chart-track"><i class="is-document" style="width: {{ $totals['document_percent'] }}%"></i></div></div>
-                    <small>Dokumen {{ number_format($totals['document'], 3, ',', '.') }} · Selisih {{ number_format($totals['difference'], 3, ',', '.') }}</small>
+                    <small>Dokumen {{ \App\Support\WeightFormatter::format($totals['document']) }} Kg · Selisih {{ \App\Support\WeightFormatter::format($totals['difference']) }} Kg</small>
                 </article>
             @endforeach
-            <p>Grafik hanya memuat transaksi yang disetujui. Satuan berat mengikuti data sumber dan belum ditetapkan.</p>
+            <p>Grafik hanya memuat transaksi yang disetujui dan ditampilkan dalam kilogram (Kg).</p>
         </section>
     @endif
 

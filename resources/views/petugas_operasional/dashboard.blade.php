@@ -28,9 +28,9 @@
     @if ($canViewReports)
         <section class="internal-tonnage-summary">
             @foreach ($tonnageByCategory as $category => $totals)
-                <article class="internal-tonnage-chart"><span>Tonase disetujui · {{ $category }}</span><strong>{{ number_format($totals['actual'], 3, ',', '.') }} aktual</strong><div class="internal-chart-row"><span>Aktual</span><div class="internal-chart-track"><i class="is-actual" style="width: {{ $totals['actual_percent'] }}%"></i></div></div><div class="internal-chart-row"><span>Dokumen</span><div class="internal-chart-track"><i class="is-document" style="width: {{ $totals['document_percent'] }}%"></i></div></div><small>Tonase terverifikasi saja · selisih {{ number_format($totals['difference'], 3, ',', '.') }}</small></article>
+                <article class="internal-tonnage-chart"><span>Tonase disetujui · {{ $category }} (Kg)</span><strong>{{ \App\Support\WeightFormatter::format($totals['actual']) }} aktual</strong><div class="internal-chart-row"><span>Aktual</span><div class="internal-chart-track"><i class="is-actual" style="width: {{ $totals['actual_percent'] }}%"></i></div></div><div class="internal-chart-row"><span>Dokumen</span><div class="internal-chart-track"><i class="is-document" style="width: {{ $totals['document_percent'] }}%"></i></div></div><small>Tonase terverifikasi saja · selisih {{ \App\Support\WeightFormatter::format($totals['difference']) }} Kg</small></article>
             @endforeach
-            <p>Angka hanya mencakup transaksi yang disetujui. Satuan berat mengikuti input dan belum ditetapkan.</p>
+            <p>Angka hanya mencakup transaksi yang disetujui dan ditampilkan dalam kilogram (Kg).</p>
         </section>
     @endif
     @if ($canViewTransactions)

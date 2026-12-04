@@ -29,7 +29,7 @@
             <tr><th>No. Polisi</th><td>{{ $transportSnapshot['vehicle']['plate_number'] ?: '—' }}</td></tr>
             <tr><th>Nama Sopir</th><td>{{ $transportSnapshot['driver']['name'] ?? '—' }}</td></tr>
             <tr><th>Material</th><td>{{ $transportSnapshot['waste_type']['name'] ?: '—' }}</td></tr>
-            <tr><th>{{ $stage === 'tare' ? 'Tara (Kg)' : 'Bruto (Kg)' }}</th><td>{{ number_format((float) ($stage === 'tare' ? $record->tare_weight : $record->gross_weight), 3, ',', '.') }}</td></tr>
+            <tr><th>{{ $stage === 'tare' ? 'Tara (Kg)' : 'Bruto (Kg)' }}</th><td>{{ \App\Support\WeightFormatter::format($stage === 'tare' ? $record->tare_weight : $record->gross_weight) }}</td></tr>
             <tr><th>Waktu</th><td>{{ ($stage === 'tare' ? $record->tare_weighed_at : $record->gross_weighed_at)?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
             <tr><th>Status verifikasi</th><td>{{ $verificationStatus }}</td></tr>
         </table>
@@ -58,15 +58,15 @@
 
     <h2>Hasil dan pencatatan</h2>
     <table>
-        <tr><th>Tara</th><td>{{ number_format((float) $record->tare_weight, 3, ',', '.') }}</td></tr>
+        <tr><th>Tara (Kg)</th><td>{{ \App\Support\WeightFormatter::format($record->tare_weight) }}</td></tr>
         <tr><th>Waktu timbang Tara</th><td>{{ $record->tare_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat terpisah' }} WIB</td></tr>
         <tr><th>Petugas Tara</th><td>{{ $record->tareWeigher?->name ?? $record->weigher?->name ?? 'Tidak tercatat' }}</td></tr>
         <tr><th>Waktu pencatatan Tara di WASTERA</th><td>{{ $record->created_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
-        <tr><th>Bruto</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? number_format((float) $record->gross_weight, 3, ',', '.') : 'Belum dicatat' }}</td></tr>
+        <tr><th>Bruto (Kg)</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? \App\Support\WeightFormatter::format($record->gross_weight) : 'Belum dicatat' }}</td></tr>
         <tr><th>Waktu timbang Bruto</th><td>{{ ! $is_tare_snapshot ? ($record->gross_weighed_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Belum dicatat') : 'Belum dicatat' }}</td></tr>
         <tr><th>Petugas Bruto</th><td>{{ ! $is_tare_snapshot ? ($record->grossWeigher?->name ?? ($record->gross_weighed_at ? $record->weigher?->name : 'Belum dicatat')) : 'Belum dicatat' }}</td></tr>
         <tr><th>Waktu pencatatan Bruto di WASTERA</th><td>{{ ! $is_tare_snapshot && $record->gross_weight !== null ? $record->updated_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s').' WIB' : 'Belum dicatat' }}</td></tr>
-        <tr><th>Netto (Bruto − Tara)</th><td><strong>{{ ! $is_tare_snapshot && $record->net_weight !== null ? number_format((float) $record->net_weight, 3, ',', '.') : 'Belum dihitung' }}</strong></td></tr>
+        <tr><th>Netto (Bruto − Tara) (Kg)</th><td><strong>{{ ! $is_tare_snapshot && $record->net_weight !== null ? \App\Support\WeightFormatter::format($record->net_weight) : 'Belum dihitung' }}</strong></td></tr>
         <tr><th>Status dokumen</th><td><span class="status">{{ $stage === 'tare' ? 'Belum lengkap — menunggu Bruto' : ($stage === 'correction' ? 'Koreksi disetujui — penimbangan ulang menunggu' : 'Catatan timbang '.$record->version) }}</span></td></tr>
         <tr><th>Status verifikasi</th><td><span class="status">{{ $verificationStatus }}</span></td></tr>
         <tr><th>Waktu pencatatan tahap ini di WASTERA</th><td>{{ $recorded_at?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>

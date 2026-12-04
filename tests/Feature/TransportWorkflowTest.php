@@ -33,6 +33,7 @@ use App\Services\TransportWorkflow;
 use App\Services\WeighingResultDocumentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -2110,9 +2111,9 @@ class TransportWorkflowTest extends TestCase
             ->get(route('transactions.show', $transaction))
             ->assertOk()
             ->assertSee('Riwayat penimbangan')
-            ->assertSee('100,000')
-            ->assertSee('500,000')
-            ->assertSee('400,000')
+            ->assertSee('100')
+            ->assertSee('500')
+            ->assertSee('400')
             ->assertSee('Lihat bukti Tara awal')
             ->assertSee('Lihat bukti Bruto awal')
             ->assertDontSee('>v1<', false);
@@ -2310,13 +2311,18 @@ class TransportWorkflowTest extends TestCase
 
         $this->actingAs($weigher, 'web')
             ->post(route('weighing.store', $transaction), [
-                'tare_weight' => '100.000',
+                'tare_weight' => '1000',
                 'tare_weighed_at' => $staleTareAt->format('Y-m-d\TH:i:s'),
                 'tare_ticket_reference' => 'TICKET-TIMEZONE-TARA',
             ])
             ->assertRedirect(route('transactions.show', $transaction));
 
         $record = $transaction->fresh()->currentWeighing;
+        $this->assertSame('1000.000', $record->tare_weight);
+        $this->assertDatabaseHas('weighing_records', [
+            'id' => $record->id,
+            'tare_weight' => '1000.000',
+        ]);
         $this->assertNotNull($record->tare_weighed_at);
         $this->assertNotSame($staleTareAt->utc()->format('Y-m-d H:i:s'), $record->tare_weighed_at->format('Y-m-d H:i:s'));
         $tareAt = $record->tare_weighed_at;
@@ -2324,7 +2330,9 @@ class TransportWorkflowTest extends TestCase
             ->get(route('transactions.show', $transaction))
             ->assertOk()
             ->assertSee('Tara tersimpan')
-            ->assertSee('Lihat Tara');
+            ->assertSee('Lihat Tara')
+            ->assertSee('1.000')
+            ->assertDontSee('1.000,000');
         $tareDocumentPath = $record->tare_evidence_path;
         Storage::disk('transport_documents')->assertExists($tareDocumentPath);
         $tareMetadata = json_decode(Storage::disk('transport_documents')->get($tareDocumentPath.'.metadata.json'), true);
@@ -2345,7 +2353,7 @@ class TransportWorkflowTest extends TestCase
 
         $this->actingAs($weigher, 'web')
             ->post(route('weighing.store', $transaction), [
-                'gross_weight' => '500.000',
+                'gross_weight' => '5000',
                 'gross_weighed_at' => $staleGrossAt->format('Y-m-d\TH:i:s'),
                 'gross_ticket_reference' => 'TICKET-TIMEZONE-BRUTO',
             ])
@@ -2355,7 +2363,23 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame($tareAt->utc()->format('Y-m-d H:i:s'), $record->tare_weighed_at->format('Y-m-d H:i:s'));
         $this->assertNotSame($staleGrossAt->utc()->format('Y-m-d H:i:s'), $record->gross_weighed_at->format('Y-m-d H:i:s'));
         $this->assertNull($record->gross_ticket_reference);
-        $this->assertSame('400.000', $record->net_weight);
+        $this->assertSame('5000.000', $record->gross_weight);
+        $this->assertSame('4000.000', $record->net_weight);
+        $this->assertDatabaseHas('weighing_records', [
+            'id' => $record->id,
+            'tare_weight' => '1000.000',
+            'gross_weight' => '5000.000',
+            'net_weight' => '4000.000',
+        ]);
+        $this->actingAs($weigher, 'web')
+            ->get(route('transactions.show', $transaction))
+            ->assertOk()
+            ->assertSee('1.000')
+            ->assertSee('5.000')
+            ->assertSee('4.000')
+            ->assertDontSee('1.000,000')
+            ->assertDontSee('5.000,000')
+            ->assertDontSee('4.000,000');
         $grossDocumentPath = $record->gross_evidence_path;
         $this->assertStringStartsWith('generated-weighing/', $record->tare_evidence_path);
         $this->assertStringStartsWith('generated-weighing/', $grossDocumentPath);
@@ -2365,7 +2389,7 @@ class TransportWorkflowTest extends TestCase
         Storage::disk('transport_documents')->assertExists($grossDocumentPath);
         $grossMetadata = json_decode(Storage::disk('transport_documents')->get($grossDocumentPath.'.metadata.json'), true);
         $this->assertSame('gross', $grossMetadata['snapshot']);
-        $this->assertSame('400.000', $record->net_weight);
+        $this->assertSame('4000.000', $record->net_weight);
         $this->actingAs($weigher, 'web')
             ->patch(route('weighing.verify-gross', [$transaction, $record]))
             ->assertRedirect();
@@ -2434,11 +2458,28 @@ class TransportWorkflowTest extends TestCase
             'verificationStatus' => 'Tara terverifikasi Petugas Timbang',
         ])->render();
         $this->assertStringContainsString($transaction->iml_number, $tareSnapshotHtml);
-        $this->assertStringContainsString('<th>Tara (Kg)</th><td>100,000</td>', $tareSnapshotHtml);
+        $this->assertStringContainsString('<th>Tara (Kg)</th><td>1.000</td>', $tareSnapshotHtml);
         $this->assertStringContainsString('Tara terverifikasi Petugas Timbang', $tareSnapshotHtml);
         $this->assertStringNotContainsString('<th>Bruto (Kg)</th>', $tareSnapshotHtml);
-        $this->assertSame('100.000', $record->fresh()->tare_weight);
+        $this->assertSame('1000.000', $record->fresh()->tare_weight);
         $this->assertSame($tareAt->utc()->format('Y-m-d H:i:s'), $record->fresh()->tare_weighed_at->format('Y-m-d H:i:s'));
+
+        $grossSnapshotHtml = view('workspace.documents.weighing-result', [
+            'transaction' => $transaction->fresh(),
+            'record' => $record->fresh(['tareWeigher', 'grossWeigher', 'weigher']),
+            'approval' => null,
+            'correction' => null,
+            'stage' => 'gross',
+            'document_version' => 'WBT-'.$transaction->transaction_number.'-v1-gross',
+            'recorded_at' => $record->gross_weighed_at,
+            'generated_at' => now(),
+            'is_tare_snapshot' => false,
+            'transport_snapshot' => app(TransportSnapshotService::class)->resolve($transaction->fresh()),
+            'verification_status' => 'Bruto dan Netto terverifikasi Petugas Timbang',
+            'verificationStatus' => 'Bruto dan Netto terverifikasi Petugas Timbang',
+        ])->render();
+        $this->assertStringContainsString('<th>Bruto (Kg)</th><td>5.000</td>', $grossSnapshotHtml);
+        $this->assertStringContainsString($transaction->iml_number, $grossSnapshotHtml);
 
         $this->actingAs($supervisor, 'web')
             ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
@@ -2486,6 +2527,67 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame('Koreksi disetujui Supervisor — penimbangan ulang menunggu', $correctionMetadata['verification_status']);
         Storage::disk('transport_documents')->assertExists($tareDocumentPath);
         Storage::disk('transport_documents')->assertExists($grossDocumentPath);
+    }
+
+    public function test_weighing_api_persists_and_returns_kilogram_values_without_rescaling(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+        $this->postJson(route('api.v1.transactions.weighings.tare', $transaction), [
+            'tare_weight' => '1000',
+        ])->assertUnauthorized();
+        Auth::forgetGuards();
+        $this->assertTrue($weigher->hasPermission('weighing.record'));
+        $token = $weigher->createToken('weight-units-test')->plainTextToken;
+
+        $tareResponse = $this->withToken($token)
+            ->postJson(route('api.v1.transactions.weighings.tare', $transaction), [
+                'tare_weight' => '1000',
+            ]);
+        $this->assertSame(201, $tareResponse->status(), $tareResponse->getContent());
+        $tareResponse->assertJsonPath('data.weighing.tare_weight', '1000.000');
+        $record = $transaction->fresh()->currentWeighing;
+        $this->assertSame('1000.000', $record->tare_weight);
+        $this->assertDatabaseHas('weighing_records', [
+            'id' => $record->id,
+            'tare_weight' => '1000.000',
+        ]);
+
+        $workflow->verifyTare($transaction->fresh(), $record, $weigher);
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+        Auth::forgetGuards();
+
+        $grossResponse = $this->withToken($token)
+            ->postJson(route('api.v1.transactions.weighings.gross', $transaction), [
+                'gross_weight' => '5000',
+            ]);
+        $this->assertSame(201, $grossResponse->status(), $grossResponse->getContent());
+        $grossResponse
+            ->assertJsonPath('data.weighing.gross_weight', '5000.000')
+            ->assertJsonPath('data.weighing.net_weight', '4000.000');
+
+        $this->assertSame('1000.000', $record->fresh()->tare_weight);
+        $this->assertSame('5000.000', $record->fresh()->gross_weight);
+        $this->assertSame('4000.000', $record->fresh()->net_weight);
+        $this->assertDatabaseHas('weighing_records', [
+            'id' => $record->id,
+            'tare_weight' => '1000.000',
+            'gross_weight' => '5000.000',
+            'net_weight' => '4000.000',
+        ]);
+        $this->assertSame($record->id, $grossResponse->json('data.weighing.id'));
+        $this->assertSame('1000.000', $tareResponse->json('data.weighing.tare_weight'));
+
+        Auth::forgetGuards();
+        $this->withToken($token)
+            ->getJson(route('api.v1.transactions.show', $transaction))
+            ->assertOk()
+            ->assertJsonPath('data.transaction.weighings.0.tare_weight', '1000.000')
+            ->assertJsonPath('data.transaction.weighings.0.gross_weight', '5000.000')
+            ->assertJsonPath('data.transaction.weighings.0.net_weight', '4000.000');
     }
 
     /**

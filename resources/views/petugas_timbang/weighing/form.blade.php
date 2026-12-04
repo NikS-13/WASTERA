@@ -14,7 +14,7 @@
             @endif
         @else
             <div class="internal-reconciliation-note"><strong>Catat Bruto setelah pemuatan</strong><span>Netto dihitung server dari Bruto dikurangi Tara pada transaksi yang sama. Hasil tahap pertama tidak dapat diubah dari formulir ini.</span></div>
-            <div class="internal-alert is-success">Tara terverifikasi: {{ number_format((float) $transaction->currentWeighing->tare_weight, 3, ',', '.') }} Kg · @if ($transaction->currentWeighing->tare_weighed_at){{ $transaction->currentWeighing->tare_weighed_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB @else Waktu lama tidak tercatat terpisah @endif</div>
+            <div class="internal-alert is-success">Tara terverifikasi: {{ \App\Support\WeightFormatter::format($transaction->currentWeighing->tare_weight) }} Kg · @if ($transaction->currentWeighing->tare_weighed_at){{ $transaction->currentWeighing->tare_weighed_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB @else Waktu lama tidak tercatat terpisah @endif</div>
         @endif
         <form method="POST" action="{{ route('weighing.store', $transaction) }}" @if (! $isTareStage) data-netto-form data-tare-weight="{{ $transaction->currentWeighing->tare_weight }}" @endif>
             @csrf

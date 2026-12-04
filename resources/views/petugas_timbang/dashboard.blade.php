@@ -5,7 +5,7 @@
 
 @section('content')
     <div class="internal-page-heading">
-        <div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>Ringkasan penimbangan</h1><p>Nilai netto dihitung ulang oleh server. Catatan timbang yang dikirim tidak dapat diedit langsung. Satuan berat belum ditentukan.</p></div>
+        <div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>Ringkasan penimbangan</h1><p>Nilai Netto dihitung ulang oleh server dan ditampilkan dalam kilogram (Kg). Catatan timbang yang dikirim tidak dapat diedit langsung.</p></div>
         @if ($canAccessQueue)
             <a class="internal-button" href="{{ route('weighing.index') }}">Buka antrean timbang</a>
         @endif
@@ -25,7 +25,7 @@
                 <thead><tr><th>Waktu timbang</th><th>Nomor transaksi</th><th>Versi</th><th>Netto</th><th></th></tr></thead>
                 <tbody>
                     @forelse ($myRecords as $record)
-                        <tr><td data-label="Waktu timbang">{{ $record->weighed_at->format('d M Y, H:i') }}</td><td data-label="Nomor transaksi"><strong>{{ $record->transaction->transaction_number }}</strong></td><td data-label="Versi">v{{ $record->version }}</td><td data-label="Netto">{{ $record->net_weight !== null ? number_format((float) $record->net_weight, 3, ',', '.') : 'Menunggu Bruto' }}</td><td data-label="Detail">@if (auth()->user()->hasPermission('transactions.view'))<a class="internal-table-link" href="{{ route('transactions.show', $record->transaction) }}">Detail</a>@elseif (auth()->user()->hasPermission('documents.download'))<a class="internal-table-link" href="{{ route('weighing.evidence', [$record->transaction, $record]) }}">Bukti</a>@else—@endif</td></tr>
+                        <tr><td data-label="Waktu timbang">{{ $record->weighed_at->format('d M Y, H:i') }}</td><td data-label="Nomor transaksi"><strong>{{ $record->transaction->transaction_number }}</strong></td><td data-label="Versi">v{{ $record->version }}</td><td data-label="Netto (Kg)">{{ $record->net_weight !== null ? \App\Support\WeightFormatter::format($record->net_weight) : 'Menunggu Bruto' }}</td><td data-label="Detail">@if (auth()->user()->hasPermission('transactions.view'))<a class="internal-table-link" href="{{ route('transactions.show', $record->transaction) }}">Detail</a>@elseif (auth()->user()->hasPermission('documents.download'))<a class="internal-table-link" href="{{ route('weighing.evidence', [$record->transaction, $record]) }}">Bukti</a>@else—@endif</td></tr>
                     @empty
                         <tr><td class="internal-table-empty" colspan="5">Anda belum memiliki catatan penimbangan.</td></tr>
                     @endforelse

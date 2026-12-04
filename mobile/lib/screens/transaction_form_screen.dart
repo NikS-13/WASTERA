@@ -422,7 +422,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     ),
                     decoration: const InputDecoration(
                       labelText: 'Tonase dokumen (opsional)',
-                      helperText: 'Satuan berat mengikuti data sistem.',
+                      helperText: 'Masukkan tonase dokumen dalam kilogram (Kg).',
                     ),
                     validator: (value) {
                       if (value == null || value.trim().isEmpty) {

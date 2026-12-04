@@ -19,9 +19,9 @@
             <label class="sr-only" for="transaction-to">Sampai tanggal</label><input id="transaction-to" name="to" type="date" value="{{ request('to') }}">
             <button class="internal-button internal-button-secondary" type="submit">Terapkan filter</button>
         </form>
-        <p class="internal-field-help">Satuan berat belum ditentukan; nilai netto mengikuti satuan input dan tidak dikonversi.</p>
+        <p class="internal-field-help">Nilai Netto ditampilkan dalam kilogram (Kg). Data historis dipertahankan tanpa konversi.</p>
         <div class="internal-table-wrap"><table class="internal-table">
-            <thead><tr><th>Jadwal</th><th>Dibuat</th><th>Nomor</th><th>Vendor / kendaraan</th><th>Nama Barang</th><th>Netto aktif</th><th>Status pengangkutan</th><th>Status pembayaran</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>Jadwal</th><th>Dibuat</th><th>Nomor</th><th>Vendor / kendaraan</th><th>Nama Barang</th><th>Netto aktif (Kg)</th><th>Status pengangkutan</th><th>Status pembayaran</th><th>Aksi</th></tr></thead>
             <tbody>
                 @forelse ($transactions as $transaction)
                     @php($vendorInvoice = $transaction->vendorInvoices->sortByDesc('created_at')->first())
@@ -46,7 +46,7 @@
                         <td data-label="Nomor"><strong>{{ $transaction->transaction_number }}</strong></td>
                         <td data-label="Vendor / kendaraan">{{ $transaction->vendor->name }}<br><small>{{ $transaction->vehicle->plate_number }}</small></td>
                         <td data-label="Nama Barang">{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</td>
-                        <td data-label="Netto aktif">{{ $transaction->currentWeighing?->net_weight !== null ? number_format((float) $transaction->currentWeighing->net_weight, 3, ',', '.') : ($transaction->status === \App\Enums\TransactionStatus::AwaitingGrossWeighing ? 'Menunggu Bruto' : '—') }}</td>
+                        <td data-label="Netto aktif (Kg)">{{ $transaction->currentWeighing?->net_weight !== null ? \App\Support\WeightFormatter::format($transaction->currentWeighing->net_weight) : ($transaction->status === \App\Enums\TransactionStatus::AwaitingGrossWeighing ? 'Menunggu Bruto' : '—') }}</td>
                         <td data-label="Status pengangkutan">
                             <span @class([
                                 'internal-status-pill',

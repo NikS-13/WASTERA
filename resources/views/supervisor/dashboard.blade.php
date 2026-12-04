@@ -23,9 +23,9 @@
     @if ($canViewReports)
         <section class="internal-tonnage-summary">
             @foreach ($tonnageByCategory as $category => $totals)
-                <article class="internal-tonnage-chart"><span>Tonase disetujui · {{ $category }}</span><strong>{{ number_format($totals['actual'], 3, ',', '.') }} aktual</strong><div class="internal-chart-row"><span>Aktual</span><div class="internal-chart-track"><i class="is-actual" style="width: {{ $totals['actual_percent'] }}%"></i></div></div><div class="internal-chart-row"><span>Dokumen</span><div class="internal-chart-track"><i class="is-document" style="width: {{ $totals['document_percent'] }}%"></i></div></div><small>Selisih {{ number_format($totals['difference'], 3, ',', '.') }} · tanpa ambang otomatis</small></article>
+                <article class="internal-tonnage-chart"><span>Tonase disetujui · {{ $category }} (Kg)</span><strong>{{ \App\Support\WeightFormatter::format($totals['actual']) }} aktual</strong><div class="internal-chart-row"><span>Aktual</span><div class="internal-chart-track"><i class="is-actual" style="width: {{ $totals['actual_percent'] }}%"></i></div></div><div class="internal-chart-row"><span>Dokumen</span><div class="internal-chart-track"><i class="is-document" style="width: {{ $totals['document_percent'] }}%"></i></div></div><small>Selisih {{ \App\Support\WeightFormatter::format($totals['difference']) }} Kg · tanpa ambang otomatis</small></article>
             @endforeach
-            <p>Hanya transaksi berstatus disetujui yang dihitung; satuan berat belum ditentukan dan perbedaan nilai tidak otomatis mengubah keputusan.</p>
+            <p>Hanya transaksi berstatus disetujui yang dihitung; nilai berat menggunakan kilogram (Kg) dan perbedaan nilai tidak otomatis mengubah keputusan.</p>
         </section>
     @endif
     @if ($canAccessApprovals)
@@ -35,7 +35,7 @@
                 <thead><tr><th>Waktu</th><th>Jadwal dibuat</th><th>Nomor transaksi</th><th>Vendor</th><th>Keputusan</th><th>Selisih</th><th>Supervisor</th></tr></thead>
                 <tbody>
                     @forelse ($recentApprovals as $approval)
-                        <tr><td data-label="Waktu">{{ $approval->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</td><td data-label="Jadwal dibuat">{{ $approval->transaction->created_at ? $approval->transaction->created_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('j F Y, H:i').' WIB' : '-' }}</td><td data-label="Nomor transaksi"><a class="internal-table-link" href="{{ route('transactions.show', $approval->transaction) }}">{{ $approval->transaction->transaction_number }}</a></td><td data-label="Vendor">{{ $approval->transaction->vendor->name }}</td><td data-label="Keputusan">{{ $approval->decision->label() }}</td><td data-label="Selisih">{{ $approval->tonnage_difference !== null ? number_format((float) $approval->tonnage_difference, 3, ',', '.') : 'Tidak dihitung' }}</td><td data-label="Supervisor">{{ $approval->approver->name }}</td></tr>
+                        <tr><td data-label="Waktu">{{ $approval->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</td><td data-label="Jadwal dibuat">{{ $approval->transaction->created_at ? $approval->transaction->created_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('j F Y, H:i').' WIB' : '-' }}</td><td data-label="Nomor transaksi"><a class="internal-table-link" href="{{ route('transactions.show', $approval->transaction) }}">{{ $approval->transaction->transaction_number }}</a></td><td data-label="Vendor">{{ $approval->transaction->vendor->name }}</td><td data-label="Keputusan">{{ $approval->decision->label() }}</td><td data-label="Selisih (Kg)">{{ $approval->tonnage_difference !== null ? \App\Support\WeightFormatter::format($approval->tonnage_difference) : 'Tidak dihitung' }}</td><td data-label="Supervisor">{{ $approval->approver->name }}</td></tr>
                     @empty
                         <tr><td class="internal-table-empty" colspan="7">Belum ada keputusan Supervisor.</td></tr>
                     @endforelse

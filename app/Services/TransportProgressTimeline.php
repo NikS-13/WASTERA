@@ -9,6 +9,7 @@ use App\Models\AuditLog;
 use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\WeighingCorrectionRequest;
+use App\Support\WeightFormatter;
 use Illuminate\Support\Carbon;
 
 class TransportProgressTimeline
@@ -223,7 +224,7 @@ class TransportProgressTimeline
                 $weighing?->tareWeigher?->name ?? $weighing?->weigher?->name,
                 [
                     $weighing?->tare_weight !== null
-                        ? 'Tara: '.number_format((float) $weighing->tare_weight, 3, ',', '.').($tareRecorded ? '' : ' · waktu tahap lama tidak tersedia')
+                        ? 'Tara: '.WeightFormatter::format($weighing->tare_weight).' Kg'.($tareRecorded ? '' : ' · waktu tahap lama tidak tersedia')
                         : 'Tara belum dicatat.',
                     'Dilakukan oleh: Petugas Timbang sebelum limbah dimuat.',
                     $tareVerified ? 'Tara telah diverifikasi dan siap dilanjutkan ke pemuatan.' : 'Tara harus diverifikasi sebelum pemuatan.',
@@ -252,10 +253,10 @@ class TransportProgressTimeline
                 $weighing?->grossWeigher?->name ?? ($weighing?->gross_weight !== null ? $weighing?->weigher?->name : null),
                 [
                     $weighing?->gross_weight !== null
-                        ? 'Bruto: '.number_format((float) $weighing->gross_weight, 3, ',', '.')
+                        ? 'Bruto: '.WeightFormatter::format($weighing->gross_weight).' Kg'
                         : 'Bruto belum dicatat.',
                     $weighing?->net_weight !== null
-                        ? 'Netto: '.number_format((float) $weighing->net_weight, 3, ',', '.')
+                        ? 'Netto: '.WeightFormatter::format($weighing->net_weight).' Kg'
                         : 'Netto belum dihitung.',
                     'Dilakukan oleh: Petugas Timbang setelah pemuatan selesai.',
                     $grossVerified ? 'Bruto dan Netto telah diverifikasi Petugas Timbang.' : 'Bruto dan Netto harus diverifikasi Petugas Timbang sebelum dikirim kepada Supervisor.',
@@ -271,7 +272,7 @@ class TransportProgressTimeline
                 $grossRecorded ? ($weighing?->grossWeigher?->name ?? $weighing?->weigher?->name) : null,
                 [
                     $grossRecorded
-                        ? 'Netto: '.number_format((float) $weighing->net_weight, 3, ',', '.').' · dihitung dari Bruto '.number_format((float) $weighing->gross_weight, 3, ',', '.').' dikurangi Tara '.number_format((float) $weighing->tare_weight, 3, ',', '.').'.'
+                        ? 'Netto: '.WeightFormatter::format($weighing->net_weight).' Kg · dihitung dari Bruto '.WeightFormatter::format($weighing->gross_weight).' Kg dikurangi Tara '.WeightFormatter::format($weighing->tare_weight).' Kg.'
                         : 'Netto belum dihitung karena Bruto belum tercatat.',
                     $grossRecorded ? 'Perhitungan tersimpan bersama pencatatan Bruto.' : 'Tindakan berikutnya: catat Bruto setelah pemuatan selesai.',
                 ],
