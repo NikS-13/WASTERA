@@ -40,10 +40,7 @@ class VendorInvoiceController extends Controller
 
         $transactions = TransportTransaction::query()
             ->where('vendor_id', $transaction->vendor_id)
-            ->whereIn('status', [
-                TransactionStatus::Completed,
-                TransactionStatus::Approved,
-            ])
+            ->where('status', TransactionStatus::Approved)
             ->whereDoesntHave('vendorInvoices', fn (Builder $query) => $query->whereNotIn('vendor_invoices.status', ['cancelled', 'unrecorded']))
             ->with(['vehicle', 'wasteType'])
             ->orderByDesc('scheduled_at')

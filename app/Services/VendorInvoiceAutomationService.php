@@ -60,11 +60,15 @@ class VendorInvoiceAutomationService
             return null;
         }
 
-        return DB::transaction(function () use ($transaction, $rate, $weighing, $waybill, $actor): VendorInvoice {
+        return DB::transaction(function () use ($transaction, $rate, $actor): ?VendorInvoice {
             $lockedTransaction = TransportTransaction::query()
                 ->whereKey($transaction->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if (! $lockedTransaction->isReadyForVendorInvoice()) {
+                return null;
+            }
 
             $existing = $lockedTransaction->vendorInvoices()
                 ->whereNotIn('vendor_invoices.status', ['cancelled', 'paid'])
@@ -75,7 +79,22 @@ class VendorInvoiceAutomationService
                 return $existing;
             }
 
-            $netWeight = (string) $weighing->net_weight;
+            $approvedWeighing = $lockedTransaction->currentWeighing()
+                ->whereNotNull('gross_weight')
+                ->whereNotNull('net_weight')
+                ->first();
+            $approvedWaybill = TransportDocument::query()
+                ->where('transport_transaction_id', $lockedTransaction->id)
+                ->whereRaw('LOWER(TRIM(document_type)) = ?', ['surat jalan'])
+                ->latestVersion()
+                ->where('verification_status', 'verified')
+                ->first();
+
+            if ($approvedWeighing === null || $approvedWaybill === null) {
+                return null;
+            }
+
+            $netWeight = (string) $approvedWeighing->net_weight;
             $netMilli = $this->toMilliUnits($netWeight);
             $rateCents = $this->toCents((string) $rate->rate);
             $billedCents = (int) round(($netMilli * $rateCents) / 1000);
@@ -117,7 +136,7 @@ class VendorInvoiceAutomationService
                 'tariff_effective_from' => $rate->effective_from->toDateString(),
                 'net_weight' => $netWeight,
                 'total_amount' => $invoice->total_amount,
-                'waybill_document_id' => $waybill->id,
+                'waybill_document_id' => $approvedWaybill->id,
             ], 'Disiapkan otomatis; menunggu konfirmasi sebagai tagihan resmi vendor.', $actor);
 
             return $invoice;

@@ -9,8 +9,8 @@ use App\Models\TransportDocument;
 use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\VendorInvoice;
-use App\Models\WeighingRecord;
 use App\Models\WeighingCorrectionRequest;
+use App\Models\WeighingRecord;
 use App\Services\OperationalTonnageSummary;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,10 +39,14 @@ class WorkspaceDashboardController extends Controller
             TransactionStatus::Scheduled->value,
             TransactionStatus::InTransit->value,
             TransactionStatus::AwaitingWeighing->value,
+            TransactionStatus::AwaitingTareVerification->value,
             TransactionStatus::AwaitingLoading->value,
             TransactionStatus::AwaitingGrossWeighing->value,
+            TransactionStatus::AwaitingGrossVerification->value,
             TransactionStatus::AwaitingAdministration->value,
             TransactionStatus::AwaitingApproval->value,
+            TransactionStatus::SupervisorRejected->value,
+            TransactionStatus::ReverificationRequired->value,
             TransactionStatus::RevisionRequired->value,
         ];
         $metrics = [];
@@ -57,7 +61,9 @@ class WorkspaceDashboardController extends Controller
                 'label' => 'Menunggu penimbangan',
                 'value' => TransportTransaction::whereIn('status', [
                     TransactionStatus::AwaitingWeighing->value,
+                    TransactionStatus::AwaitingTareVerification->value,
                     TransactionStatus::AwaitingGrossWeighing->value,
+                    TransactionStatus::AwaitingGrossVerification->value,
                 ])->count(),
                 'note' => 'Antrean Tara dan Bruto',
             ];
@@ -107,7 +113,10 @@ class WorkspaceDashboardController extends Controller
         if ($canAccessApprovals) {
             $metrics[] = [
                 'label' => 'Menunggu persetujuan',
-                'value' => TransportTransaction::where('status', TransactionStatus::AwaitingApproval->value)->count(),
+                'value' => TransportTransaction::whereIn('status', [
+                    TransactionStatus::AwaitingApproval->value,
+                    TransactionStatus::ReverificationRequired->value,
+                ])->count(),
                 'note' => 'Memerlukan keputusan',
             ];
             $metrics[] = [
@@ -170,7 +179,10 @@ class WorkspaceDashboardController extends Controller
                 ? TransportTransaction::with(['vendor', 'wasteType', 'currentWeighing'])
                     ->whereIn('status', [
                         TransactionStatus::AwaitingWeighing->value,
+                        TransactionStatus::AwaitingTareVerification->value,
                         TransactionStatus::AwaitingGrossWeighing->value,
+                        TransactionStatus::AwaitingGrossVerification->value,
+                        TransactionStatus::SupervisorRejected->value,
                     ])
                     ->orderBy('scheduled_at')
                     ->limit(8)

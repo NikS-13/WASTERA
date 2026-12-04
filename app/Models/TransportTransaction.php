@@ -158,6 +158,11 @@ class TransportTransaction extends Model
         return $this->hasMany(WeighingCorrectionRequest::class);
     }
 
+    public function weighingResultDocuments(): HasMany
+    {
+        return $this->hasMany(WeighingResultDocument::class);
+    }
+
     public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class);
@@ -180,15 +185,17 @@ class TransportTransaction extends Model
 
     public function isReadyForVendorInvoice(): bool
     {
-        $statusReady = in_array($this->status, [
-            TransactionStatus::Completed,
-            TransactionStatus::Approved,
-        ], true);
+        $statusReady = $this->status === TransactionStatus::Approved;
 
-        $weighingReady = $this->currentWeighing()
+        $weighing = $this->currentWeighing()
             ->whereNotNull('gross_weight')
             ->whereNotNull('net_weight')
-            ->exists();
+            ->first();
+        $weighingReady = $weighing !== null
+            && $this->approvals()
+                ->where('weighing_record_id', $weighing->id)
+                ->where('decision', 'approved')
+                ->exists();
 
         $waybillVerified = $this->documents()
             ->whereRaw('LOWER(TRIM(document_type)) = ?', ['surat jalan'])

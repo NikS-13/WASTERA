@@ -23,7 +23,10 @@ class SupervisorDashboardController extends Controller
 
         if ($canAccessApprovals) {
             $metrics += [
-                'awaitingApproval' => TransportTransaction::where('status', TransactionStatus::AwaitingApproval->value)->count(),
+                'awaitingApproval' => TransportTransaction::whereIn('status', [
+                    TransactionStatus::AwaitingApproval->value,
+                    TransactionStatus::ReverificationRequired->value,
+                ])->count(),
                 'nonZeroDifferences' => Approval::whereIn('id', Approval::query()
                     ->selectRaw('MAX(id)')
                     ->where('decision', 'approved')

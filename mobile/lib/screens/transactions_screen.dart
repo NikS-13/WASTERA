@@ -215,6 +215,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 builder: (_) => TransactionDetailScreen(
                                   repository: widget.repository,
                                   transactionId: transaction.id,
+                                  role: widget.user.role,
                                   permissions: widget.user.permissions,
                                 ),
                               ),

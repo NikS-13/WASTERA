@@ -51,7 +51,7 @@ class QrScanController extends Controller
                 TransactionStatus::AwaitingGrossWeighing,
             ], true)) {
             if ($transaction->status === TransactionStatus::AwaitingWeighing
-                || $this->hasRecordedTare($transaction)) {
+                || $this->hasVerifiedTare($transaction)) {
                 $weighingUrl = route('weighing.create', $transaction, false);
             }
         }
@@ -214,9 +214,9 @@ class QrScanController extends Controller
         }
 
         if ($transaction->status === TransactionStatus::AwaitingGrossWeighing
-            && ! $this->hasRecordedTare($transaction)) {
+            && ! $this->hasVerifiedTare($transaction)) {
             throw ValidationException::withMessages([
-                'code' => 'Penimbangan Bruto ditolak karena data penimbangan Tara belum tercatat.',
+                'code' => 'Penimbangan Bruto belum dapat dilakukan sebelum hasil Tara diverifikasi Petugas Timbang.',
             ]);
         }
     }
@@ -236,7 +236,7 @@ class QrScanController extends Controller
         $canAccessWeighingStage = $user->hasPermission('weighing.access')
             && ($transaction->status === TransactionStatus::AwaitingWeighing
                 || ($transaction->status === TransactionStatus::AwaitingGrossWeighing
-                    && $this->hasRecordedTare($transaction)));
+                    && $this->hasVerifiedTare($transaction)));
         $canAccessArrivalStage = $user->hasPermission('transport.submit')
             && $transaction->status === TransactionStatus::InTransit;
 
@@ -246,8 +246,9 @@ class QrScanController extends Controller
 
         $message = $user->hasPermission('weighing.access')
             ? match ($transaction->status) {
+                TransactionStatus::AwaitingTareVerification => 'Tara telah dicatat dan menunggu verifikasi Petugas Timbang.',
                 TransactionStatus::AwaitingLoading => 'Timbang Tara sudah dicatat. Selesaikan pemuatan sebelum tahap timbang Bruto.',
-                TransactionStatus::AwaitingGrossWeighing => 'Penimbangan Bruto ditolak karena data penimbangan Tara belum tercatat.',
+                TransactionStatus::AwaitingGrossWeighing => 'Penimbangan Bruto belum dapat dilakukan sebelum hasil Tara diverifikasi Petugas Timbang.',
                 default => 'QR ini tidak berada pada tahap timbang Tara atau Bruto yang dapat diakses.',
             }
         : ($user->hasPermission('transport.submit')
@@ -262,15 +263,21 @@ class QrScanController extends Controller
         return match ($transaction->status) {
             TransactionStatus::Scheduled => 'Jadwal masih terencana. Tandai kendaraan dalam perjalanan dan catat kedatangan sebelum penimbangan Tara.',
             TransactionStatus::InTransit => 'Catat kedatangan kendaraan terlebih dahulu untuk memulai penimbangan Tara.',
-            TransactionStatus::AwaitingWeighing => 'Tahap berikutnya adalah penimbangan Tara. Petugas mencatat berat dan waktu; PDF Bukti Penimbangan dibuat otomatis.',
-            TransactionStatus::AwaitingLoading => 'Tara telah dicatat. Selesaikan pemuatan sebelum membuka tahap penimbangan Bruto.',
+            TransactionStatus::AwaitingWeighing => 'Tahap berikutnya adalah penimbangan Tara. Petugas mencatat berat; waktu dicatat otomatis oleh server dan Dokumen Timbang 1 dibuat terpisah.',
+            TransactionStatus::AwaitingTareVerification => 'Tara telah dicatat dan menunggu verifikasi Petugas Timbang.',
+            TransactionStatus::AwaitingLoading => $this->hasVerifiedTare($transaction)
+                ? 'Tara telah diverifikasi. Selesaikan pemuatan sebelum membuka tahap penimbangan Bruto.'
+                : 'Tara telah dicatat dan menunggu verifikasi Petugas Timbang.',
             TransactionStatus::AwaitingGrossWeighing => $transaction->currentWeighing()->exists()
-                && $this->hasRecordedTare($transaction)
-                ? 'Tahap berikutnya adalah penimbangan Bruto. Petugas mencatat berat dan waktu; PDF Bukti Penimbangan diperbarui otomatis.'
-                : 'Penimbangan Bruto belum dapat dibuka karena data penimbangan Tara tidak tersedia.',
+                && $this->hasVerifiedTare($transaction)
+                ? 'Tahap berikutnya adalah penimbangan Bruto. Petugas mencatat berat; waktu dicatat otomatis oleh server dan Dokumen Timbang 2 dibuat terpisah.'
+                : 'Penimbangan Bruto belum dapat dibuka sebelum hasil Tara diverifikasi Petugas Timbang.',
+            TransactionStatus::AwaitingGrossVerification => 'Bruto telah dicatat dan menunggu verifikasi Petugas Timbang.',
             TransactionStatus::Completed,
-            TransactionStatus::AwaitingApproval,
             TransactionStatus::Approved => 'Tahap penimbangan telah selesai; transaksi tidak dapat ditimbang kembali pada tahap ini.',
+            TransactionStatus::AwaitingApproval,
+            TransactionStatus::ReverificationRequired => 'Hasil timbang menunggu persetujuan Supervisor.',
+            TransactionStatus::SupervisorRejected => 'Supervisor mengembalikan hasil timbang kepada Petugas Timbang untuk diperbaiki.',
             TransactionStatus::RevisionRequired => 'Transaksi memerlukan revisi sebelum proses operasional berikutnya.',
             TransactionStatus::Rejected,
             TransactionStatus::Cancelled => 'Transaksi ditolak atau dibatalkan dan tidak dapat diproses.',
@@ -278,11 +285,12 @@ class QrScanController extends Controller
         };
     }
 
-    private function hasRecordedTare(TransportTransaction $transaction): bool
+    private function hasVerifiedTare(TransportTransaction $transaction): bool
     {
         return $transaction->currentWeighing()
             ->whereNotNull('tare_weight')
             ->whereNotNull('tare_weighed_at')
+            ->whereNotNull('tare_verified_at')
             ->exists();
     }
 }

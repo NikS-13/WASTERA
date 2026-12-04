@@ -11,6 +11,7 @@ use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\WasteType;
+use App\Models\WeighingRecord;
 use App\Services\GeneratedTransportDocumentService;
 use App\Services\ImlNumberRegistry;
 use App\Services\TransportProgressTimeline;
@@ -49,7 +50,7 @@ class TransportTransactionController extends Controller
             'transactions' => $transactions,
             'statuses' => TransactionStatus::options(),
             'vendors' => Vendor::orderBy('name')->pluck('name', 'id'),
-            'wasteTypes' => WasteType::orderBy('name')->pluck('name', 'id'),
+            'wasteTypeFilters' => WasteType::orderBy('name')->pluck('name', 'id'),
             'createTransaction' => new TransportTransaction([
                 'scheduled_at' => now('Asia/Jakarta')->addDay()->startOfHour(),
             ]),
@@ -139,6 +140,7 @@ class TransportTransactionController extends Controller
             'weighingRecords.tareWeigher',
             'weighingRecords.grossWeigher',
             'weighingRecords.evidenceVersions.uploader',
+            'weighingRecords.resultDocuments.generator',
             'documents.uploader',
             'documents.archiver',
             'latestDocuments.uploader',
@@ -163,11 +165,26 @@ class TransportTransactionController extends Controller
             ->filter(fn (AuditLog $event): bool => data_get($event->properties, 'before.scheduled_at')
                 !== data_get($event->properties, 'after.scheduled_at'))
             ->values();
+        $weighingAuditHistory = collect();
+        if ($request->user()->hasPermission('weighing.access') || $request->user()->hasPermission('approvals.access')) {
+            $weighingAuditHistory = AuditLog::query()
+                ->with('user')
+                ->where('subject_type', (new WeighingRecord)->getMorphClass())
+                ->whereIn('subject_id', $transaction->weighingRecords->modelKeys())
+                ->whereIn('event', [
+                    'weighing.value_corrected',
+                    'weighing.tare_verified',
+                    'weighing.gross_verified',
+                ])
+                ->latest('id')
+                ->get();
+        }
 
         return view('workspace.transactions.show', [
             'transaction' => $transaction,
             'progressTimeline' => $timeline->for($transaction),
             'scheduleHistory' => $scheduleHistory,
+            'weighingAuditHistory' => $weighingAuditHistory,
             'vendorBankOptions' => $payoutGateway->indonesiaBankOptions(),
             'generatedDocuments' => [
                 'iml' => $generatedDocuments->exists($transaction, 'iml'),

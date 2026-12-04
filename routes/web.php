@@ -256,6 +256,17 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
         Route::post('/transactions/{transaction}/weighing/{record}/evidence', [WeighingController::class, 'replaceEvidence'])->name('weighing.evidence.replace');
     });
 
+    Route::middleware(['role:timbang', 'permission:weighing.record'])->group(function (): void {
+        Route::patch('/transactions/{transaction}/weighing/{record}/verify-tare', [WeighingController::class, 'verifyTare'])
+            ->name('weighing.verify-tare');
+        Route::patch('/transactions/{transaction}/weighing/{record}/verify-gross', [WeighingController::class, 'verifyGross'])
+            ->name('weighing.verify-gross');
+    });
+
+    Route::patch('/transactions/{transaction}/weighing/{record}/correct', [WeighingController::class, 'correctValue'])
+        ->middleware('permission:any,weighing.record,verification.approve')
+        ->name('weighing.correct');
+
     Route::middleware('permission:weighing.correction')->group(function (): void {
         Route::post('/transactions/{transaction}/weighing/{record}/correction', [WeighingController::class, 'requestCorrection'])->name('weighing.correction.request');
     });
@@ -266,7 +277,7 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
         ->middleware('permission:documents.download')
         ->name('weighing.evidence.version');
     Route::get('/transactions/{transaction}/weighing/{record}/result.pdf', [WeighingController::class, 'resultDocument'])
-        ->middleware('permission:any,transactions.view,weighing.access,weighing.record')
+        ->middleware('permission:any,documents.download,weighing.access,approvals.access')
         ->name('weighing.result-document');
 
     Route::get('/reports', [ReportController::class, 'index'])

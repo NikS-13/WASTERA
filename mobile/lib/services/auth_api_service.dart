@@ -168,6 +168,94 @@ class AuthApiService {
     );
   }
 
+  Future<Map<String, dynamic>> recordWeighing({
+    required String token,
+    required String transactionId,
+    required String stage,
+    required String weight,
+  }) {
+    return _request(
+      method: 'POST',
+      path: 'transactions/$transactionId/weighings/$stage',
+      token: token,
+      body: {(stage == 'tare' ? 'tare_weight' : 'gross_weight'): weight},
+    );
+  }
+
+  Future<Map<String, dynamic>> verifyWeighing({
+    required String token,
+    required String transactionId,
+    required String recordId,
+    required String stage,
+  }) {
+    return _request(
+      method: 'PATCH',
+      path: 'transactions/$transactionId/weighings/$recordId/verify-$stage',
+      token: token,
+    );
+  }
+
+  Future<Map<String, dynamic>> correctWeighing({
+    required String token,
+    required String transactionId,
+    required String recordId,
+    required String stage,
+    required String weight,
+    required String reason,
+  }) {
+    return _request(
+      method: 'PATCH',
+      path: 'transactions/$transactionId/weighings/$recordId/correct',
+      token: token,
+      body: {'stage': stage, 'weight': weight, 'reason': reason},
+    );
+  }
+
+  Future<Map<String, dynamic>> decideWeighing({
+    required String token,
+    required String transactionId,
+    required String decision,
+    String? note,
+  }) {
+    return _request(
+      method: 'PATCH',
+      path: 'transactions/$transactionId/weighing-approval',
+      token: token,
+      body: {'decision': decision, if (note != null) 'note': note},
+    );
+  }
+
+  Future<http.Response> fetchWeighingDocument({
+    required String token,
+    required String transactionId,
+    required String recordId,
+    required String stage,
+    int? version,
+    required bool download,
+  }) async {
+    final parameters = <String, String>{
+      'stage': stage,
+      if (version != null) 'version': version.toString(),
+      'download': download ? '1' : '0',
+    };
+    final request =
+        http.Request(
+            'GET',
+            baseUri.resolve(
+              'transactions/$transactionId/weighings/$recordId/document?'
+              '${Uri(queryParameters: parameters).query}',
+            ),
+          )
+          ..headers['Accept'] = 'application/pdf'
+          ..headers['Authorization'] = 'Bearer $token';
+    final response = await _send(request);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _throwForResponse(response);
+    }
+
+    return response;
+  }
+
   Future<Map<String, dynamic>> uploadDocument({
     required String token,
     required String transactionId,

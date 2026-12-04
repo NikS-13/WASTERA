@@ -208,7 +208,11 @@ class TransportDocumentController extends Controller
             $isLatestWaybill = mb_strtolower(trim($lockedDocument->document_type)) === 'surat jalan'
                 && TransportDocument::latestVersion()->whereKey($lockedDocument->getKey())->exists();
 
-            if ($lockedTransaction->status->value === 'completed'
+            if (in_array($lockedTransaction->status->value, [
+                'completed',
+                'awaiting_approval',
+                'reverification_required',
+            ], true)
                 && $isLatestWaybill
                 && ! $lockedTransaction->documents()
                     ->where('id', '!=', $lockedDocument->getKey())

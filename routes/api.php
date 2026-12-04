@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuthenticationController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\TransportTransactionController;
+use App\Http\Controllers\Api\WeighingController;
 use App\Http\Controllers\Operational\TransportDocumentController;
 use App\Http\Middleware\EnsureApiAccountIsActive;
 use Illuminate\Support\Facades\Route;
@@ -111,6 +112,40 @@ Route::prefix('v1')
             ])
             ->whereNumber('transaction')
             ->name('transactions.cancel');
+
+        Route::middleware('permission:weighing.record')->group(function (): void {
+            Route::post('/transactions/{transaction}/weighings/tare', [WeighingController::class, 'recordTare'])
+                ->whereNumber('transaction')
+                ->name('transactions.weighings.tare');
+            Route::post('/transactions/{transaction}/weighings/gross', [WeighingController::class, 'recordGross'])
+                ->whereNumber('transaction')
+                ->name('transactions.weighings.gross');
+            Route::patch('/transactions/{transaction}/weighings/{record}/verify-tare', [WeighingController::class, 'verifyTare'])
+                ->whereNumber('transaction')
+                ->whereNumber('record')
+                ->name('transactions.weighings.verify-tare');
+            Route::patch('/transactions/{transaction}/weighings/{record}/verify-gross', [WeighingController::class, 'verifyGross'])
+                ->whereNumber('transaction')
+                ->whereNumber('record')
+                ->name('transactions.weighings.verify-gross');
+        });
+        Route::patch('/transactions/{transaction}/weighings/{record}/correct', [WeighingController::class, 'correct'])
+            ->middleware('permission:any,weighing.record,verification.approve')
+            ->whereNumber('transaction')
+            ->whereNumber('record')
+            ->name('transactions.weighings.correct');
+        Route::patch('/transactions/{transaction}/weighing-approval', [WeighingController::class, 'decide'])
+            ->middleware([
+                'role:supervisor',
+                'permission:any,verification.approve,verification.reject,verification.revision',
+            ])
+            ->whereNumber('transaction')
+            ->name('transactions.weighing-approval');
+        Route::get('/transactions/{transaction}/weighings/{record}/document', [WeighingController::class, 'resultDocument'])
+            ->middleware('permission:any,documents.download,weighing.access,approvals.access')
+            ->whereNumber('transaction')
+            ->whereNumber('record')
+            ->name('transactions.weighings.document');
 
         Route::post('/transactions/{transaction}/documents', [TransportDocumentController::class, 'store'])
             ->middleware([

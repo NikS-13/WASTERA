@@ -14,7 +14,7 @@
             <label class="sr-only" for="transaction-q">Cari transaksi atau vendor</label><input id="transaction-q" name="q" type="search" value="{{ request('q') }}" placeholder="Cari nomor transaksi atau vendor">
             <label class="sr-only" for="transaction-status">Status</label><select id="transaction-status" name="status"><option value="">Semua status</option>@foreach ($statuses as $value => $label)<option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>@endforeach</select>
             <label class="sr-only" for="transaction-vendor">Vendor</label><select id="transaction-vendor" name="vendor_id"><option value="">Semua vendor</option>@foreach ($vendors as $id => $name)<option value="{{ $id }}" @selected((string) request('vendor_id') === (string) $id)>{{ $name }}</option>@endforeach</select>
-            <label class="sr-only" for="transaction-waste-type">Nama Barang</label><select id="transaction-waste-type" name="waste_type_id"><option value="">Semua nama barang</option>@foreach ($wasteTypes as $id => $name)<option value="{{ $id }}" @selected((string) request('waste_type_id') === (string) $id)>{{ $name }}</option>@endforeach</select>
+            <label class="sr-only" for="transaction-waste-type">Nama Barang</label><select id="transaction-waste-type" name="waste_type_id"><option value="">Semua nama barang</option>@foreach ($wasteTypeFilters as $id => $name)<option value="{{ $id }}" @selected((string) request('waste_type_id') === (string) $id)>{{ $name }}</option>@endforeach</select>
             <label class="sr-only" for="transaction-from">Dari tanggal</label><input id="transaction-from" name="from" type="date" value="{{ request('from') }}">
             <label class="sr-only" for="transaction-to">Sampai tanggal</label><input id="transaction-to" name="to" type="date" value="{{ request('to') }}">
             <button class="internal-button internal-button-secondary" type="submit">Terapkan filter</button>
@@ -26,11 +26,19 @@
                 @forelse ($transactions as $transaction)
                     @php($vendorInvoice = $transaction->vendorInvoices->sortByDesc('created_at')->first())
                     @php($legacyInvoice = $transaction->invoices->sortByDesc('created_at')->first())
+                    @php($paymentIsAvailable = $vendorInvoice !== null || $legacyInvoice !== null || $transaction->isReadyForVendorInvoice())
                     @php($paymentStatus = $vendorInvoice?->display_status ?? match ($legacyInvoice?->payment_status) {
                         'paid' => 'Lunas',
                         'pending' => 'Menunggu pembayaran',
                         'cancelled' => 'Dibatalkan',
-                        default => $transaction->isReadyForVendorInvoice() ? 'Belum dicatat invoice' : 'Belum dapat ditagihkan',
+                        'unrecorded' => 'Belum dicatat invoice',
+                        default => $transaction->isReadyForVendorInvoice()
+                            ? 'Belum dicatat invoice'
+                            : (in_array($transaction->status, [
+                                \App\Enums\TransactionStatus::Completed,
+                                \App\Enums\TransactionStatus::AwaitingApproval,
+                                \App\Enums\TransactionStatus::ReverificationRequired,
+                            ], true) ? 'Menunggu persetujuan Supervisor' : 'Belum dapat ditagihkan'),
                     })
                     <tr>
                         <td data-label="Jadwal">{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</td>
@@ -51,28 +59,25 @@
                             ])>{{ $transaction->status->label() }}</span>
                         </td>
                         <td data-label="Status pembayaran">
-                            @if ($transaction->isReadyForVendorInvoice())
-                                <span @class([
-                                    'internal-status-pill',
-                                    'is-paid' => in_array($paymentStatus, ['Lunas', 'Lunas (catatan lama)'], true),
-                                    'is-processing' => str_contains($paymentStatus, 'diproses'),
-                                    'is-unpaid' => in_array($paymentStatus, ['Belum dicatat invoice', 'Invoice diterima', 'Menunggu pembayaran'], true),
-                                    'is-review' => $paymentStatus === 'Menunggu pemeriksaan',
-                                    'is-overdue' => str_contains($paymentStatus, 'Terlambat'),
-                                    'is-cancelled' => $paymentStatus === 'Dibatalkan',
-                                    'is-failed' => $paymentStatus === 'Gagal/tertunda',
-                                    'is-partial' => $paymentStatus === 'Dibayar sebagian',
-                                ])>{{ $paymentStatus }}</span>
-                                @if ($vendorInvoice && $vendorInvoice->total_amount !== null && $vendorInvoice->status !== 'cancelled')
-                                    <small class="internal-transaction-invoice-summary">
-                                        Total invoice Rp {{ number_format((float) $vendorInvoice->total_amount, 2, ',', '.') }}<br>
-                                        Terbayar Rp {{ number_format((float) $vendorInvoice->paid_amount, 2, ',', '.') }} · Sisa Rp {{ number_format((float) $vendorInvoice->outstanding_amount, 2, ',', '.') }}
-                                    </small>
-                                @elseif ($transaction->isReadyForVendorInvoice() && ! $vendorInvoice && ! $legacyInvoice)
-                                    <small class="internal-transaction-invoice-summary">Tagihan belum dicatat</small>
-                                @endif
-                            @else
-                                <span class="internal-status-pill is-unavailable">Tersedia setelah pengangkutan selesai</span>
+                            <span @class([
+                                'internal-status-pill',
+                                'is-unavailable' => ! $paymentIsAvailable,
+                                'is-paid' => in_array($paymentStatus, ['Lunas', 'Lunas (catatan lama)'], true),
+                                'is-processing' => str_contains($paymentStatus, 'diproses'),
+                                'is-unpaid' => in_array($paymentStatus, ['Belum dicatat invoice', 'Invoice diterima', 'Menunggu pembayaran'], true),
+                                'is-review' => $paymentStatus === 'Menunggu pemeriksaan',
+                                'is-overdue' => str_contains($paymentStatus, 'Terlambat'),
+                                'is-cancelled' => $paymentStatus === 'Dibatalkan',
+                                'is-failed' => $paymentStatus === 'Gagal/tertunda',
+                                'is-partial' => $paymentStatus === 'Dibayar sebagian',
+                            ])>{{ $paymentStatus }}</span>
+                            @if ($vendorInvoice && $vendorInvoice->total_amount !== null && $vendorInvoice->status !== 'cancelled')
+                                <small class="internal-transaction-invoice-summary">
+                                    Total invoice Rp {{ number_format((float) $vendorInvoice->total_amount, 2, ',', '.') }}<br>
+                                    Terbayar Rp {{ number_format((float) $vendorInvoice->paid_amount, 2, ',', '.') }} · Sisa Rp {{ number_format((float) $vendorInvoice->outstanding_amount, 2, ',', '.') }}
+                                </small>
+                            @elseif ($paymentIsAvailable && ! $vendorInvoice && ! $legacyInvoice)
+                                <small class="internal-transaction-invoice-summary">Tagihan belum dicatat</small>
                             @endif
                         </td>
                         <td data-label="Tindakan">

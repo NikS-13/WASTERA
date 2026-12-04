@@ -195,6 +195,119 @@ class AuthRepository {
     );
   }
 
+  Future<Map<String, dynamic>> recordWeighing({
+    required String transactionId,
+    required String stage,
+    required String weight,
+  }) async {
+    final token = await tokenStorage.read();
+    if (token == null || token.isEmpty) {
+      throw const AuthFailure('Sesi tidak tersedia. Silakan masuk kembali.');
+    }
+
+    return _authenticatedRequest(
+      token,
+      () => api.recordWeighing(
+        token: token,
+        transactionId: transactionId,
+        stage: stage,
+        weight: weight,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> verifyWeighing({
+    required String transactionId,
+    required String recordId,
+    required String stage,
+  }) async {
+    final token = await tokenStorage.read();
+    if (token == null || token.isEmpty) {
+      throw const AuthFailure('Sesi tidak tersedia. Silakan masuk kembali.');
+    }
+
+    return _authenticatedRequest(
+      token,
+      () => api.verifyWeighing(
+        token: token,
+        transactionId: transactionId,
+        recordId: recordId,
+        stage: stage,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> correctWeighing({
+    required String transactionId,
+    required String recordId,
+    required String stage,
+    required String weight,
+    required String reason,
+  }) async {
+    final token = await tokenStorage.read();
+    if (token == null || token.isEmpty) {
+      throw const AuthFailure('Sesi tidak tersedia. Silakan masuk kembali.');
+    }
+
+    return _authenticatedRequest(
+      token,
+      () => api.correctWeighing(
+        token: token,
+        transactionId: transactionId,
+        recordId: recordId,
+        stage: stage,
+        weight: weight,
+        reason: reason,
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> decideWeighing({
+    required String transactionId,
+    required String decision,
+    String? note,
+  }) async {
+    final token = await tokenStorage.read();
+    if (token == null || token.isEmpty) {
+      throw const AuthFailure('Sesi tidak tersedia. Silakan masuk kembali.');
+    }
+
+    return _authenticatedRequest(
+      token,
+      () => api.decideWeighing(
+        token: token,
+        transactionId: transactionId,
+        decision: decision,
+        note: note,
+      ),
+    );
+  }
+
+  Future<http.Response> fetchWeighingDocument({
+    required String transactionId,
+    required String recordId,
+    required String stage,
+    int? version,
+    required bool download,
+  }) async {
+    final token = await tokenStorage.read();
+    if (token == null || token.isEmpty) {
+      throw const AuthFailure('Sesi tidak tersedia. Silakan masuk kembali.');
+    }
+
+    return _authenticatedRequest(
+      token,
+      () => api.fetchWeighingDocument(
+        token: token,
+        transactionId: transactionId,
+        recordId: recordId,
+        stage: stage,
+        version: version,
+        download: download,
+      ),
+    );
+  }
+
   Future<Map<String, dynamic>> uploadDocument({
     required String transactionId,
     required String fileName,

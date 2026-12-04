@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Enums\TransactionStatus;
 use App\Models\AccessPermission;
+use App\Models\Approval;
 use App\Models\AuditLog;
 use App\Models\Location;
 use App\Models\TransportDocument;
@@ -38,7 +39,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->get(route('transactions.invoices.create', $firstTransaction))
             ->assertForbidden();
 
-        $firstTransaction->update(['status' => TransactionStatus::Completed]);
+        $firstTransaction->update(['status' => TransactionStatus::Approved]);
         $secondTransaction->update(['status' => TransactionStatus::Scheduled]);
 
         $this->get(route('transactions.invoices.create', $firstTransaction))
@@ -65,6 +66,9 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertSee($transaction->created_at->timezone('Asia/Jakarta')->format('d M Y'))
             ->assertSee($transaction->created_at->timezone('Asia/Jakarta')->format('H:i'))
             ->assertSee('Belum dicatat invoice')
+            ->assertSee('value="'.$transaction->waste_type_id.'"', false)
+            ->assertSee('>'.$transaction->wasteType->name.'</option>', false)
+            ->assertDontSee('&quot;name&quot;:&quot;'.$transaction->wasteType->name, false)
             ->assertSee('data-open-internal-form', false)
             ->assertSee('data-internal-form-modal', false)
             ->assertSee('class="internal-status-pill is-completed"', false);
@@ -1623,7 +1627,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'waste_type_id' => $transaction->waste_type_id,
             'origin_location_id' => $transaction->origin_location_id,
             'destination_location_id' => $transaction->destination_location_id,
-            'status' => TransactionStatus::Completed,
+            'status' => TransactionStatus::Approved,
             'created_by' => $operator->id,
         ]);
 
@@ -1703,7 +1707,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $origin->id,
             'destination_location_id' => $destination->id,
-            'status' => TransactionStatus::Completed,
+            'status' => TransactionStatus::Approved,
             'created_by' => $operator->id,
         ]);
         $secondTransaction = TransportTransaction::create([
@@ -1714,7 +1718,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'waste_type_id' => $wasteType->id,
             'origin_location_id' => $origin->id,
             'destination_location_id' => $destination->id,
-            'status' => TransactionStatus::Completed,
+            'status' => TransactionStatus::Approved,
             'created_by' => $operator->id,
         ]);
 
@@ -1732,7 +1736,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'verification_status' => 'verified',
             ]);
 
-            WeighingRecord::create([
+            $weighing = WeighingRecord::create([
                 'transport_transaction_id' => $transaction->id,
                 'version' => 1,
                 'weighed_vehicle_id' => $transaction->vehicle_id,
@@ -1751,7 +1755,19 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'weighed_by' => $operator->id,
                 'tare_weighed_by' => $operator->id,
                 'gross_weighed_by' => $operator->id,
+                'tare_verified_at' => now(),
+                'tare_verified_by' => $supervisor->id,
+                'gross_verified_at' => now(),
+                'gross_verified_by' => $supervisor->id,
                 'status' => 'current',
+            ]);
+
+            Approval::create([
+                'transport_transaction_id' => $transaction->id,
+                'weighing_record_id' => $weighing->id,
+                'decision' => 'approved',
+                'actual_tonnage' => $weighing->net_weight,
+                'decided_by' => $supervisor->id,
             ]);
         }
 

@@ -92,7 +92,10 @@ class DashboardController extends Controller
         if ($canViewApprovals) {
             $metrics[] = [
                 'label' => 'Menunggu persetujuan',
-                'value' => TransportTransaction::where('status', TransactionStatus::AwaitingApproval->value)->count(),
+                'value' => TransportTransaction::whereIn('status', [
+                    TransactionStatus::AwaitingApproval->value,
+                    TransactionStatus::ReverificationRequired->value,
+                ])->count(),
                 'note' => 'Memerlukan keputusan',
             ];
         }
@@ -110,7 +113,13 @@ class DashboardController extends Controller
         if ($canAccessWeighing) {
             $metrics[] = [
                 'label' => 'Menunggu penimbangan',
-                'value' => TransportTransaction::where('status', TransactionStatus::AwaitingWeighing->value)->count(),
+                'value' => TransportTransaction::whereIn('status', [
+                    TransactionStatus::AwaitingWeighing->value,
+                    TransactionStatus::AwaitingTareVerification->value,
+                    TransactionStatus::AwaitingGrossWeighing->value,
+                    TransactionStatus::AwaitingGrossVerification->value,
+                    TransactionStatus::SupervisorRejected->value,
+                ])->count(),
                 'note' => 'Antrean timbang',
             ];
         }

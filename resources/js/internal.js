@@ -144,26 +144,23 @@ const nettoForm = document.querySelector('[data-netto-form]');
 
 if (nettoForm instanceof HTMLFormElement) {
     const grossInput = nettoForm.querySelector('#gross-weight');
-    const tareInput = nettoForm.querySelector('#tare-weight');
     const netPreview = nettoForm.querySelector('#net-weight-preview');
 
     const updateNetPreview = () => {
         if (!(grossInput instanceof HTMLInputElement)
-            || !(tareInput instanceof HTMLInputElement)
-            || !(netPreview instanceof HTMLInputElement)) {
+            || !(netPreview instanceof HTMLElement)) {
             return;
         }
 
         const gross = Number(grossInput.value);
-        const tare = Number(tareInput.value);
+        const tare = Number(nettoForm.dataset.tareWeight);
 
-        netPreview.value = grossInput.value !== '' && tareInput.value !== '' && gross >= tare
+        netPreview.textContent = grossInput.value !== '' && Number.isFinite(tare) && gross >= tare
             ? (gross - tare).toFixed(3)
             : '—';
     };
 
     grossInput?.addEventListener('input', updateNetPreview);
-    tareInput?.addEventListener('input', updateNetPreview);
     updateNetPreview();
 }
 

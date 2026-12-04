@@ -19,6 +19,14 @@ class WeighingRecord extends Model
         'weighed_at',
         'tare_weighed_at',
         'gross_weighed_at',
+        'tare_verified_at',
+        'tare_verified_by',
+        'gross_verified_at',
+        'gross_verified_by',
+        'tare_corrected_at',
+        'tare_corrected_by',
+        'gross_corrected_at',
+        'gross_corrected_by',
         'ticket_reference',
         'tare_ticket_reference',
         'gross_ticket_reference',
@@ -40,6 +48,10 @@ class WeighingRecord extends Model
             'weighed_at' => 'datetime',
             'tare_weighed_at' => 'datetime',
             'gross_weighed_at' => 'datetime',
+            'tare_verified_at' => 'datetime',
+            'gross_verified_at' => 'datetime',
+            'tare_corrected_at' => 'datetime',
+            'gross_corrected_at' => 'datetime',
             'status' => WeighingRecordStatus::class,
         ];
     }
@@ -64,6 +76,26 @@ class WeighingRecord extends Model
         return $this->belongsTo(User::class, 'gross_weighed_by');
     }
 
+    public function tareVerifier(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'tare_verified_by');
+    }
+
+    public function grossVerifier(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'gross_verified_by');
+    }
+
+    public function tareCorrector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'tare_corrected_by');
+    }
+
+    public function grossCorrector(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'gross_corrected_by');
+    }
+
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class, 'weighed_vehicle_id');
@@ -77,5 +109,10 @@ class WeighingRecord extends Model
     public function evidenceVersions(): HasMany
     {
         return $this->hasMany(WeighingEvidenceVersion::class);
+    }
+
+    public function resultDocuments(): HasMany
+    {
+        return $this->hasMany(WeighingResultDocument::class);
     }
 }

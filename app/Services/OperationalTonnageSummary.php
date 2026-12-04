@@ -26,6 +26,13 @@ class OperationalTonnageSummary
             })
             ->where('transport_transactions.status', TransactionStatus::Approved->value)
             ->whereNotNull('weighing_records.net_weight')
+            ->whereExists(function ($query): void {
+                $query->selectRaw('1')
+                    ->from('approvals')
+                    ->whereColumn('approvals.transport_transaction_id', 'transport_transactions.id')
+                    ->whereColumn('approvals.weighing_record_id', 'weighing_records.id')
+                    ->where('approvals.decision', 'approved');
+            })
             ->select('waste_types.category')
             ->selectRaw('COALESCE(SUM(weighing_records.net_weight), 0) as actual')
             ->selectRaw('COALESCE(SUM(transport_transactions.document_tonnage), 0) as document')

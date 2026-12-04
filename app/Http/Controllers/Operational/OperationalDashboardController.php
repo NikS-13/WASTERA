@@ -27,10 +27,14 @@ class OperationalDashboardController extends Controller
             TransactionStatus::Scheduled->value,
             TransactionStatus::InTransit->value,
             TransactionStatus::AwaitingWeighing->value,
+            TransactionStatus::AwaitingTareVerification->value,
             TransactionStatus::AwaitingLoading->value,
             TransactionStatus::AwaitingGrossWeighing->value,
+            TransactionStatus::AwaitingGrossVerification->value,
             TransactionStatus::AwaitingAdministration->value,
             TransactionStatus::AwaitingApproval->value,
+            TransactionStatus::SupervisorRejected->value,
+            TransactionStatus::ReverificationRequired->value,
             TransactionStatus::RevisionRequired->value,
         ];
 
@@ -44,7 +48,10 @@ class OperationalDashboardController extends Controller
                     TransactionStatus::Scheduled->value,
                     TransactionStatus::InTransit->value,
                 ])->where('scheduled_at', '<', now())->count(),
-                'awaitingApproval' => TransportTransaction::where('status', TransactionStatus::AwaitingApproval->value)->count(),
+                'awaitingApproval' => TransportTransaction::whereIn('status', [
+                    TransactionStatus::AwaitingApproval->value,
+                    TransactionStatus::ReverificationRequired->value,
+                ])->count(),
             ];
         }
 

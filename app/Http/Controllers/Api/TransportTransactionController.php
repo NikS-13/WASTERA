@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Operational\TransportTransactionController as WebTransportTransactionController;
+use App\Models\AuditLog;
 use App\Models\Driver;
 use App\Models\Location;
 use App\Models\TransportDocument;
@@ -12,6 +13,7 @@ use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\WasteType;
+use App\Models\WeighingRecord;
 use App\Services\GeneratedTransportDocumentService;
 use App\Services\TransportProgressTimeline;
 use App\Services\TransportWorkflow;
@@ -135,14 +137,64 @@ class TransportTransactionController extends Controller
     }
 
     public function show(
+        Request $request,
         TransportTransaction $transaction,
         TransportProgressTimeline $timeline,
     ): JsonResponse {
-        $transaction->load($this->relations());
+        $transaction->load([...$this->relations(), 'weighingRecords.resultDocuments']);
+        $transactionData = $this->transactionData($transaction);
+        $canViewWeighingAudit = $request->user()->hasPermission('weighing.access')
+            || $request->user()->hasPermission('approvals.access');
+
+        if ($canViewWeighingAudit) {
+            $recordIds = $transaction->weighingRecords->modelKeys();
+            $transactionData['weighing_audit'] = AuditLog::query()
+                ->with('user:id,name,role')
+                ->where('subject_type', (new WeighingRecord)->getMorphClass())
+                ->whereIn('subject_id', $recordIds)
+                ->whereIn('event', [
+                    'weighing.value_corrected',
+                    'weighing.tare_verified',
+                    'weighing.gross_verified',
+                ])
+                ->latest('id')
+                ->get()
+                ->map(static fn (AuditLog $log): array => [
+                    'event' => $log->event,
+                    'actor_id' => $log->user_id,
+                    'actor_name' => $log->user?->name,
+                    'role' => data_get($log->properties, 'role'),
+                    'stage' => data_get($log->properties, 'stage'),
+                    'old_value' => data_get($log->properties, 'old_value'),
+                    'new_value' => data_get($log->properties, 'new_value'),
+                    'reason' => $log->reason,
+                    'status_before' => data_get($log->properties, 'status_before'),
+                    'status_after' => data_get($log->properties, 'status_after'),
+                    'created_at' => $log->created_at?->toISOString(),
+                ])
+                ->values();
+            $transactionData['weighing_documents'] = $transaction->weighingRecords
+                ->flatMap(fn ($record) => $record->resultDocuments
+                    ->whereIn('snapshot', ['tare', 'gross'])
+                    ->map(fn ($document): array => [
+                        'record_id' => $record->id,
+                        'stage' => $document->stage,
+                        'snapshot' => $document->snapshot,
+                        'version' => $document->version,
+                        'generated_at' => $document->generated_at?->toISOString(),
+                        'url' => route('api.v1.transactions.weighings.document', [
+                            'transaction' => $transaction,
+                            'record' => $record,
+                            'stage' => $document->snapshot,
+                            'version' => $document->version,
+                        ]),
+                    ]))
+                ->values();
+        }
 
         return response()->json([
             'data' => [
-                'transaction' => $this->transactionData($transaction),
+                'transaction' => $transactionData,
                 'timeline' => $timeline->for($transaction),
             ],
         ]);
@@ -314,6 +366,7 @@ class TransportTransactionController extends Controller
             'arrival_delay_minutes' => $transaction->arrival_delay_minutes,
             'loading_completed_at' => $transaction->loading_completed_at?->toISOString(),
             'weighings' => $transaction->weighingRecords?->map(static fn ($record): array => [
+                'id' => $record->id,
                 'version' => $record->version,
                 'status' => $record->status->value,
                 'tare_weight' => $record->tare_weight,
@@ -321,6 +374,10 @@ class TransportTransactionController extends Controller
                 'net_weight' => $record->net_weight,
                 'tare_weighed_at' => $record->tare_weighed_at?->toISOString(),
                 'gross_weighed_at' => $record->gross_weighed_at?->toISOString(),
+                'tare_verified_at' => $record->tare_verified_at?->toISOString(),
+                'gross_verified_at' => $record->gross_verified_at?->toISOString(),
+                'tare_corrected_at' => $record->tare_corrected_at?->toISOString(),
+                'gross_corrected_at' => $record->gross_corrected_at?->toISOString(),
             ])->values(),
             'documents' => $this->documentHistory($transaction),
             'approvals' => $transaction->approvals?->map(static fn ($approval): array => [

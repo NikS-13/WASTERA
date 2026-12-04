@@ -6,11 +6,11 @@ use App\Enums\ApprovalDecision;
 use App\Enums\TransactionStatus;
 use App\Http\Controllers\Controller;
 use App\Models\TransportTransaction;
-use App\Models\WeighingRecord;
 use App\Models\WeighingCorrectionRequest;
+use App\Models\WeighingRecord;
 use App\Services\AuditTrail;
-use App\Services\WeighingResultDocumentService;
 use App\Services\TransportWorkflow;
+use App\Services\WeighingResultDocumentService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +29,10 @@ class ApprovalController extends Controller
                 'currentWeighing.weigher',
                 'latestDocuments',
             ])
-                ->where('status', TransactionStatus::AwaitingApproval)
+                ->whereIn('status', [
+                    TransactionStatus::AwaitingApproval,
+                    TransactionStatus::ReverificationRequired,
+                ])
                 ->orderBy('scheduled_at')
                 ->paginate(20),
             'corrections' => WeighingCorrectionRequest::with(['transaction.vendor', 'weighingRecord', 'requester'])

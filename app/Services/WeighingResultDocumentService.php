@@ -9,13 +9,15 @@ use App\Models\AuditLog;
 use App\Models\TransportTransaction;
 use App\Models\WeighingCorrectionRequest;
 use App\Models\WeighingRecord;
+use App\Models\WeighingResultDocument;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 class WeighingResultDocumentService
 {
-    private const PRESENTATION_VERSION = 1;
+    private const PRESENTATION_VERSION = 3;
 
     private const RELATIONS = [
         'vendor',
@@ -61,11 +63,14 @@ class WeighingResultDocumentService
                 && ($metadata['presentation_version'] ?? null) === self::PRESENTATION_VERSION
                 && is_string($metadata['pdf_sha256'] ?? null)
                 && hash_equals($metadata['pdf_sha256'], hash('sha256', $existingPdf))) {
+                $archiveVersion = $this->archive($context, $path, $fingerprint, $metadata['pdf_sha256']);
+
                 return [
                     'path' => $path,
                     'fingerprint' => $fingerprint,
                     'pdf_sha256' => $metadata['pdf_sha256'],
                     'document_version' => $context['document_version'],
+                    'archive_version' => $archiveVersion,
                 ];
             }
         }
@@ -105,11 +110,14 @@ class WeighingResultDocumentService
             throw new RuntimeException('PDF Bukti Penimbangan tidak berhasil disimpan.');
         }
 
+        $archiveVersion = $this->archive($context, $path, $fingerprint, $pdfHash);
+
         return [
             'path' => $path,
             'fingerprint' => $fingerprint,
             'pdf_sha256' => $pdfHash,
             'document_version' => $context['document_version'],
+            'archive_version' => $archiveVersion,
         ];
     }
 
@@ -117,12 +125,41 @@ class WeighingResultDocumentService
         TransportTransaction $transaction,
         WeighingRecord $record,
         ?string $snapshot = null,
+        ?int $version = null,
     ): string {
         $snapshot ??= $this->latestSnapshot($transaction, $record);
-        $path = $this->storedSnapshotPath($transaction, $record, $snapshot);
 
-        if ($path === null) {
-            $artifact = $this->persistSnapshot($transaction, $record, $snapshot);
+        if ($version !== null) {
+            $path = $this->storedSnapshotPath($transaction, $record, $snapshot, $version);
+            abort_if($path === null, 404, 'Versi dokumen timbang tidak ditemukan.');
+        } else {
+            $path = $this->storedSnapshotPath($transaction, $record, $snapshot);
+
+            if ($path !== null) {
+                $disk = Storage::disk('transport_documents');
+                $metadata = json_decode($disk->get($path.'.metadata.json'), true);
+                $context = $this->resolveSnapshot($transaction, $record, $snapshot);
+
+                if (is_array($metadata)
+                    && ($metadata['presentation_version'] ?? null) === self::PRESENTATION_VERSION
+                    && is_string($metadata['fingerprint'] ?? null)
+                    && hash_equals($this->fingerprint($context), $metadata['fingerprint'])) {
+                    $pdf = $disk->get($path);
+
+                    if (is_string($pdf)) {
+                        return $pdf;
+                    }
+                }
+            }
+
+            $context = $this->resolveSnapshot($transaction, $record, $snapshot);
+            $artifact = $this->persistSnapshot(
+                $context['transaction'],
+                $context['record'],
+                $snapshot,
+                $context['approval'],
+                $context['correction'],
+            );
             $path = $artifact['path'];
         }
 
@@ -139,7 +176,26 @@ class WeighingResultDocumentService
         TransportTransaction $transaction,
         WeighingRecord $record,
         string $snapshot,
+        ?int $version = null,
     ): ?string {
+        $archivedDocument = WeighingResultDocument::query()
+            ->where('transport_transaction_id', $transaction->id)
+            ->where('weighing_record_id', $record->id)
+            ->where('snapshot', $snapshot)
+            ->when($version !== null, fn ($query) => $query->where('version', $version))
+            ->when($version === null, fn ($query) => $query->latest('version'))
+            ->first();
+
+        if ($archivedDocument !== null) {
+            $disk = Storage::disk('transport_documents');
+            if ($disk->exists($archivedDocument->storage_path)) {
+                $pdf = $disk->get($archivedDocument->storage_path);
+                if (hash_equals($archivedDocument->pdf_sha256, hash('sha256', $pdf))) {
+                    return $archivedDocument->storage_path;
+                }
+            }
+        }
+
         $path = match ($snapshot) {
             'tare' => $record->tare_evidence_path,
             'gross' => $record->gross_evidence_path,
@@ -181,6 +237,43 @@ class WeighingResultDocumentService
     }
 
     /**
+     * @param  array<string, mixed>  $context
+     */
+    private function archive(array $context, string $path, string $fingerprint, string $pdfHash): int
+    {
+        return DB::transaction(function () use ($context, $path, $fingerprint, $pdfHash): int {
+            $record = WeighingRecord::query()->whereKey($context['record']->id)->lockForUpdate()->firstOrFail();
+            $existing = WeighingResultDocument::query()
+                ->where('weighing_record_id', $record->id)
+                ->where('stage', $context['stage'])
+                ->where('fingerprint', $fingerprint)
+                ->first();
+
+            if ($existing !== null) {
+                return (int) $existing->version;
+            }
+
+            $version = ((int) WeighingResultDocument::query()
+                ->where('weighing_record_id', $record->id)
+                ->where('stage', $context['stage'])
+                ->max('version')) + 1;
+            WeighingResultDocument::query()->create([
+                'transport_transaction_id' => $context['transaction']->id,
+                'weighing_record_id' => $record->id,
+                'stage' => $context['stage'],
+                'version' => $version,
+                'snapshot' => $context['snapshot'],
+                'storage_path' => $path,
+                'fingerprint' => $fingerprint,
+                'pdf_sha256' => $pdfHash,
+                'generated_at' => now('Asia/Jakarta')->utc(),
+            ]);
+
+            return $version;
+        });
+    }
+
+    /**
      * @return array{
      *     transaction: TransportTransaction,
      *     record: WeighingRecord,
@@ -211,14 +304,12 @@ class WeighingResultDocumentService
         );
 
         $stage = $snapshot;
-        $verificationStatus = match ($transaction->status) {
-            TransactionStatus::AwaitingApproval => 'Menunggu verifikasi Supervisor',
-            default => 'Belum diverifikasi Supervisor',
-        };
+        $verificationStatus = $this->stageVerificationStatus($transaction, $record, 'gross');
 
         if ($snapshot === 'tare') {
+            abort_unless($record->tare_weight !== null, 404);
             $stage = 'tare';
-            $verificationStatus = 'Belum lengkap — menunggu penimbangan Bruto';
+            $verificationStatus = $this->stageVerificationStatus($transaction, $record, 'tare');
         } elseif ($snapshot === 'gross') {
             abort_unless($record->gross_weight !== null && $record->net_weight !== null, 404);
             $stage = 'gross';
@@ -268,8 +359,8 @@ class WeighingResultDocumentService
     {
         $record = $context['record'];
         $recordedAt = match ($context['stage']) {
-            'tare' => $record->created_at,
-            'gross' => $record->updated_at,
+            'tare' => $record->tare_weighed_at,
+            'gross' => $record->gross_weighed_at,
             'approval' => $context['approval']?->created_at,
             'correction' => $context['correction']?->decided_at,
             default => $record->updated_at,
@@ -295,6 +386,7 @@ class WeighingResultDocumentService
         $correction = $context['correction'];
 
         return hash('sha256', json_encode([
+            'presentation_version' => self::PRESENTATION_VERSION,
             'snapshot' => $context['snapshot'],
             'transaction' => [
                 'id' => $transaction->id,
@@ -310,9 +402,13 @@ class WeighingResultDocumentService
                 'tare_weight' => $record->tare_weight,
                 'tare_weighed_at' => $record->tare_weighed_at?->toIso8601String(),
                 'tare_weighed_by' => $record->tareWeigher?->name ?? $record->weigher?->name,
+                'tare_verified_at' => $record->tare_verified_at?->toIso8601String(),
+                'tare_verified_by' => $record->tareVerifier?->name,
                 'gross_weight' => $context['stage'] === 'tare' ? null : $record->gross_weight,
                 'gross_weighed_at' => $context['stage'] === 'tare' ? null : $record->gross_weighed_at?->toIso8601String(),
                 'gross_weighed_by' => $context['stage'] === 'tare' ? null : ($record->grossWeigher?->name ?? $record->weigher?->name),
+                'gross_verified_at' => $context['stage'] === 'tare' ? null : $record->gross_verified_at?->toIso8601String(),
+                'gross_verified_by' => $context['stage'] === 'tare' ? null : $record->grossVerifier?->name,
                 'net_weight' => $context['stage'] === 'tare' ? null : $record->net_weight,
                 'created_at' => $record->created_at?->toIso8601String(),
                 'updated_at' => $record->updated_at?->toIso8601String(),
@@ -379,5 +475,41 @@ class WeighingResultDocumentService
         }
 
         return $record->net_weight !== null ? 'gross' : 'tare';
+    }
+
+    private function stageVerificationStatus(
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        string $stage,
+    ): string {
+        if ($transaction->status === TransactionStatus::Approved) {
+            return 'Disetujui Supervisor';
+        }
+
+        if ($transaction->status === TransactionStatus::SupervisorRejected) {
+            return 'Ditolak Supervisor';
+        }
+
+        if ($transaction->status === TransactionStatus::ReverificationRequired) {
+            return 'Perlu verifikasi ulang Supervisor';
+        }
+
+        if ($transaction->status === TransactionStatus::AwaitingApproval) {
+            return $stage === 'tare'
+                ? 'Tara terverifikasi Petugas Timbang · menunggu Supervisor'
+                : 'Bruto terverifikasi Petugas Timbang · menunggu Supervisor';
+        }
+
+        $verifiedAt = $stage === 'tare'
+            ? $record->tare_verified_at
+            : $record->gross_verified_at;
+
+        if ($verifiedAt !== null) {
+            return ucfirst($stage).' terverifikasi Petugas Timbang';
+        }
+
+        return $stage === 'tare'
+            ? 'Menunggu verifikasi Tara oleh Petugas Timbang'
+            : 'Menunggu verifikasi Bruto oleh Petugas Timbang';
     }
 }

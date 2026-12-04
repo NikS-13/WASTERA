@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Weighing;
 
+use App\Enums\Role;
 use App\Enums\TransactionStatus;
 use App\Enums\WeighingRecordStatus;
 use App\Http\Controllers\Controller;
@@ -9,8 +10,8 @@ use App\Models\TransportTransaction;
 use App\Models\WeighingEvidenceVersion;
 use App\Models\WeighingRecord;
 use App\Services\AuditTrail;
-use App\Services\WeighingResultDocumentService;
 use App\Services\TransportWorkflow;
+use App\Services\WeighingResultDocumentService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,14 +28,35 @@ class WeighingController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
-        $canAccessQueue = $user->hasPermission('weighing.access');
-        $canRequestCorrection = $user->hasPermission('weighing.correction');
+        $isWeighingStaff = $user->role === Role::Weighing;
+        $canAccessQueue = $isWeighingStaff && $user->hasPermission('weighing.access');
+        $canRequestCorrection = $isWeighingStaff && $user->hasPermission('weighing.correction');
 
-        $transactions = $canAccessQueue ? TransportTransaction::with(['vendor', 'vehicle', 'wasteType', 'origin', 'destination'])
-            ->whereIn('status', [
-                TransactionStatus::AwaitingWeighing,
-                TransactionStatus::AwaitingGrossWeighing,
-            ])
+        $transactions = $canAccessQueue ? TransportTransaction::with(['vendor', 'vehicle', 'wasteType', 'origin', 'destination', 'currentWeighing'])
+            ->where(function (Builder $query): void {
+                $query->whereIn('status', [
+                    TransactionStatus::AwaitingWeighing,
+                    TransactionStatus::AwaitingTareVerification,
+                    TransactionStatus::AwaitingGrossWeighing,
+                    TransactionStatus::AwaitingGrossVerification,
+                    TransactionStatus::SupervisorRejected,
+                ])->orWhere(function (Builder $legacyQuery): void {
+                    $legacyQuery->whereIn('status', [
+                        TransactionStatus::AwaitingLoading,
+                        TransactionStatus::AwaitingAdministration,
+                        TransactionStatus::Completed,
+                        TransactionStatus::AwaitingApproval,
+                    ])->whereHas('currentWeighing', function (Builder $weighingQuery): void {
+                        $weighingQuery->where(function (Builder $verificationQuery): void {
+                            $verificationQuery->whereNull('tare_verified_at')
+                                ->orWhere(function (Builder $grossVerificationQuery): void {
+                                    $grossVerificationQuery->whereNotNull('gross_weight')
+                                        ->whereNull('gross_verified_at');
+                                });
+                        });
+                    });
+                });
+            })
             ->orderBy('scheduled_at')
             ->paginate(20) : collect();
         $correctionTransactions = $canRequestCorrection ? TransportTransaction::with([
@@ -57,10 +79,19 @@ class WeighingController extends Controller
 
     public function create(TransportTransaction $transaction): View
     {
+        abort_unless(auth()->user()?->role === Role::Weighing, 403);
         abort_unless(in_array($transaction->status, [
             TransactionStatus::AwaitingWeighing,
             TransactionStatus::AwaitingGrossWeighing,
         ], true), 403);
+
+        $transaction->load('currentWeighing');
+        abort_if(
+            $transaction->status === TransactionStatus::AwaitingGrossWeighing
+                && $transaction->currentWeighing?->tare_verified_at === null,
+            403,
+            'Tara harus diverifikasi sebelum form Bruto dibuka.',
+        );
 
         return view('petugas_timbang.weighing.form', [
             'transaction' => $transaction->load(['vendor', 'vehicle', 'currentWeighing.tareWeigher']),
@@ -83,23 +114,8 @@ class WeighingController extends Controller
         abort_if($isGrossStage && $currentWeighing === null, 409, 'Catatan Tara untuk transaksi ini tidak ditemukan.');
 
         $weightField = $isTareStage ? 'tare_weight' : 'gross_weight';
-        $timeField = $isTareStage ? 'tare_weighed_at' : 'gross_weighed_at';
-        $ticketField = $isTareStage ? 'tare_ticket_reference' : 'gross_ticket_reference';
-        $ticketRule = Rule::unique('weighing_records', 'ticket_reference');
-
-        if ($currentWeighing !== null) {
-            $ticketRule->ignore($currentWeighing->id);
-        }
-
         $rules = [
             $weightField => ['required', 'numeric', 'min:0', 'decimal:0,3', 'max:99999999999.999'],
-            $timeField => ['required', 'date'],
-            $ticketField => [
-                'nullable',
-                'string',
-                'max:100',
-                $ticketRule,
-            ],
         ];
         $data = $request->validate($rules);
         $stage = $isTareStage ? 'tare' : 'gross';
@@ -132,8 +148,75 @@ class WeighingController extends Controller
         });
 
         return redirect()->route('transactions.show', $transaction)->with('status', $isTareStage
-            ? 'Tara tersimpan dan PDF Bukti Penimbangan tahap Tara dibuat otomatis. Petugas Operasional perlu menandai pemuatan selesai sebelum Bruto dicatat.'
-            : 'Bruto tersimpan. Netto: '.number_format((float) $record->net_weight, 3, ',', '.').'. PDF Bukti Penimbangan diperbarui.');
+            ? 'Tara tersimpan dengan waktu server. Verifikasi hasil Tara sebelum Petugas Operasional menandai pemuatan selesai.'
+            : 'Bruto tersimpan dengan waktu server. Netto: '.number_format((float) $record->net_weight, 3, ',', '.').'. Verifikasi Bruto untuk mengirim hasil kepada Supervisor.');
+    }
+
+    public function verifyTare(
+        Request $request,
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        TransportWorkflow $workflow,
+    ): RedirectResponse {
+        abort_unless($record->transport_transaction_id === $transaction->id, 404);
+        $workflow->verifyTare($transaction, $record, $request->user());
+
+        return back()->with('status', 'Hasil Tara berhasil diverifikasi.');
+    }
+
+    public function verifyGross(
+        Request $request,
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        TransportWorkflow $workflow,
+    ): RedirectResponse {
+        abort_unless($record->transport_transaction_id === $transaction->id, 404);
+        $workflow->verifyGross($transaction, $record, $request->user());
+
+        return back()->with('status', 'Hasil Bruto dan Netto berhasil diverifikasi dan dikirim kepada Supervisor.');
+    }
+
+    public function correctValue(
+        Request $request,
+        TransportTransaction $transaction,
+        WeighingRecord $record,
+        TransportWorkflow $workflow,
+        WeighingResultDocumentService $documents,
+        AuditTrail $auditTrail,
+    ): RedirectResponse {
+        abort_unless($record->transport_transaction_id === $transaction->id, 404);
+        $data = $request->validate([
+            'stage' => ['required', Rule::in(['tare', 'gross'])],
+            'weight' => ['required', 'numeric', 'min:0', 'decimal:0,3', 'max:99999999999.999'],
+            'reason' => ['required', 'string', 'min:5', 'max:2000'],
+        ]);
+        $stage = $data['stage'];
+
+        DB::transaction(function () use ($request, $transaction, $record, $workflow, $documents, $auditTrail, $data, $stage): void {
+            $correctedRecord = $workflow->correctWeighing(
+                $transaction,
+                $record,
+                $stage,
+                (string) $data['weight'],
+                trim($data['reason']),
+                $request->user(),
+            );
+            $artifact = $documents->persistSnapshot($transaction->fresh(), $correctedRecord, $stage);
+            DB::table('weighing_records')->where('id', $correctedRecord->id)->update([
+                $stage.'_evidence_path' => $artifact['path'],
+            ]);
+            $auditTrail->record('weighing.result_document_generated', $correctedRecord, [
+                'transaction_number' => $transaction->transaction_number,
+                'snapshot' => $stage,
+                'path' => $artifact['path'],
+                'document_version' => $artifact['document_version'],
+                'archive_version' => $artifact['archive_version'],
+                'fingerprint' => $artifact['fingerprint'],
+                'pdf_sha256' => $artifact['pdf_sha256'],
+            ], actor: $request->user());
+        });
+
+        return back()->with('status', 'Koreksi disimpan dalam riwayat audit. Waktu penimbangan asli tidak berubah.');
     }
 
     public function requestCorrection(
@@ -288,9 +371,15 @@ class WeighingController extends Controller
         abort_unless($record->transport_transaction_id === $transaction->id, 404);
         $data = $request->validate([
             'snapshot' => ['nullable', 'string', 'regex:/\A(?:tare|gross|approval-\d+|correction-\d+)\z/'],
+            'version' => ['nullable', 'integer', 'min:1'],
             'download' => ['sometimes', 'boolean'],
         ]);
-        $pdf = $documents->render($transaction, $record, $data['snapshot'] ?? null);
+        $pdf = $documents->render(
+            $transaction,
+            $record,
+            $data['snapshot'] ?? null,
+            isset($data['version']) ? (int) $data['version'] : null,
+        );
         $snapshotSuffix = isset($data['snapshot']) ? '-'.$data['snapshot'] : '';
         $filename = 'hasil-timbang-'.$transaction->transaction_number.'-v'.$record->version.$snapshotSuffix.'.pdf';
         $disposition = $request->boolean('download') ? 'attachment' : 'inline';

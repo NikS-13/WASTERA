@@ -15,11 +15,13 @@ class TransactionDetailScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.transactionId,
+    required this.role,
     required this.permissions,
   });
 
   final AuthRepository repository;
   final String transactionId;
+  final String role;
   final List<String> permissions;
 
   @override
@@ -104,6 +106,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
           _noticeMessage = response['message']?.toString();
         });
       }
+
       await _load();
     } on AuthFailure catch (failure) {
       if (mounted) {
@@ -134,6 +137,309 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
 
     if (confirmed == true) {
       await _runAction(action);
+    }
+  }
+
+  Future<void> _runWeighingMutation(
+    Future<Map<String, dynamic>> Function() send,
+  ) async {
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+      _noticeMessage = null;
+    });
+
+    try {
+      final response = await send();
+      if (mounted) {
+        setState(() {
+          _noticeMessage = response['message']?.toString();
+        });
+      }
+      await _load();
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = failure.message;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _recordWeight(String stage) async {
+    final controller = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Catat ${stage == 'tare' ? 'Tara' : 'Bruto'}'),
+        content: TextField(
+          controller: controller,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: '${stage == 'tare' ? 'Tara' : 'Bruto'} (Kg)',
+            helperText: 'Waktu pencatatan ditetapkan otomatis oleh server.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (controller.text.trim().isNotEmpty) {
+                Navigator.pop(context, controller.text.trim());
+              }
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    if (value != null) {
+      await _runWeighingMutation(
+        () => widget.repository.recordWeighing(
+          transactionId: widget.transactionId,
+          stage: stage,
+          weight: value,
+        ),
+      );
+    }
+  }
+
+  Future<void> _verifyWeight(String stage, String recordId) async {
+    await _runWeighingMutation(
+      () => widget.repository.verifyWeighing(
+        transactionId: widget.transactionId,
+        recordId: recordId,
+        stage: stage,
+      ),
+    );
+  }
+
+  Future<void> _correctWeight(
+    String stage,
+    String recordId,
+    String currentValue,
+  ) async {
+    final weightController = TextEditingController(text: currentValue);
+    final reasonController = TextEditingController();
+    final data = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Koreksi ${stage == 'tare' ? 'Tara' : 'Bruto'}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: weightController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: '${stage == 'tare' ? 'Tara' : 'Bruto'} (Kg)',
+              ),
+            ),
+            TextField(
+              controller: reasonController,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 2000,
+              decoration: const InputDecoration(
+                labelText: 'Alasan koreksi (wajib, minimal 5 karakter)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (weightController.text.trim().isNotEmpty &&
+                  reasonController.text.trim().length >= 5) {
+                Navigator.pop(context, {
+                  'weight': weightController.text.trim(),
+                  'reason': reasonController.text.trim(),
+                });
+              }
+            },
+            child: const Text('Simpan koreksi'),
+          ),
+        ],
+      ),
+    );
+    weightController.dispose();
+    reasonController.dispose();
+
+    if (data != null) {
+      await _runWeighingMutation(
+        () => widget.repository.correctWeighing(
+          transactionId: widget.transactionId,
+          recordId: recordId,
+          stage: stage,
+          weight: data['weight']!,
+          reason: data['reason']!,
+        ),
+      );
+    }
+  }
+
+  Future<void> _decideWeighing(String decision) async {
+    String? note;
+    if (decision != 'approved') {
+      final controller = TextEditingController();
+      note = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Kembalikan hasil timbang'),
+          content: TextField(
+            controller: controller,
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 4000,
+            decoration: const InputDecoration(
+              labelText: 'Alasan penolakan (wajib)',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (controller.text.trim().isNotEmpty) {
+                  Navigator.pop(context, controller.text.trim());
+                }
+              },
+              child: const Text('Kirim'),
+            ),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (note == null) {
+        return;
+      }
+    }
+
+    await _runWeighingMutation(
+      () => widget.repository.decideWeighing(
+        transactionId: widget.transactionId,
+        decision: decision,
+        note: note,
+      ),
+    );
+  }
+
+  Future<void> _openWeighingDocument(Map<String, dynamic> document) async {
+    final stage = document['snapshot']?.toString() ?? '';
+    final recordId = document['record_id']?.toString() ?? '';
+    final version = int.tryParse(document['version']?.toString() ?? '');
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final response = await widget.repository.fetchWeighingDocument(
+        transactionId: widget.transactionId,
+        recordId: recordId,
+        stage: stage,
+        version: version,
+        download: false,
+      );
+      if (!mounted) {
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => DocumentPreviewScreen(
+            fileName:
+                'Dokumen Timbang ${stage == 'tare' ? '1 Tara' : '2 Bruto'} v$version',
+            mimeType: 'application/pdf',
+            bytes: response.bodyBytes,
+          ),
+        ),
+      );
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = failure.message;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _downloadWeighingDocument(Map<String, dynamic> document) async {
+    final stage = document['snapshot']?.toString() ?? '';
+    final recordId = document['record_id']?.toString() ?? '';
+    final version = int.tryParse(document['version']?.toString() ?? '');
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+      _noticeMessage = null;
+    });
+
+    try {
+      final response = await widget.repository.fetchWeighingDocument(
+        transactionId: widget.transactionId,
+        recordId: recordId,
+        stage: stage,
+        version: version,
+        download: true,
+      );
+      final savedFile = await FilePicker.saveFile(
+        fileName:
+            'dokumen-timbang-${stage == 'tare' ? '1-tara' : '2-bruto'}-v$version.pdf',
+        bytes: response.bodyBytes,
+      );
+      if (mounted && savedFile != null) {
+        setState(() {
+          _noticeMessage = 'Dokumen timbang berhasil disimpan.';
+        });
+      }
+    } on AuthFailure catch (failure) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = failure.message;
+        });
+      }
+    } on PlatformException {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Lokasi penyimpanan dokumen tidak dapat dibuka.';
+        });
+      }
+    } on UnsupportedError {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Penyimpanan berkas tidak didukung perangkat ini.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
     }
   }
 
@@ -558,6 +864,258 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
     }
   }
 
+  Widget _weighingSection(Map<String, dynamic> transaction) {
+    final rawWeighings = transaction['weighings'];
+    final weighings = rawWeighings is List
+        ? rawWeighings.whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
+    Map<String, dynamic>? current;
+    for (final weighing in weighings) {
+      if (weighing['status'] == 'current') {
+        current = weighing;
+      }
+    }
+
+    final status = transaction['status']?.toString() ?? '';
+    final canRecord = widget.role == 'timbang' && _can('weighing.record');
+    final canApprove =
+        widget.role == 'supervisor' && _can('verification.approve');
+    final canReject =
+        widget.role == 'supervisor' && _can('verification.reject');
+    final canVerifyTare =
+        current != null &&
+        current['tare_weight'] != null &&
+        current['tare_verified_at'] == null &&
+        const {
+          'awaiting_tare_verification',
+          'awaiting_loading',
+          'awaiting_gross_weighing',
+          'awaiting_administration',
+          'completed',
+          'awaiting_approval',
+        }.contains(status);
+    final canVerifyGross =
+        current != null &&
+        current['gross_weight'] != null &&
+        current['tare_verified_at'] != null &&
+        current['gross_verified_at'] == null &&
+        const {
+          'awaiting_gross_verification',
+          'awaiting_administration',
+          'completed',
+          'awaiting_approval',
+        }.contains(status);
+    final canCorrectWeigher =
+        canRecord &&
+        (const {
+              'awaiting_tare_verification',
+              'awaiting_gross_verification',
+              'awaiting_approval',
+              'supervisor_rejected',
+            }.contains(status) ||
+            canVerifyTare ||
+            canVerifyGross);
+    final canCorrectSupervisor =
+        canApprove &&
+        const {
+          'awaiting_approval',
+          'approved',
+          'reverification_required',
+        }.contains(status);
+    final rawDocuments = transaction['weighing_documents'];
+    final resultDocuments = rawDocuments is List
+        ? rawDocuments.whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
+    final rawAudit = transaction['weighing_audit'];
+    final audit = rawAudit is List
+        ? rawAudit.whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
+    final children = <Widget>[];
+
+    if (current != null) {
+      children.addAll([
+        _DetailRow(label: 'Tara (Kg)', value: current['tare_weight']),
+        _DetailRow(
+          label: 'Waktu Tara',
+          value: current['tare_weighed_at'] ?? 'Tidak tercatat terpisah',
+        ),
+        _DetailRow(
+          label: 'Verifikasi Tara',
+          value: current['tare_verified_at'] ?? 'Menunggu verifikasi',
+        ),
+        _DetailRow(label: 'Bruto (Kg)', value: current['gross_weight']),
+        _DetailRow(
+          label: 'Waktu Bruto',
+          value: current['gross_weighed_at'] ?? 'Belum dicatat',
+        ),
+        _DetailRow(
+          label: 'Verifikasi Bruto',
+          value: current['gross_verified_at'] ?? 'Menunggu verifikasi',
+        ),
+        _DetailRow(label: 'Netto (Kg)', value: current['net_weight']),
+      ]);
+    } else {
+      children.add(const Text('Belum ada hasil penimbangan.'));
+    }
+
+    if (canRecord && status == 'awaiting_weighing') {
+      children.add(
+        _ActionButton(
+          label: 'Catat Tara (Kg)',
+          icon: Icons.scale_outlined,
+          isBusy: _isSubmitting,
+          onPressed: () => _recordWeight('tare'),
+        ),
+      );
+    }
+    if (canRecord && canVerifyTare && current != null) {
+      children.add(
+        _ActionButton(
+          label: 'Verifikasi Tara',
+          icon: Icons.verified_outlined,
+          isBusy: _isSubmitting,
+          onPressed: () => _verifyWeight('tare', current!['id'].toString()),
+        ),
+      );
+    }
+    if (canRecord &&
+        status == 'awaiting_gross_weighing' &&
+        current?['tare_verified_at'] != null) {
+      children.add(
+        _ActionButton(
+          label: 'Catat Bruto (Kg)',
+          icon: Icons.scale_outlined,
+          isBusy: _isSubmitting,
+          onPressed: () => _recordWeight('gross'),
+        ),
+      );
+    }
+    if (canRecord && canVerifyGross && current != null) {
+      children.add(
+        _ActionButton(
+          label: 'Verifikasi Bruto dan Netto',
+          icon: Icons.verified_outlined,
+          isBusy: _isSubmitting,
+          onPressed: () => _verifyWeight('gross', current!['id'].toString()),
+        ),
+      );
+    }
+
+    if (current != null && (canCorrectWeigher || canCorrectSupervisor)) {
+      for (final stage in ['tare', 'gross']) {
+        final value = current['${stage}_weight'];
+        if (value == null) {
+          continue;
+        }
+        children.add(
+          OutlinedButton.icon(
+            onPressed: _isSubmitting
+                ? null
+                : () => _correctWeight(
+                    stage,
+                    current!['id'].toString(),
+                    value.toString(),
+                  ),
+            icon: const Icon(Icons.edit_outlined),
+            label: Text('Koreksi ${stage == 'tare' ? 'Tara' : 'Bruto'}'),
+          ),
+        );
+      }
+    }
+
+    if (current != null && resultDocuments.isNotEmpty) {
+      for (final stage in ['tare', 'gross']) {
+        final stageDocuments =
+            resultDocuments
+                .where((document) => document['snapshot'] == stage)
+                .toList()
+              ..sort(
+                (left, right) => (left['version'] as int? ?? 0).compareTo(
+                  right['version'] as int? ?? 0,
+                ),
+              );
+        for (final document in stageDocuments) {
+          children.add(
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '${stage == 'tare' ? 'Dokumen Timbang 1 · Tara' : 'Dokumen Timbang 2 · Bruto'} v${document['version']}',
+              ),
+              subtitle: Text(document['generated_at']?.toString() ?? ''),
+              trailing: Wrap(
+                children: [
+                  IconButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => _openWeighingDocument(document),
+                    tooltip: 'Lihat dokumen',
+                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                  ),
+                  IconButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => _downloadWeighingDocument(document),
+                    tooltip: 'Unduh dokumen',
+                    icon: const Icon(Icons.download_outlined),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    if (current != null &&
+        (status == 'awaiting_approval' ||
+            status == 'reverification_required')) {
+      if (canApprove) {
+        children.add(
+          _ActionButton(
+            label: 'Setujui hasil timbang',
+            icon: Icons.check_circle_outline,
+            isBusy: _isSubmitting,
+            onPressed: () => _decideWeighing('approved'),
+          ),
+        );
+      }
+      if (canReject) {
+        children.add(
+          _ActionButton(
+            label: 'Kembalikan untuk koreksi',
+            icon: Icons.assignment_return_outlined,
+            isBusy: _isSubmitting,
+            onPressed: () => _decideWeighing('rejected'),
+          ),
+        );
+      }
+    }
+
+    for (final event in audit) {
+      children.add(
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            event['event'] == 'weighing.value_corrected'
+                ? 'Koreksi ${event['stage'] ?? 'timbang'}: ${event['old_value'] ?? '—'} → ${event['new_value'] ?? '—'}'
+                : 'Verifikasi ${event['stage'] ?? 'timbang'}',
+          ),
+          subtitle: Text(
+            '${event['actor_name'] ?? 'Pengguna tidak tersedia'} · ${event['role'] ?? '—'} · '
+            '${event['created_at'] ?? ''}'
+            '${event['reason'] == null ? '' : '\nAlasan: ${event['reason']}'}',
+          ),
+          isThreeLine: event['reason'] != null,
+        ),
+      );
+    }
+
+    return _SectionCard(
+      title: 'Penimbangan Tara dan Bruto',
+      children: children,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final transaction = _transaction;
@@ -579,12 +1137,6 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
     final canCompleteLoading =
         _can('transport.update') && status == 'awaiting_loading';
     final netWeight = transaction?['net_weight'];
-    final canSubmitMonitoring =
-        _can('transport.submit') &&
-        netWeight != null &&
-        status != 'cancelled' &&
-        status != 'rejected';
-
     return Scaffold(
       appBar: WasteraAppBar(
         title: 'Detail pengangkutan',
@@ -685,6 +1237,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                     _DetailRow(label: 'Catatan', value: transaction['notes']),
                   ],
                 ),
+                _weighingSection(transaction),
                 _SectionCard(
                   title: 'Alur pengangkutan',
                   children: _timeline
@@ -854,17 +1407,6 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                       'Konfirmasi pemuatan',
                       'Tandai pemuatan selesai dan lanjutkan ke antrean Bruto?',
                       'loading-complete',
-                    ),
-                  ),
-                if (canSubmitMonitoring)
-                  _ActionButton(
-                    label: 'Kirim sinyal pemantauan',
-                    icon: Icons.visibility_outlined,
-                    isBusy: _isSubmitting,
-                    onPressed: () => _confirmAction(
-                      'Kirim untuk pemantauan',
-                      'Sinyal dicatat untuk Supervisor. Status transaksi tidak berubah dan persetujuan tidak diperlukan.',
-                      'monitoring',
                     ),
                   ),
                 if (canCancel)

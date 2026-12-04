@@ -9,13 +9,20 @@
                 <td data-label="Vendor">{{ $transaction->vendor->name }}</td>
                 <td data-label="Kendaraan">{{ $transaction->vehicle->plate_number }}</td>
                 <td data-label="Nama Barang">{{ $transaction->wasteType->name }} · {{ $transaction->wasteType->category }}</td>
-                <td data-label="Tahap">{{ $transaction->status === \App\Enums\TransactionStatus::AwaitingWeighing ? 'Tara · sebelum muat' : 'Bruto · setelah muat' }}</td>
+                <td data-label="Tahap">{{ match ($transaction->status) {
+                    \App\Enums\TransactionStatus::AwaitingWeighing => 'Tara · catat',
+                    \App\Enums\TransactionStatus::AwaitingTareVerification => 'Tara · verifikasi',
+                    \App\Enums\TransactionStatus::AwaitingGrossWeighing => 'Bruto · catat',
+                    \App\Enums\TransactionStatus::AwaitingGrossVerification => 'Bruto · verifikasi',
+                    \App\Enums\TransactionStatus::SupervisorRejected => 'Perlu diperbaiki',
+                    default => $transaction->currentWeighing?->tare_verified_at === null ? 'Tara · verifikasi ulang' : ($transaction->currentWeighing?->gross_weight !== null && $transaction->currentWeighing?->gross_verified_at === null ? 'Bruto · verifikasi ulang' : 'Penimbangan'),
+                } }}</td>
                 <td data-label="Tindakan">
                     <a class="internal-table-link" href="{{ route('transactions.show', $transaction) }}">Detail</a>
-                    @if (auth()->user()->hasPermission('weighing.record'))
+                    @if (auth()->user()->role === \App\Enums\Role::Weighing && auth()->user()->hasPermission('weighing.record') && ($transaction->status === \App\Enums\TransactionStatus::AwaitingWeighing || ($transaction->status === \App\Enums\TransactionStatus::AwaitingGrossWeighing && $transaction->currentWeighing?->tare_verified_at !== null)))
                         <a class="internal-table-link" href="{{ route('weighing.create', $transaction) }}" data-open-internal-form data-modal-title="{{ ($transaction->status === \App\Enums\TransactionStatus::AwaitingWeighing ? 'Catat Tara' : 'Catat Bruto').' · '.$transaction->transaction_number }}">{{ $transaction->status === \App\Enums\TransactionStatus::AwaitingWeighing ? 'Catat Tara' : 'Catat Bruto' }}</a>
                     @else
-                        <span class="internal-field-help">Akses catat timbang tidak diberikan.</span>
+                        <span class="internal-field-help">{{ $transaction->status === \App\Enums\TransactionStatus::SupervisorRejected ? 'Buka detail untuk memperbaiki hasil.' : 'Buka detail untuk memverifikasi hasil.' }}</span>
                     @endif
                 </td>
             </tr>

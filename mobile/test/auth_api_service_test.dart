@@ -159,39 +159,122 @@ void main() {
       },
     );
 
+    test('fetches origin and destination locations together from transaction options', () async {
+      http.Request? capturedRequest;
+      final api = AuthApiService(
+        baseUri: Uri.parse('https://wastera.test/api/v1/'),
+        client: MockClient((request) async {
+          capturedRequest = request;
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'destination_locations': [
+                  {
+                    'id': 8,
+                    'name': 'Pabrik Penerima',
+                    'company_id': 3,
+                    'location_type': 'tujuan',
+                    'label': 'Pabrik Penerima · PT Penerima',
+                  },
+                ],
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      final options = await api.fetchTransactionOptions('token-uji');
+
+      expect(capturedRequest?.url.path, '/api/v1/transactions/options');
+      expect(capturedRequest?.url.queryParameters, isEmpty);
+      expect(options['destination_locations'].single['company_id'], 3);
+      api.close();
+    });
+
     test(
-      'fetches origin and destination locations together from transaction options',
+      'sends weighing actions without client times and fetches stage PDFs',
       () async {
-        http.Request? capturedRequest;
+        final requests = <http.Request>[];
         final api = AuthApiService(
           baseUri: Uri.parse('https://wastera.test/api/v1/'),
           client: MockClient((request) async {
-            capturedRequest = request;
+            requests.add(request);
+            if (request.headers['accept'] == 'application/pdf') {
+              return http.Response.bytes(
+                [37, 80, 68, 70],
+                200,
+                headers: {'content-type': 'application/pdf'},
+              );
+            }
+
             return http.Response(
-              jsonEncode({
-                'data': {
-                  'destination_locations': [
-                    {
-                      'id': 8,
-                      'name': 'Pabrik Penerima',
-                      'company_id': 3,
-                      'location_type': 'tujuan',
-                      'label': 'Pabrik Penerima · PT Penerima',
-                    },
-                  ],
-                },
-              }),
+              jsonEncode({'message': 'Berhasil.'}),
               200,
               headers: {'content-type': 'application/json'},
             );
           }),
         );
 
-        final options = await api.fetchTransactionOptions('token-uji');
+        await api.recordWeighing(
+          token: 'token-uji',
+          transactionId: '12',
+          stage: 'tare',
+          weight: '100.000',
+        );
+        await api.verifyWeighing(
+          token: 'token-uji',
+          transactionId: '12',
+          recordId: '34',
+          stage: 'tare',
+        );
+        await api.correctWeighing(
+          token: 'token-uji',
+          transactionId: '12',
+          recordId: '34',
+          stage: 'gross',
+          weight: '500.000',
+          reason: 'Koreksi hasil timbang.',
+        );
+        await api.decideWeighing(
+          token: 'token-uji',
+          transactionId: '12',
+          decision: 'rejected',
+          note: 'Bukti timbang perlu diperiksa.',
+        );
+        final pdf = await api.fetchWeighingDocument(
+          token: 'token-uji',
+          transactionId: '12',
+          recordId: '34',
+          stage: 'tare',
+          version: 2,
+          download: true,
+        );
 
-        expect(capturedRequest?.url.path, '/api/v1/transactions/options');
-        expect(capturedRequest?.url.queryParameters, isEmpty);
-        expect(options['destination_locations'].single['company_id'], 3);
+        expect(
+          requests.map((request) => '${request.method} ${request.url.path}'),
+          [
+            'POST /api/v1/transactions/12/weighings/tare',
+            'PATCH /api/v1/transactions/12/weighings/34/verify-tare',
+            'PATCH /api/v1/transactions/12/weighings/34/correct',
+            'PATCH /api/v1/transactions/12/weighing-approval',
+            'GET /api/v1/transactions/12/weighings/34/document',
+          ],
+        );
+        expect(jsonDecode(requests.first.body), {'tare_weight': '100.000'});
+        expect(
+          requests.every(
+            (request) => request.headers['authorization'] == 'Bearer token-uji',
+          ),
+          isTrue,
+        );
+        expect(requests.last.url.queryParameters, {
+          'stage': 'tare',
+          'version': '2',
+          'download': '1',
+        });
+        expect(pdf.bodyBytes, [37, 80, 68, 70]);
         api.close();
       },
     );

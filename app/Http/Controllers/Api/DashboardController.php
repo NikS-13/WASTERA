@@ -33,11 +33,15 @@ class DashboardController extends Controller
             TransactionStatus::Scheduled->value,
             TransactionStatus::InTransit->value,
             TransactionStatus::AwaitingWeighing->value,
+            TransactionStatus::AwaitingTareVerification->value,
             TransactionStatus::AwaitingLoading->value,
             TransactionStatus::AwaitingGrossWeighing->value,
+            TransactionStatus::AwaitingGrossVerification->value,
             TransactionStatus::AwaitingAdministration->value,
             TransactionStatus::AwaitingApproval->value,
             TransactionStatus::RevisionRequired->value,
+            TransactionStatus::SupervisorRejected->value,
+            TransactionStatus::ReverificationRequired->value,
         ];
         $metrics = [];
 
@@ -119,7 +123,10 @@ class DashboardController extends Controller
             $metrics[] = $this->metric(
                 'pending_approvals',
                 'Menunggu persetujuan',
-                TransportTransaction::query()->where('status', TransactionStatus::AwaitingApproval->value)->count(),
+                TransportTransaction::query()->whereIn('status', [
+                    TransactionStatus::AwaitingApproval->value,
+                    TransactionStatus::ReverificationRequired->value,
+                ])->count(),
                 'Memerlukan keputusan',
             );
             $metrics[] = $this->metric(

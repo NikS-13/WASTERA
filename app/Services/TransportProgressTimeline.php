@@ -51,9 +51,11 @@ class TransportProgressTimeline
         $supplementaryDocumentCount = $documents->count() - $waybills->count();
         $weighing = $transaction->currentWeighing;
         $tareRecorded = $weighing?->tare_weight !== null && $weighing->tare_weighed_at !== null;
+        $tareVerified = $weighing?->tare_verified_at !== null;
         $grossRecorded = $weighing?->gross_weight !== null
             && $weighing->net_weight !== null
             && $weighing->gross_weighed_at !== null;
+        $grossVerified = $weighing?->gross_verified_at !== null;
         $invoice = $transaction->vendorInvoices->sortByDesc('created_at')->first();
         $legacyInvoice = $transaction->invoices->sortByDesc('created_at')->first();
         $invoiceRecordedAt = $invoice?->created_at ?? $legacyInvoice?->created_at;
@@ -82,10 +84,10 @@ class TransportProgressTimeline
                     && $latestCorrectionAt->greaterThan($latestApproval->created_at)));
         $supervisorEventAt = null;
         $supervisorActor = null;
-        $supervisorStatus = 'not-required';
+        $supervisorStatus = 'waiting';
         $supervisorDetails = [
-            'Persetujuan wajib tidak diperlukan pada alur pengangkutan baru.',
-            'Rekapitulasi tonase hanya memasukkan transaksi yang memenuhi status persetujuan Supervisor.',
+            'Persetujuan Supervisor wajib sebelum hasil digunakan sebagai tonase final.',
+            'Rekapitulasi tonase dan invoice hanya menggunakan hasil yang disetujui.',
         ];
 
         if ($correctionIsLatest && $latestCorrection instanceof WeighingCorrectionRequest) {
@@ -117,14 +119,19 @@ class TransportProgressTimeline
                 $latestApproval->note ? 'Catatan Supervisor: '.$latestApproval->note : 'Tidak ada catatan keputusan.',
                 'Keputusan dan aktor tersimpan pada riwayat persetujuan.',
             ];
-        } elseif ($status === TransactionStatus::AwaitingApproval) {
+        } elseif (in_array($status, [TransactionStatus::AwaitingApproval, TransactionStatus::ReverificationRequired], true)) {
             $supervisorEventAt = $monitoringEvent?->created_at ?? $weighing?->gross_weighed_at;
             $supervisorActor = $monitoringEvent?->user?->name ?? $weighing?->grossWeigher?->name;
             $supervisorStatus = 'active';
             $supervisorDetails = [
-                'Hasil timbang menunggu keputusan Supervisor.',
+                $status === TransactionStatus::ReverificationRequired
+                    ? 'Hasil timbang berubah setelah persetujuan dan menunggu persetujuan ulang Supervisor.'
+                    : 'Hasil timbang menunggu keputusan Supervisor.',
                 'Dilakukan oleh: Supervisor sesuai hak akses persetujuan.',
             ];
+        } elseif ($status === TransactionStatus::SupervisorRejected) {
+            $supervisorStatus = 'issue';
+            $supervisorDetails = ['Supervisor mengembalikan hasil kepada Petugas Timbang untuk diperbaiki.'];
         }
         $cancelled = in_array($status, [TransactionStatus::Cancelled, TransactionStatus::Rejected], true);
 
@@ -210,8 +217,8 @@ class TransportProgressTimeline
             $this->stage(
                 5,
                 'Penimbangan Tara',
-                'Petugas Timbang mencatat berat kendaraan kosong; PDF Bukti Penimbangan dibuat otomatis.',
-                $tareRecorded ? 'completed' : ($status === TransactionStatus::AwaitingWeighing ? 'active' : ($weighing?->tare_weight !== null ? 'waiting' : 'pending')),
+                'Petugas Timbang mencatat dan memverifikasi berat kendaraan kosong; PDF Timbang 1 dibuat otomatis.',
+                $tareVerified ? 'completed' : (in_array($status, [TransactionStatus::AwaitingWeighing, TransactionStatus::AwaitingTareVerification], true) ? 'active' : ($weighing?->tare_weight !== null ? 'waiting' : 'pending')),
                 $weighing?->tare_weighed_at,
                 $weighing?->tareWeigher?->name ?? $weighing?->weigher?->name,
                 [
@@ -219,14 +226,14 @@ class TransportProgressTimeline
                         ? 'Tara: '.number_format((float) $weighing->tare_weight, 3, ',', '.').($tareRecorded ? '' : ' · waktu tahap lama tidak tersedia')
                         : 'Tara belum dicatat.',
                     'Dilakukan oleh: Petugas Timbang sebelum limbah dimuat.',
-                    'Tahap Tara memerlukan berat kendaraan kosong dan waktu timbang. PDF Bukti Penimbangan dibuat otomatis; bukti fisik dapat dilampirkan bila diwajibkan SOP.',
-                    $tareRecorded ? 'Tahap berikutnya: Petugas Operasional menandai pemuatan selesai.' : 'Tindakan berikutnya: catat Tara pada antrean penimbangan.',
+                    $tareVerified ? 'Tara telah diverifikasi dan siap dilanjutkan ke pemuatan.' : 'Tara harus diverifikasi sebelum pemuatan.',
+                    $tareRecorded ? 'Tahap berikutnya: verifikasi Tara, lalu Petugas Operasional menandai pemuatan selesai.' : 'Tindakan berikutnya: catat Tara pada antrean penimbangan.',
                 ],
             ),
             $this->stage(
                 6,
                 'Pemuatan limbah',
-                'Setelah Tara, kendaraan dimuati dan Petugas Operasional menandai pemuatan selesai.',
+                'Setelah Tara diverifikasi, kendaraan dimuati dan Petugas Operasional menandai pemuatan selesai.',
                 $transaction->loading_completed_at ? 'completed' : ($status === TransactionStatus::AwaitingLoading ? 'active' : ($status === TransactionStatus::AwaitingGrossWeighing ? 'waiting' : 'pending')),
                 $transaction->loading_completed_at,
                 $transaction->loadingCompleter?->name,
@@ -239,8 +246,8 @@ class TransportProgressTimeline
             $this->stage(
                 7,
                 'Penimbangan Bruto',
-                'Berat kendaraan bermuatan dicatat; Netto dihitung otomatis dari Bruto dikurangi Tara.',
-                $grossRecorded ? 'completed' : ($status === TransactionStatus::AwaitingGrossWeighing ? 'active' : ($weighing?->gross_weight !== null ? 'waiting' : 'pending')),
+                'Berat kendaraan bermuatan dicatat dan diverifikasi; Netto dihitung otomatis dari Bruto dikurangi Tara.',
+                $grossVerified ? 'completed' : (in_array($status, [TransactionStatus::AwaitingGrossWeighing, TransactionStatus::AwaitingGrossVerification], true) ? 'active' : ($weighing?->gross_weight !== null ? 'waiting' : 'pending')),
                 $weighing?->gross_weighed_at,
                 $weighing?->grossWeigher?->name ?? ($weighing?->gross_weight !== null ? $weighing?->weigher?->name : null),
                 [
@@ -251,7 +258,7 @@ class TransportProgressTimeline
                         ? 'Netto: '.number_format((float) $weighing->net_weight, 3, ',', '.')
                         : 'Netto belum dihitung.',
                     'Dilakukan oleh: Petugas Timbang setelah pemuatan selesai.',
-                    'Tahap Bruto memerlukan berat kendaraan bermuatan dan waktu timbang. PDF Bukti Penimbangan diperbarui otomatis; bukti fisik dapat dilampirkan bila diwajibkan SOP.',
+                    $grossVerified ? 'Bruto dan Netto telah diverifikasi Petugas Timbang.' : 'Bruto dan Netto harus diverifikasi Petugas Timbang sebelum dikirim kepada Supervisor.',
                     $grossRecorded ? 'Netto dihitung otomatis oleh sistem sebagai Bruto dikurangi Tara.' : 'Tindakan berikutnya: catat Bruto pada antrean penimbangan.',
                 ],
             ),
@@ -281,8 +288,8 @@ class TransportProgressTimeline
             $this->stage(
                 10,
                 'Penyelesaian pengangkutan',
-                'Pengangkutan selesai setelah pemuatan, penimbangan Bruto/Netto, dan Surat Jalan tersedia.',
-                $status === TransactionStatus::Completed ? 'completed' : ($cancelled ? 'issue' : ($status === TransactionStatus::AwaitingAdministration ? 'active' : 'waiting')),
+                'Pengangkutan selesai setelah penimbangan disetujui Supervisor.',
+                $status === TransactionStatus::Approved ? 'completed' : ($cancelled || $status === TransactionStatus::SupervisorRejected ? 'issue' : 'waiting'),
                 $completionEvent?->created_at ?? $transaction->completed_at,
                 $completionEvent?->user?->name ?? $transaction->completer?->name,
                 [
@@ -290,16 +297,16 @@ class TransportProgressTimeline
                     $grossRecorded ? 'Penimbangan: Bruto dan Netto sudah tercatat.' : 'Penimbangan: menunggu Bruto dan perhitungan Netto.',
                     $waybill ? 'Surat Jalan: tersedia · '.$waybill->original_name : 'Surat Jalan: belum tersedia.',
                     'Dokumen pendukung terbaru: '.$supplementaryDocumentCount,
-                    $status === TransactionStatus::Completed
-                        ? 'Pengangkutan selesai. Invoice dan pembayaran dicatat sebagai administrasi terpisah.'
-                        : 'Tindakan berikutnya: lengkapi persyaratan pengangkutan yang belum selesai.',
+                    $status === TransactionStatus::Approved
+                        ? 'Hasil disetujui Supervisor. Invoice dan pembayaran dicatat sebagai administrasi terpisah.'
+                        : 'Hasil timbang belum final. Persetujuan Supervisor masih diperlukan.',
                 ],
             ),
             $this->stage(
                 11,
                 'Invoice dan pembayaran vendor',
                 'Catat invoice setelah vendor mengirim tagihan. Catat pembayaran terpisah setelah ada informasi pembayaran aktual.',
-                $invoiceRecordedAt ? 'completed' : ($status === TransactionStatus::Completed ? 'active' : 'pending'),
+                $invoiceRecordedAt ? 'completed' : ($status === TransactionStatus::Approved ? 'active' : 'pending'),
                 $invoiceRecordedAt,
                 $invoiceRecorder?->name,
                 [

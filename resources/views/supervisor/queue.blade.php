@@ -4,13 +4,13 @@
 @section('breadcrumb', 'SUPERVISOR / PEMERIKSAAN')
 
 @section('content')
-    <div class="internal-page-heading"><div><span class="internal-eyebrow">SUPERVISOR / APPROVER</span><h1>Antrean pemeriksaan</h1><p>Periksa koreksi timbang dan transaksi lama yang masih membutuhkan persetujuan.</p></div></div>
+    <div class="internal-page-heading"><div><span class="internal-eyebrow">SUPERVISOR / APPROVER</span><h1>Antrean pemeriksaan</h1><p>Periksa hasil Timbang 1 dan 2 yang telah diverifikasi Petugas Timbang, lalu setujui atau kembalikan untuk koreksi.</p></div></div>
     <section class="internal-alert is-info">
-        <strong>Untuk alur pengangkutan baru, persetujuan tidak diperlukan.</strong>
-        <span>Transaksi dinyatakan selesai otomatis setelah pemuatan, penimbangan Tara dan Bruto/Netto, serta Surat Jalan lengkap. Menu ini menangani permintaan koreksi timbang dan transaksi historis yang masih berstatus Menunggu Persetujuan.</span>
+        <strong>Persetujuan Supervisor wajib sebelum hasil digunakan sebagai tonase final.</strong>
+        <span>Koreksi setelah persetujuan membatalkan status final dan mengharuskan persetujuan ulang. Penolakan mengembalikan hasil kepada Petugas Timbang.</span>
     </section>
     <section class="internal-panel">
-        <div class="internal-panel-heading"><div><span class="internal-eyebrow">TRANSAKSI</span><h2>Menunggu persetujuan</h2></div></div>
+        <div class="internal-panel-heading"><div><span class="internal-eyebrow">TRANSAKSI</span><h2>Menunggu persetujuan / persetujuan ulang</h2></div></div>
         <div class="internal-table-wrap"><table class="internal-table">
             <thead><tr><th>Nomor transaksi</th><th>Vendor</th><th>Tonase aktual</th><th>Tonase dokumen</th><th>Selisih</th><th>Dokumen terbaru</th><th></th></tr></thead>
             <tbody>

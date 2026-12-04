@@ -18,9 +18,22 @@
     @php($origin = $transportSnapshot['origin'])
     @php($destination = $transportSnapshot['destination'])
     @php($warehouse = $transportSnapshot['warehouse'])
-    <h1>Bukti Penimbangan</h1>
+    <h1>{{ $stage === 'tare' ? 'Dokumen Timbang 1 · Tara' : ($stage === 'gross' ? 'Dokumen Timbang 2 · Bruto' : 'Bukti Penimbangan') }}</h1>
     <p>Dokumen dibuat otomatis dari catatan penimbangan WASTERA.</p>
 
+    @if (in_array($stage, ['tare', 'gross'], true))
+        <h2>Identitas pengangkutan</h2>
+        <table>
+            <tr><th>Nomor IML</th><td>{{ $transaction->iml_number ?: '—' }}</td></tr>
+            <tr><th>Jenis Kendaraan</th><td>{{ $transportSnapshot['vehicle']['vehicle_type'] ?: '—' }}</td></tr>
+            <tr><th>No. Polisi</th><td>{{ $transportSnapshot['vehicle']['plate_number'] ?: '—' }}</td></tr>
+            <tr><th>Nama Sopir</th><td>{{ $transportSnapshot['driver']['name'] ?? '—' }}</td></tr>
+            <tr><th>Material</th><td>{{ $transportSnapshot['waste_type']['name'] ?: '—' }}</td></tr>
+            <tr><th>{{ $stage === 'tare' ? 'Tara (Kg)' : 'Bruto (Kg)' }}</th><td>{{ number_format((float) ($stage === 'tare' ? $record->tare_weight : $record->gross_weight), 3, ',', '.') }}</td></tr>
+            <tr><th>Waktu</th><td>{{ ($stage === 'tare' ? $record->tare_weighed_at : $record->gross_weighed_at)?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
+            <tr><th>Status verifikasi</th><td>{{ $verificationStatus }}</td></tr>
+        </table>
+    @else
     <h2>Identitas transaksi</h2>
     <table>
         <tr><th>Nomor transaksi</th><td>{{ $transaction->transaction_number }}</td></tr>
@@ -71,5 +84,6 @@
             <tr><th>Alasan koreksi</th><td>{{ $correction->request_reason }}</td></tr>
         @endif
     </table>
+    @endif
 </body>
 </html>
