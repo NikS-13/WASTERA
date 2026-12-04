@@ -274,15 +274,18 @@
 .internal-action-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
 .internal-action-toolbar form { margin: 0; }
 .transaction-operational-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 12px; }
-.transaction-operational-toolbar > form { min-width: 0; align-content: start; }
-.transaction-operational-toolbar > .internal-correction-form { margin-top: 0; padding: 14px; background: #f7faf5; border: 1px solid #e6eee2; border-radius: 7px; }
+.transaction-operational-toolbar > .internal-correction-form { align-content: start; margin-top: 0; padding: 14px; background: #f7faf5; border: 1px solid #e6eee2; border-radius: 7px; }
 .transaction-operational-toolbar > .internal-correction-form input { width: 100%; min-width: 0; }
 .transaction-operational-toolbar > .internal-correction-form .internal-button { justify-self: start; }
+.transaction-action-card { display: grid; align-content: start; justify-items: start; gap: 9px; min-width: 0; padding: 14px; background: #f7faf5; border: 1px solid #e6eee2; border-radius: 7px; }
+.transaction-action-card > strong { color: #405b46; font-size: 10px; }
+.transaction-action-card > .internal-button { max-width: 100%; }
+.transaction-operational-toolbar > .internal-action-blocked { max-width: none; }
 .internal-cancel-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.transaction-operational-toolbar > .internal-cancel-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px; padding: 14px; background: #fff9f7; border: 1px solid #f0e2dd; border-radius: 7px; }
-.transaction-operational-toolbar > .internal-cancel-form input { grid-column: 1; width: 100%; min-width: 0; max-width: none; }
-.transaction-operational-toolbar > .internal-cancel-form small { grid-column: 1 / -1; }
-.transaction-operational-toolbar > .internal-cancel-form button { grid-column: 2; grid-row: 1; }
+.transaction-operational-toolbar > .transaction-cancel-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px; padding: 14px; background: #fff9f7; border: 1px solid #f0e2dd; border-radius: 7px; }
+.transaction-operational-toolbar > .transaction-cancel-form input { grid-column: 1; width: 100%; min-width: 0; max-width: none; }
+.transaction-operational-toolbar > .transaction-cancel-form small { grid-column: 1 / -1; }
+.transaction-operational-toolbar > .transaction-cancel-form button { grid-column: 2; grid-row: 1; }
 .internal-cancel-form input, .internal-correction-decision input, .internal-inline-verify input { min-height: 34px; max-width: 230px; padding: 7px 9px; color: #344d3a; background: #fbfdf9; border: 1px solid #dce6d9; border-radius: 5px; font: inherit; font-size: 9px; }
 .internal-danger-link { color: #a64b40; }
 .internal-correction-form { display: grid; gap: 9px; margin-top: 15px; }
@@ -390,7 +393,6 @@
     .transport-progress-card { padding: 11px; }
     .internal-form-grid { grid-template-columns: 1fr; gap: 15px; }
     .transaction-operational-toolbar { grid-template-columns: minmax(0, 1fr); }
-    .transaction-operational-toolbar > .internal-cancel-form { grid-template-columns: minmax(0, 1fr) auto; }
     .transaction-schedule-grid .transaction-schedule-field-full { grid-column: auto; }
     .internal-detail-grid, .internal-reconciliation-grid, .internal-tonnage-summary { grid-template-columns: 1fr; }
     .internal-proposal-actions { grid-template-columns: 1fr; }

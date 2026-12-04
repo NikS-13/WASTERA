@@ -129,7 +129,7 @@
                     @endif
                 @endif
                 @if (auth()->user()->hasPermission('transport.submit') && $transaction->status === \App\Enums\TransactionStatus::InTransit)
-                    <form class="internal-correction-form" method="POST" action="{{ route('transactions.send-to-weighing', $transaction) }}" data-confirm="Catat waktu kedatangan aktual yang diisi dan kirim transaksi ke antrean Petugas Timbang?">
+                    <form class="internal-correction-form transaction-arrival-form" method="POST" action="{{ route('transactions.send-to-weighing', $transaction) }}" data-confirm="Catat waktu kedatangan aktual yang diisi dan kirim transaksi ke antrean Petugas Timbang?">
                         @csrf @method('PATCH')
                         <label for="actual-arrival-at">Waktu kedatangan aktual (WIB)</label>
                         <input
@@ -151,27 +151,34 @@
                     </form>
                 @endif
                 @if (auth()->user()->hasPermission('documents.manage') && ! in_array($transaction->status, [\App\Enums\TransactionStatus::Approved, \App\Enums\TransactionStatus::Rejected, \App\Enums\TransactionStatus::Cancelled], true))
-                    <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.create', $transaction) }}" data-open-internal-form data-modal-title="Unggah dokumen pendukung · {{ $transaction->transaction_number }}">Unggah dokumen pendukung</a>
+                    <div class="transaction-action-card">
+                        <strong>Dokumen pendukung</strong>
+                        <a class="internal-button internal-button-secondary" href="{{ route('transactions.documents.create', $transaction) }}" data-open-internal-form data-modal-title="Unggah dokumen pendukung · {{ $transaction->transaction_number }}">Unggah dokumen pendukung</a>
+                    </div>
                 @endif
                 @if (auth()->user()->hasPermission('invoices.manage') && ! $transaction->vendorInvoices->contains(fn ($invoice) => ! in_array($invoice->status, ['cancelled', 'unrecorded'], true)))
                     @if ($transaction->isReadyForVendorInvoice())
-                        <a class="internal-button internal-button-secondary" href="{{ route('transactions.invoices.create', $transaction) }}" data-open-internal-form data-modal-title="Catat invoice · {{ $transaction->transaction_number }} · {{ $transaction->vendor->name }}">Catat invoice vendor</a>
+                        <div class="transaction-action-card">
+                            <strong>Invoice vendor</strong>
+                            <a class="internal-button internal-button-secondary" href="{{ route('transactions.invoices.create', $transaction) }}" data-open-internal-form data-modal-title="Catat invoice · {{ $transaction->transaction_number }} · {{ $transaction->vendor->name }}">Catat invoice vendor</a>
+                        </div>
                     @elseif (! in_array($transaction->status, [\App\Enums\TransactionStatus::Rejected, \App\Enums\TransactionStatus::Cancelled], true))
-                        <div class="internal-action-blocked">
+                        <div class="internal-action-blocked transaction-action-card">
+                            <strong>Invoice vendor</strong>
                             <button class="internal-button internal-button-secondary" type="button" disabled>Catat invoice vendor</button>
                             <span>Aktif setelah pengangkutan selesai dan tagihan dari vendor diterima.</span>
                         </div>
                     @endif
                 @endif
                 @if (auth()->user()->hasPermission('transport.update') && $transaction->status === \App\Enums\TransactionStatus::Scheduled)
-                    <form class="internal-cancel-form" method="POST" action="{{ route('transactions.cancel', $transaction) }}" data-confirm="Transaksi akan ditandai dibatalkan. Alasan pembatalan wajib dicatat.">
+                    <form class="internal-cancel-form transaction-cancel-form" method="POST" action="{{ route('transactions.cancel', $transaction) }}" data-confirm="Transaksi akan ditandai dibatalkan. Alasan pembatalan wajib dicatat.">
                         @csrf @method('PATCH')
                         <input aria-label="Alasan pembatalan" name="reason" type="text" minlength="5" maxlength="2000" placeholder="Alasan pembatalan" required>
                         <small class="internal-field-help">Alasan pembatalan wajib diisi minimal 5 karakter.</small>
                         <button class="internal-table-link internal-danger-link" type="submit">Batalkan</button>
                     </form>
                 @elseif (auth()->user()->hasPermission('transport.update') && in_array($transaction->status, [\App\Enums\TransactionStatus::InTransit, \App\Enums\TransactionStatus::RevisionRequired], true))
-                    <form class="internal-cancel-form" method="POST" action="{{ route('transactions.cancel', $transaction) }}" data-confirm="Transaksi akan ditandai dibatalkan. Alasan pembatalan wajib dicatat.">
+                    <form class="internal-cancel-form transaction-cancel-form" method="POST" action="{{ route('transactions.cancel', $transaction) }}" data-confirm="Transaksi akan ditandai dibatalkan. Alasan pembatalan wajib dicatat.">
                         @csrf @method('PATCH')
                         <input aria-label="Alasan pembatalan" name="reason" type="text" minlength="5" maxlength="2000" placeholder="Alasan pembatalan" required>
                         <small class="internal-field-help">Alasan pembatalan wajib diisi minimal 5 karakter.</small>
