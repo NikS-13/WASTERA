@@ -416,23 +416,32 @@
             @if ($canDecideAsSupervisor)
                 <div class="internal-section-gap">
                     <div class="internal-panel-heading"><div><span class="internal-eyebrow">PERSETUJUAN HASIL TIMBANG</span><h3>Keputusan akhir Supervisor</h3></div></div>
-                    <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" class="internal-approval-form">
-                        @csrf
-                        <label for="approval-note">Catatan keputusan (wajib untuk penolakan/revisi)</label>
-                        <textarea id="approval-note" name="note" rows="3" maxlength="4000" placeholder="Catatan pemeriksaan Supervisor"></textarea>
+                    <div class="internal-approval-form">
                         <small class="internal-field-help">Tara dan Bruto terbaru sudah diverifikasi. Setujui hasil ini atau minta revisi/tolak bila masih belum benar.</small>
                         <div class="internal-action-toolbar">
                             @if (auth()->user()->hasPermission('verification.approve'))
-                                <button class="internal-button" type="submit" name="decision" value="approved" data-confirm="Setujui hasil penimbangan terbaru?">Setujui hasil timbang</button>
+                                <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" data-confirm="Setujui hasil penimbangan terbaru?">
+                                    @csrf
+                                    <input type="hidden" name="decision" value="approved">
+                                    <button class="internal-button" type="submit">Setujui hasil timbang</button>
+                                </form>
                             @endif
                             @if (auth()->user()->hasPermission('verification.revision'))
-                                <button class="internal-button internal-button-secondary" type="submit" name="decision" value="revision_required">Minta revisi</button>
+                                <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}">
+                                    @csrf
+                                    <input type="hidden" name="decision" value="revision_required">
+                                    <button class="internal-button internal-button-secondary" type="submit">Minta revisi</button>
+                                </form>
                             @endif
                             @if (auth()->user()->hasPermission('verification.reject'))
-                                <button class="internal-table-link internal-danger-link" type="submit" name="decision" value="rejected" data-confirm="Tolak transaksi ini? Catatan wajib diisi.">Tolak</button>
+                                <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" data-confirm="Tolak transaksi ini?">
+                                    @csrf
+                                    <input type="hidden" name="decision" value="rejected">
+                                    <button class="internal-table-link internal-danger-link" type="submit">Tolak</button>
+                                </form>
                             @endif
                         </div>
-                    </form>
+                    </div>
                 </div>
             @endif
         </section>

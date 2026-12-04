@@ -54,7 +54,6 @@ class ApprovalController extends Controller
                 static fn (ApprovalDecision $decision): string => $decision->value,
                 ApprovalDecision::cases(),
             ))],
-            'note' => ['nullable', 'string', 'max:4000', 'required_if:decision,rejected,revision_required'],
         ]);
         $permission = match (ApprovalDecision::from($data['decision'])) {
             ApprovalDecision::Approved => 'verification.approve',
@@ -67,9 +66,10 @@ class ApprovalController extends Controller
             $approval = $workflow->decideApproval(
                 $transaction,
                 ApprovalDecision::from($data['decision']),
-                isset($data['note']) ? trim($data['note']) : null,
+                null,
                 $request->user(),
                 requireWeighingVerification: true,
+                requireDecisionNote: false,
             );
             $record = WeighingRecord::findOrFail($approval->weighing_record_id);
             $stageArtifacts = $documents->persistStageSnapshots(

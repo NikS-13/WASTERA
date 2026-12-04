@@ -1002,6 +1002,7 @@ class TransportWorkflow
         ?string $note,
         User $actor,
         bool $requireWeighingVerification = false,
+        bool $requireDecisionNote = true,
     ): Approval {
         $permission = match ($decision) {
             ApprovalDecision::Approved => 'verification.approve',
@@ -1010,7 +1011,7 @@ class TransportWorkflow
         };
         abort_unless($actor->role === Role::Supervisor && $actor->hasPermission($permission), 403);
 
-        return DB::transaction(function () use ($transaction, $decision, $note, $actor, $requireWeighingVerification): Approval {
+        return DB::transaction(function () use ($transaction, $decision, $note, $actor, $requireWeighingVerification, $requireDecisionNote): Approval {
             $locked = TransportTransaction::whereKey($transaction->getKey())->lockForUpdate()->firstOrFail();
 
             if (! in_array($locked->status, [
@@ -1022,7 +1023,9 @@ class TransportWorkflow
                 ]);
             }
 
-            if (in_array($decision, [ApprovalDecision::Rejected, ApprovalDecision::RevisionRequired], true) && blank($note)) {
+            if ($requireDecisionNote
+                && in_array($decision, [ApprovalDecision::Rejected, ApprovalDecision::RevisionRequired], true)
+                && blank($note)) {
                 throw ValidationException::withMessages([
                     'note' => 'Catatan wajib diisi untuk penolakan atau permintaan revisi.',
                 ]);
