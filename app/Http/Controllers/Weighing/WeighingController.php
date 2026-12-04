@@ -13,6 +13,7 @@ use App\Services\AuditTrail;
 use App\Services\TransportWorkflow;
 use App\Services\WeighingResultDocumentService;
 use App\Support\WeightFormatter;
+use App\Support\WeighingStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -58,8 +59,35 @@ class WeighingController extends Controller
                     });
                 });
             })
+            ->when(trim((string) $request->query('search')) !== '', function (Builder $query) use ($request): void {
+                $search = trim((string) $request->query('search'));
+                $query->where(function (Builder $searchQuery) use ($search): void {
+                    $searchQuery->where('iml_number', 'like', '%'.$search.'%')
+                        ->orWhere('transaction_number', 'like', '%'.$search.'%')
+                        ->orWhereHas('vendor', fn (Builder $vendorQuery) => $vendorQuery->where('name', 'like', '%'.$search.'%'))
+                        ->orWhereHas('vehicle', fn (Builder $vehicleQuery) => $vehicleQuery->where('plate_number', 'like', '%'.$search.'%'))
+                        ->orWhereHas('wasteType', fn (Builder $wasteQuery) => $wasteQuery->where('name', 'like', '%'.$search.'%'));
+                });
+            })
+            ->when($request->filled('status'), function (Builder $query) use ($request): void {
+                $status = (string) $request->query('status');
+                match ($status) {
+                    'waiting_tare' => $query->where('status', TransactionStatus::AwaitingWeighing),
+                    'waiting_tare_verification' => $query->whereIn('status', [TransactionStatus::AwaitingTareVerification, TransactionStatus::AwaitingLoading])
+                        ->whereHas('currentWeighing', fn (Builder $recordQuery) => $recordQuery->whereNull('tare_verified_at')),
+                    'tare_verified' => $query->where('status', TransactionStatus::AwaitingLoading)
+                        ->whereHas('currentWeighing', fn (Builder $recordQuery) => $recordQuery->whereNotNull('tare_verified_at')),
+                    'waiting_gross' => $query->where('status', TransactionStatus::AwaitingGrossWeighing),
+                    'waiting_gross_verification' => $query->where('status', TransactionStatus::AwaitingGrossVerification),
+                    'waiting_supervisor' => $query->whereIn('status', [TransactionStatus::AwaitingApproval, TransactionStatus::ReverificationRequired]),
+                    'approved' => $query->where('status', TransactionStatus::Approved),
+                    'needs_correction' => $query->whereIn('status', [TransactionStatus::SupervisorRejected, TransactionStatus::RevisionRequired, TransactionStatus::Rejected]),
+                    default => null,
+                };
+            })
             ->orderBy('scheduled_at')
-            ->paginate(20) : collect();
+            ->paginate(20)
+            ->withQueryString() : collect();
         $correctionTransactions = $canRequestCorrection ? TransportTransaction::with([
             'vendor',
             'currentWeighing.weigher',
@@ -75,6 +103,9 @@ class WeighingController extends Controller
             'canRequestCorrection' => $canRequestCorrection,
             'transactions' => $transactions,
             'correctionTransactions' => $correctionTransactions,
+            'statusFilters' => WeighingStatus::filters(),
+            'selectedStatus' => (string) $request->query('status', ''),
+            'search' => (string) $request->query('search', ''),
         ]);
     }
 
@@ -149,8 +180,8 @@ class WeighingController extends Controller
         });
 
         return redirect()->route('transactions.show', $transaction)->with('status', $isTareStage
-            ? 'Tara tersimpan dengan waktu server. Verifikasi hasil Tara sebelum Petugas Operasional menandai pemuatan selesai.'
-            : 'Bruto tersimpan dengan waktu server. Netto: '.WeightFormatter::format($record->net_weight).' Kg. Verifikasi Bruto untuk mengirim hasil kepada Supervisor.');
+            ? 'Tara tersimpan dan berhasil dicatat. Status berubah menjadi Menunggu Verifikasi Tara; periksa hasil dan lakukan verifikasi Tara.'
+            : 'Bruto tersimpan dan berhasil dicatat. Netto: '.WeightFormatter::format($record->net_weight).' Kg. Status berubah menjadi Menunggu Verifikasi Bruto; periksa Bruto dan Netto, lalu verifikasi.');
     }
 
     public function verifyTare(
@@ -162,7 +193,7 @@ class WeighingController extends Controller
         abort_unless($record->transport_transaction_id === $transaction->id, 404);
         $workflow->verifyTare($transaction, $record, $request->user());
 
-        return back()->with('status', 'Hasil Tara berhasil diverifikasi.');
+        return back()->with('status', 'Tara sudah terverifikasi. Tahap berikutnya: tandai pemuatan selesai, lalu catat Bruto setelah pemuatan.');
     }
 
     public function verifyGross(
@@ -174,7 +205,7 @@ class WeighingController extends Controller
         abort_unless($record->transport_transaction_id === $transaction->id, 404);
         $workflow->verifyGross($transaction, $record, $request->user());
 
-        return back()->with('status', 'Hasil Bruto dan Netto berhasil diverifikasi dan dikirim kepada Supervisor.');
+        return back()->with('status', 'Bruto dan Netto sudah terverifikasi Petugas Timbang. Hasil sekarang menunggu persetujuan akhir Supervisor.');
     }
 
     public function correctValue(

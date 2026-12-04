@@ -2188,6 +2188,29 @@ class TransportWorkflowTest extends TestCase
             ->assertSee($createdAt);
     }
 
+    public function test_weighing_dashboard_and_queue_show_status_filters_and_detail_only_actions(): void
+    {
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $workflow = app(TransportWorkflow::class);
+        $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+        $workflow->sendToWeighing($transaction, $operator);
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('PERLU DITINDAKLANJUTI')
+            ->assertSee('Menunggu Tara')
+            ->assertSee('Nomor IML')
+            ->assertSee('Tindakan berikutnya');
+
+        $this->actingAs($weigher, 'web')
+            ->get(route('weighing.index', ['status' => 'waiting_tare', 'search' => $transaction->iml_number]))
+            ->assertOk()
+            ->assertSee('Menunggu Tara')
+            ->assertSee('Detail')
+            ->assertDontSee('Catat Tara');
+    }
+
     public function test_schedule_changes_require_a_reason_are_audited_and_render_in_jakarta_time(): void
     {
         [, , $supervisor, $transaction] = $this->createWorkflowFixture();

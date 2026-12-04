@@ -6,6 +6,11 @@
 @section('content')
     <div class="internal-page-heading"><div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>{{ $isTareStage ? 'Penimbangan pertama · Tara' : 'Penimbangan kedua · Bruto' }}</h1><p>{{ $transaction->transaction_number }} · {{ $transaction->vendor->name }} · {{ $transaction->vehicle->plate_number }}</p></div><a class="internal-button internal-button-secondary" href="{{ route('weighing.index') }}">Kembali ke antrean timbang</a></div>
     <section class="internal-panel internal-form-panel">
+        @if ($isTareStage)
+            <div class="internal-alert is-warning"><strong>Status: Menunggu Tara</strong><p>Pindai QR telah divalidasi. Isi Tara, simpan, lalu status akan menjadi Menunggu Verifikasi Tara.</p></div>
+        @else
+            <div class="internal-alert is-success"><strong>Status: Menunggu Bruto</strong><p>Tara sudah terverifikasi. Isi Bruto, simpan, lalu status akan menjadi Menunggu Verifikasi Bruto.</p></div>
+        @endif
         <div class="internal-reconciliation-note"><strong>Catat hasil penimbangan</strong><span>Waktu dicatat otomatis oleh server saat disimpan. Dokumen Timbang 1 atau Timbang 2 dibuat otomatis memakai snapshot transaksi.</span></div>
         @if ($isTareStage)
             <div class="internal-reconciliation-note"><strong>Catat Tara sebelum pemuatan</strong><span>Catat berat kendaraan kosong. Setelah hasil diverifikasi dan pemuatan ditandai selesai, kendaraan kembali untuk penimbangan Bruto pada transaksi yang sama.</span></div>

@@ -23,6 +23,81 @@
         </div>
     </div>
 
+    @if ($isWeighingRole)
+        <section class="internal-metric-grid" aria-label="Ringkasan status penimbangan">
+            <article class="internal-metric"><span>Menunggu Tara</span><strong>{{ number_format($weighingMetricCounts['waiting_tare']) }}</strong><small>Belum dicatat</small></article>
+            <article class="internal-metric"><span>Menunggu Verifikasi Tara</span><strong>{{ number_format($weighingMetricCounts['waiting_tare_verification']) }}</strong><small>Tara perlu diperiksa</small></article>
+            <article class="internal-metric"><span>Menunggu Bruto</span><strong>{{ number_format($weighingMetricCounts['waiting_gross']) }}</strong><small>Siap setelah pemuatan</small></article>
+            <article class="internal-metric"><span>Menunggu Verifikasi Bruto</span><strong>{{ number_format($weighingMetricCounts['waiting_gross_verification']) }}</strong><small>Bruto dan Netto perlu diperiksa</small></article>
+            <article class="internal-metric"><span>Menunggu Persetujuan Supervisor</span><strong>{{ number_format($weighingMetricCounts['waiting_supervisor']) }}</strong><small>Bukan tindakan Petugas Timbang</small></article>
+            <article class="internal-metric"><span>Disetujui</span><strong>{{ number_format($weighingMetricCounts['approved']) }}</strong><small>Final Supervisor</small></article>
+        </section>
+
+        <section class="internal-panel">
+            <div class="internal-panel-heading"><div><span class="internal-eyebrow">PERLU DITINDAKLANJUTI</span><h2>Tindakan Petugas Timbang</h2></div></div>
+            <div class="internal-table-wrap">
+                <table class="internal-table">
+                    <thead><tr><th>Prioritas</th><th>Nomor IML</th><th>Jadwal</th><th>Vendor</th><th>Polisi</th><th>Barang</th><th>Status</th><th>Tindakan berikutnya</th><th></th></tr></thead>
+                    <tbody>
+                        @forelse ($weighingNeedAction as $transaction)
+                            <tr>
+                                <td data-label="Prioritas"><span class="internal-status-pill is-progress">{{ $loop->iteration }}</span></td>
+                                <td data-label="Nomor IML"><strong>{{ $transaction->iml_number ?: 'Belum ada IML' }}</strong></td>
+                                <td data-label="Jadwal">{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</td>
+                                <td data-label="Vendor">{{ $transaction->vendor->name }}</td>
+                                <td data-label="Polisi">{{ $transaction->vehicle->plate_number }}</td>
+                                <td data-label="Barang">{{ $transaction->wasteType->name }}</td>
+                                <td data-label="Status"><span class="internal-status-pill">{{ \App\Support\WeighingStatus::label($transaction) }}</span></td>
+                                <td data-label="Tindakan berikutnya">{{ \App\Support\WeighingStatus::nextAction($transaction) }}</td>
+                                <td data-label="Tindakan"><a class="internal-table-link" href="{{ route('transactions.show', $transaction) }}">Detail</a></td>
+                            </tr>
+                        @empty
+                            <tr><td class="internal-table-empty" colspan="9">Tidak ada transaksi penimbangan yang perlu ditindaklanjuti.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="internal-panel internal-section-gap">
+            <div class="internal-panel-heading"><div><span class="internal-eyebrow">DAFTAR PENIMBANGAN</span><h2>Semua transaksi timbang</h2></div></div>
+            <form method="GET" action="{{ route('dashboard') }}" class="internal-filter-form" aria-label="Filter dashboard penimbangan">
+                <label for="dashboard-weighing-search">Pencarian</label>
+                <input id="dashboard-weighing-search" name="search" type="search" value="{{ $weighingSearch }}" placeholder="Nomor IML, vendor, polisi, atau barang">
+                <label for="dashboard-weighing-status">Status</label>
+                <select id="dashboard-weighing-status" name="status">
+                    @foreach ($weighingStatusFilters as $value => $label)
+                        <option value="{{ $value }}" @selected($selectedWeighingStatus === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+                <button class="internal-button" type="submit">Terapkan</button>
+            </form>
+            <div class="internal-table-wrap">
+                <table class="internal-table">
+                    <thead><tr><th>Jadwal</th><th>Nomor IML</th><th>Vendor</th><th>Polisi</th><th>Barang</th><th>Status</th><th>Tindakan berikutnya</th><th></th></tr></thead>
+                    <tbody>
+                        @forelse ($weighingList as $transaction)
+                            <tr>
+                                <td data-label="Jadwal">{{ $transaction->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</td>
+                                <td data-label="Nomor IML"><strong>{{ $transaction->iml_number ?: 'Belum ada IML' }}</strong></td>
+                                <td data-label="Vendor">{{ $transaction->vendor->name }}</td>
+                                <td data-label="Polisi">{{ $transaction->vehicle->plate_number }}</td>
+                                <td data-label="Barang">{{ $transaction->wasteType->name }}</td>
+                                <td data-label="Status"><span class="internal-status-pill">{{ \App\Support\WeighingStatus::label($transaction) }}</span></td>
+                                <td data-label="Tindakan berikutnya">{{ \App\Support\WeighingStatus::nextAction($transaction) }}</td>
+                                <td data-label="Tindakan"><a class="internal-table-link" href="{{ route('transactions.show', $transaction) }}">Detail</a></td>
+                            </tr>
+                        @empty
+                            <tr><td class="internal-table-empty" colspan="8">Tidak ada transaksi sesuai filter penimbangan.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            <div class="internal-pagination">{{ $weighingList->links() }}</div>
+        </section>
+    @endif
+
+    @unless ($isWeighingRole)
     @if ($metrics !== [])
         <section class="internal-metric-grid" aria-label="Statistik sesuai hak akses">
             @foreach ($metrics as $metric)
@@ -34,8 +109,9 @@
             @endforeach
         </section>
     @endif
+    @endunless
 
-    @if ($canViewReports)
+    @if ($canViewReports && ! $isWeighingRole)
         <section class="internal-tonnage-summary">
             @foreach ($tonnageByCategory as $category => $totals)
                 <article class="internal-tonnage-chart">
@@ -50,7 +126,7 @@
         </section>
     @endif
 
-    @if ($canViewTransactions)
+    @if ($canViewTransactions && ! $isWeighingRole)
         <section class="internal-panel internal-section-gap">
             <div class="internal-panel-heading">
                 <div><span class="internal-eyebrow">PENGANGKUTAN</span><h2>Aktivitas pengangkutan</h2></div>
@@ -79,7 +155,7 @@
         </section>
     @endif
 
-    @if ($canAccessWeighing)
+    @if ($canAccessWeighing && ! $isWeighingRole)
         <section class="internal-panel internal-section-gap">
             <div class="internal-panel-heading">
                 <div><span class="internal-eyebrow">PENIMBANGAN</span><h2>Antrean siap ditimbang</h2></div>

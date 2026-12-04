@@ -6,6 +6,17 @@
 @section('content')
     <div class="internal-page-heading"><div><span class="internal-eyebrow">PETUGAS TIMBANG</span><h1>{{ $canAccessQueue ? 'Antrean penimbangan' : 'Koreksi hasil timbang' }}</h1><p>Catat dan verifikasi Tara sebelum pemuatan, lalu catat serta verifikasi Bruto. Setiap tahap menghasilkan PDF terpisah.</p></div></div>
     @if ($canAccessQueue)
+        <form method="GET" action="{{ route('weighing.index') }}" class="internal-filter-form" aria-label="Filter penimbangan">
+            <label for="weighing-search">Pencarian</label>
+            <input id="weighing-search" name="search" type="search" value="{{ $search }}" placeholder="Nomor IML, vendor, polisi, atau barang">
+            <label for="weighing-status">Status</label>
+            <select id="weighing-status" name="status">
+                @foreach ($statusFilters as $value => $label)
+                    <option value="{{ $value }}" @selected($selectedStatus === $value)>{{ $label }}</option>
+                @endforeach
+            </select>
+            <button class="internal-button" type="submit">Terapkan</button>
+        </form>
         <section class="internal-panel">
             @include('petugas_timbang.weighing.queue-table', ['transactions' => $transactions])
             <div class="internal-pagination">{{ $transactions->links() }}</div>

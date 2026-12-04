@@ -32,6 +32,14 @@
         @endif
     </div>
 
+    <section class="internal-panel internal-section-gap">
+        <div class="internal-panel-heading"><div><span class="internal-eyebrow">STATUS PENIMBANGAN</span><h2>{{ \App\Support\WeighingStatus::label($transaction) }}</h2></div></div>
+        <p class="internal-field-help">{{ \App\Support\WeighingStatus::nextAction($transaction) }}</p>
+        @if ($transaction->status === \App\Enums\TransactionStatus::SupervisorRejected)
+            <div class="internal-alert is-warning"><strong>Alasan penolakan atau perbaikan</strong><p>Periksa riwayat keputusan Supervisor pada bagian Persetujuan dan koreksi, lalu perbaiki data yang ditolak.</p></div>
+        @endif
+    </section>
+
     <section class="internal-panel">
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">RINGKASAN TRANSAKSI</span><h2>Informasi pengangkutan</h2></div></div>
         <p class="internal-field-help">Nilai berat menggunakan kilogram (Kg). Data historis dipertahankan tanpa konversi.</p>
