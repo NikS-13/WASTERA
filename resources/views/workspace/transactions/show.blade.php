@@ -106,7 +106,7 @@
     @if (auth()->user()->hasPermission('transport.update') || auth()->user()->hasPermission('transport.submit') || auth()->user()->hasPermission('documents.manage') || auth()->user()->hasPermission('invoices.manage'))
         <section class="internal-panel internal-section-gap">
             <div class="internal-panel-heading"><div><span class="internal-eyebrow">TINDAKAN OPERASIONAL</span><h2>Kelola tahap pengangkutan</h2></div></div>
-            <div class="internal-action-toolbar">
+            <div class="internal-action-toolbar transaction-operational-toolbar">
                 @if (auth()->user()->hasPermission('transport.update') && $transaction->isEditableByOperational())
                     <a class="internal-button internal-button-secondary" href="{{ route('transactions.edit', $transaction) }}" data-open-internal-form data-modal-title="Edit jadwal {{ $transaction->transaction_number }}">Edit data jadwal</a>
                 @endif
