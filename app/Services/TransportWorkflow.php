@@ -1003,6 +1003,7 @@ class TransportWorkflow
         User $actor,
         bool $requireWeighingVerification = false,
         bool $requireDecisionNote = true,
+        bool $prepareVendorInvoice = true,
     ): Approval {
         $permission = match ($decision) {
             ApprovalDecision::Approved => 'verification.approve',
@@ -1011,7 +1012,7 @@ class TransportWorkflow
         };
         abort_unless($actor->role === Role::Supervisor && $actor->hasPermission($permission), 403);
 
-        return DB::transaction(function () use ($transaction, $decision, $note, $actor, $requireWeighingVerification, $requireDecisionNote): Approval {
+        return DB::transaction(function () use ($transaction, $decision, $note, $actor, $requireWeighingVerification, $requireDecisionNote, $prepareVendorInvoice): Approval {
             $locked = TransportTransaction::whereKey($transaction->getKey())->lockForUpdate()->firstOrFail();
 
             if (! in_array($locked->status, [
@@ -1108,7 +1109,7 @@ class TransportWorkflow
                 'note' => $note,
             ]);
 
-            if ($decision === ApprovalDecision::Approved) {
+            if ($decision === ApprovalDecision::Approved && $prepareVendorInvoice) {
                 $this->vendorInvoiceAutomation->prepareForTransaction($locked->fresh(), $actor);
             }
 

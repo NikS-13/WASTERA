@@ -14,7 +14,6 @@ use App\Services\WeighingResultDocumentService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ApprovalController extends Controller
@@ -49,27 +48,17 @@ class ApprovalController extends Controller
         WeighingResultDocumentService $documents,
         AuditTrail $auditTrail,
     ): RedirectResponse {
-        $data = $request->validate([
-            'decision' => ['required', Rule::in(array_map(
-                static fn (ApprovalDecision $decision): string => $decision->value,
-                ApprovalDecision::cases(),
-            ))],
-        ]);
-        $permission = match (ApprovalDecision::from($data['decision'])) {
-            ApprovalDecision::Approved => 'verification.approve',
-            ApprovalDecision::Rejected => 'verification.reject',
-            ApprovalDecision::RevisionRequired => 'verification.revision',
-        };
-        abort_unless($request->user()->hasPermission($permission), 403);
+        abort_unless($request->user()->hasPermission('verification.approve'), 403);
 
-        DB::transaction(function () use ($workflow, $transaction, $data, $request, $documents, $auditTrail): void {
+        DB::transaction(function () use ($workflow, $transaction, $request, $documents, $auditTrail): void {
             $approval = $workflow->decideApproval(
                 $transaction,
-                ApprovalDecision::from($data['decision']),
+                ApprovalDecision::Approved,
                 null,
                 $request->user(),
-                requireWeighingVerification: true,
+                requireWeighingVerification: false,
                 requireDecisionNote: false,
+                prepareVendorInvoice: false,
             );
             $record = WeighingRecord::findOrFail($approval->weighing_record_id);
             $stageArtifacts = $documents->persistStageSnapshots(
@@ -116,26 +105,15 @@ class ApprovalController extends Controller
         WeighingResultDocumentService $documents,
         AuditTrail $auditTrail,
     ): RedirectResponse {
-        $data = $request->validate([
-            'decision' => ['required', 'in:approved,rejected'],
-            'note' => ['required', 'string', 'min:5', 'max:2000'],
-        ]);
-        abort_unless(
-            $request->user()->hasPermission($data['decision'] === 'approved' ? 'verification.approve' : 'verification.reject'),
-            403,
-        );
+        abort_unless($request->user()->hasPermission('verification.approve'), 403);
 
-        DB::transaction(function () use ($workflow, $correction, $data, $request, $documents, $auditTrail): void {
+        DB::transaction(function () use ($workflow, $correction, $request, $documents, $auditTrail): void {
             $workflow->decideWeighingCorrection(
                 $correction,
-                $data['decision'] === 'approved',
-                trim($data['note']),
+                true,
+                '',
                 $request->user(),
             );
-
-            if ($data['decision'] !== 'approved') {
-                return;
-            }
 
             $correction = $correction->fresh();
             $transaction = TransportTransaction::findOrFail($correction->transport_transaction_id);

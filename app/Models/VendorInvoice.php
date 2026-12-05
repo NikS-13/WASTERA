@@ -66,6 +66,11 @@ class VendorInvoice extends Model
         return $this->hasMany(VendorInvoicePayment::class);
     }
 
+    public function documentVersions(): HasMany
+    {
+        return $this->hasMany(VendorInvoiceDocumentVersion::class);
+    }
+
     public function getPaidAmountAttribute(): string
     {
         $paidAmount = $this->relationLoaded('payments')

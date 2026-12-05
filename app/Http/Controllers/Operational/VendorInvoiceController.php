@@ -9,6 +9,7 @@ use App\Models\TransportTransaction;
 use App\Models\Vendor;
 use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
+use App\Models\VendorInvoiceDocumentVersion;
 use App\Models\VendorInvoicePayment;
 use App\Services\AuditTrail;
 use App\Services\XenditPayoutGateway;
@@ -18,6 +19,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -69,6 +71,15 @@ class VendorInvoiceController extends Controller
     {
         abort_if($transaction->status->value === 'cancelled', 403);
         $data = $this->validatedInvoiceData($request);
+        $invoiceDocument = $data['invoice_document'];
+        unset($data['invoice_document']);
+
+        if (! $invoiceDocument instanceof UploadedFile) {
+            throw ValidationException::withMessages([
+                'invoice_document' => 'Unggah dokumen invoice asli dari vendor.',
+            ]);
+        }
+
         $transactionIds = array_values(array_unique(array_map('intval', $data['transaction_ids'])));
 
         if (! in_array($transaction->id, $transactionIds, true)) {
@@ -103,15 +114,19 @@ class VendorInvoiceController extends Controller
             ]);
         }
 
-        DB::transaction(function () use (
-            $data,
-            $transaction,
-            $transactionIds,
-            $totalCents,
-            $allocations,
-            $request,
-            $auditTrail,
-        ): void {
+        $storedDocument = $this->storeInvoiceDocument($invoiceDocument);
+
+        try {
+            DB::transaction(function () use (
+                $data,
+                $transaction,
+                $transactionIds,
+                $totalCents,
+                $allocations,
+                $request,
+                $auditTrail,
+                $storedDocument,
+            ): void {
             $lockedTransactions = TransportTransaction::query()
                 ->whereIn('id', $transactionIds)
                 ->orderBy('id')
@@ -153,6 +168,7 @@ class VendorInvoiceController extends Controller
                 'administrative_note' => $data['administrative_note'] ?? null,
                 'recorded_by' => $request->user()->id,
             ]);
+            $documentVersion = $this->recordInvoiceDocumentVersion($invoice, $storedDocument, $request, $auditTrail);
 
             foreach ($lockedTransactions as $item) {
                 $serviceCost = $existingCosts->has($item->id)
@@ -180,8 +196,14 @@ class VendorInvoiceController extends Controller
                 'invoice_number' => $invoice->invoice_number,
                 'transaction_ids' => $transactionIds,
                 'total_amount' => $invoice->total_amount,
+                'invoice_document_version' => $documentVersion->version,
             ]);
-        });
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('transport_documents')->delete($storedDocument['storage_path']);
+
+            throw $exception;
+        }
 
         return redirect()->route('transactions.show', $transaction)
             ->with('status', 'Invoice vendor dan alokasi per transaksi berhasil dicatat.');
@@ -197,7 +219,15 @@ class VendorInvoiceController extends Controller
         abort_unless($invoice->vendor_id === $transaction->vendor_id, 404);
         abort_unless($invoice->transactions()->whereKey($transaction->id)->exists(), 404);
 
-        $invoice->load(['vendor.bankAccounts', 'recorder', 'transactions.vehicle', 'transactions.wasteType', 'payments.recorder', 'payments.vendorBankAccount']);
+        $invoice->load([
+            'vendor.bankAccounts',
+            'recorder',
+            'transactions.vehicle',
+            'transactions.wasteType',
+            'payments.recorder',
+            'payments.vendorBankAccount',
+            'documentVersions.uploader',
+        ]);
         $xenditStatusSyncErrors = [];
 
         foreach ($invoice->payments as $payment) {
@@ -278,13 +308,20 @@ class VendorInvoiceController extends Controller
             'due_date' => ['nullable', 'date'],
             'status' => ['required', 'in:received,under_review,awaiting_payment,cancelled'],
             'administrative_note' => ['nullable', 'string', 'max:2000'],
+            'invoice_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
             'allocations' => ['nullable', 'array'],
             'allocations.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:9999999999999.99'],
         ], $this->amountValidationMessages());
         $allocationInputs = $data['allocations'] ?? [];
+        $invoiceDocument = $request->file('invoice_document');
+        unset($data['invoice_document']);
         unset($data['allocations']);
+        $storedDocument = $invoiceDocument instanceof UploadedFile
+            ? $this->storeInvoiceDocument($invoiceDocument)
+            : null;
 
-        DB::transaction(function () use ($data, $allocationInputs, $invoice, $request, $auditTrail): void {
+        try {
+            DB::transaction(function () use ($data, $allocationInputs, $invoice, $request, $auditTrail, $storedDocument): void {
             $locked = VendorInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
 
             if (
@@ -384,6 +421,9 @@ class VendorInvoiceController extends Controller
             }
 
             $locked->update($data);
+            if ($storedDocument !== null) {
+                $this->recordInvoiceDocumentVersion($locked, $storedDocument, $request, $auditTrail);
+            }
             $properties = [
                 'before' => $before,
                 'after' => $locked->only(['invoice_number', 'invoice_date', 'due_date', 'total_amount', 'status', 'administrative_note']),
@@ -403,7 +443,14 @@ class VendorInvoiceController extends Controller
                 $data['administrative_note'] ?? null,
                 $request->user(),
             );
-        });
+            });
+        } catch (\Throwable $exception) {
+            if ($storedDocument !== null) {
+                Storage::disk('transport_documents')->delete($storedDocument['storage_path']);
+            }
+
+            throw $exception;
+        }
 
         return redirect()->route('transactions.invoices.edit', [$transaction, $invoice])
             ->with('status', 'Informasi invoice berhasil diperbarui. Koreksi nilai tagihan tersimpan dalam riwayat perubahan.');
@@ -427,46 +474,64 @@ class VendorInvoiceController extends Controller
             ],
             'invoice_date' => ['required', 'date'],
             'confirm' => ['accepted'],
+            'invoice_document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
         ], [
             'confirm.accepted' => 'Konfirmasi bahwa dokumen invoice resmi vendor telah diterima.',
+            'invoice_document.required' => 'Unggah dokumen invoice resmi dari vendor sebelum mengonfirmasi.',
         ]);
-
-        DB::transaction(function () use ($data, $invoice, $request, $auditTrail): void {
-            $locked = VendorInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
-
-            if ($locked->status === 'cancelled') {
-                throw ValidationException::withMessages([
-                    'invoice_number' => 'Invoice yang dibatalkan tidak dapat dikonfirmasi.',
-                ]);
-            }
-
-            $before = $locked->only([
-                'invoice_number',
-                'invoice_date',
-                'status',
-                'vendor_confirmation_status',
+        $invoiceDocument = $data['invoice_document'];
+        unset($data['invoice_document']);
+        if (! $invoiceDocument instanceof UploadedFile) {
+            throw ValidationException::withMessages([
+                'invoice_document' => 'Unggah dokumen invoice resmi dari vendor sebelum mengonfirmasi.',
             ]);
+        }
 
-            $locked->update([
-                'invoice_number' => trim($data['invoice_number']),
-                'invoice_date' => $data['invoice_date'],
-                'status' => 'awaiting_payment',
-                'vendor_confirmation_status' => 'confirmed',
-                'vendor_confirmed_at' => now(),
-                'vendor_confirmed_by' => $request->user()->id,
-            ]);
+        $storedDocument = $this->storeInvoiceDocument($invoiceDocument);
 
-            $auditTrail->record('vendor_invoice.vendor_confirmed', $locked, [
-                'before' => $before,
-                'after' => $locked->only([
+        try {
+            DB::transaction(function () use ($data, $invoice, $request, $auditTrail, $storedDocument): void {
+                $locked = VendorInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
+
+                if ($locked->status === 'cancelled') {
+                    throw ValidationException::withMessages([
+                        'invoice_number' => 'Invoice yang dibatalkan tidak dapat dikonfirmasi.',
+                    ]);
+                }
+
+                $before = $locked->only([
                     'invoice_number',
                     'invoice_date',
                     'status',
                     'vendor_confirmation_status',
-                    'vendor_confirmed_at',
-                ]),
-            ], 'Dokumen resmi invoice vendor diterima dan dikonfirmasi.', $request->user());
-        });
+                ]);
+
+                $locked->update([
+                    'invoice_number' => trim($data['invoice_number']),
+                    'invoice_date' => $data['invoice_date'],
+                    'status' => 'awaiting_payment',
+                    'vendor_confirmation_status' => 'confirmed',
+                    'vendor_confirmed_at' => now(),
+                    'vendor_confirmed_by' => $request->user()->id,
+                ]);
+                $this->recordInvoiceDocumentVersion($locked, $storedDocument, $request, $auditTrail);
+
+                $auditTrail->record('vendor_invoice.vendor_confirmed', $locked, [
+                    'before' => $before,
+                    'after' => $locked->only([
+                        'invoice_number',
+                        'invoice_date',
+                        'status',
+                        'vendor_confirmation_status',
+                        'vendor_confirmed_at',
+                    ]),
+                ], 'Dokumen resmi invoice vendor diterima dan dikonfirmasi.', $request->user());
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('transport_documents')->delete($storedDocument['storage_path']);
+
+            throw $exception;
+        }
 
         return back()->with('status', 'Invoice vendor dikonfirmasi dan siap menunggu persetujuan pembayaran.');
     }
@@ -949,6 +1014,34 @@ class VendorInvoiceController extends Controller
         );
     }
 
+    public function previewInvoiceDocument(VendorInvoice $invoice, VendorInvoiceDocumentVersion $version): StreamedResponse
+    {
+        abort_unless($version->vendor_invoice_id === $invoice->id, 404);
+        abort_unless(Storage::disk('transport_documents')->exists($version->storage_path), 404, 'Dokumen invoice tidak ditemukan.');
+
+        return Storage::disk('transport_documents')->response(
+            $version->storage_path,
+            $version->original_name,
+            [
+                'Content-Type' => $version->mime_type,
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+            'inline',
+        );
+    }
+
+    public function downloadInvoiceDocument(VendorInvoice $invoice, VendorInvoiceDocumentVersion $version): StreamedResponse
+    {
+        abort_unless($version->vendor_invoice_id === $invoice->id, 404);
+        abort_unless(Storage::disk('transport_documents')->exists($version->storage_path), 404, 'Dokumen invoice tidak ditemukan.');
+
+        return Storage::disk('transport_documents')->download(
+            $version->storage_path,
+            $version->original_name,
+            ['X-Content-Type-Options' => 'nosniff'],
+        );
+    }
+
     public function downloadSummary(VendorInvoice $invoice): Response
     {
         $invoice->load([
@@ -970,6 +1063,61 @@ class VendorInvoiceController extends Controller
     }
 
     /**
+     * @return array{storage_path: string, original_name: string, mime_type: string, file_size: int, sha256: string}
+     */
+    private function storeInvoiceDocument(UploadedFile $file): array
+    {
+        $sha256 = hash_file('sha256', $file->getRealPath());
+
+        if ($sha256 === false) {
+            throw ValidationException::withMessages([
+                'invoice_document' => 'Dokumen invoice tidak dapat diverifikasi. Silakan pilih berkas lain.',
+            ]);
+        }
+
+        $storagePath = $file->store('vendor-invoices', 'transport_documents');
+
+        if ($storagePath === false) {
+            throw ValidationException::withMessages([
+                'invoice_document' => 'Dokumen invoice tidak berhasil disimpan. Silakan coba kembali.',
+            ]);
+        }
+
+        return [
+            'storage_path' => $storagePath,
+            'original_name' => Str::limit(basename($file->getClientOriginalName()), 255, ''),
+            'mime_type' => $file->getMimeType() ?? 'application/octet-stream',
+            'file_size' => $file->getSize(),
+            'sha256' => $sha256,
+        ];
+    }
+
+    /**
+     * @param  array{storage_path: string, original_name: string, mime_type: string, file_size: int, sha256: string}  $document
+     */
+    private function recordInvoiceDocumentVersion(
+        VendorInvoice $invoice,
+        array $document,
+        Request $request,
+        AuditTrail $auditTrail,
+    ): VendorInvoiceDocumentVersion {
+        $version = ((int) $invoice->documentVersions()->max('version')) + 1;
+        $documentVersion = $invoice->documentVersions()->create([
+            'version' => $version,
+            ...$document,
+            'uploaded_by' => $request->user()->id,
+        ]);
+
+        $auditTrail->record('vendor_invoice.document_uploaded', $invoice, [
+            'document_version' => $documentVersion->version,
+            'original_name' => $documentVersion->original_name,
+            'sha256' => $documentVersion->sha256,
+        ], null, $request->user());
+
+        return $documentVersion;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function validatedInvoiceData(Request $request): array
@@ -980,6 +1128,7 @@ class VendorInvoiceController extends Controller
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')],
             'invoice_date' => ['nullable', 'date'],
             'due_date' => ['nullable', 'date'],
+            'invoice_document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
             'transaction_ids' => ['required', 'array', 'min:1'],
             'transaction_ids.*' => ['required', 'integer', 'distinct', 'exists:transport_transactions,id'],
             'allocations' => ['required', 'array'],
@@ -1056,6 +1205,10 @@ class VendorInvoiceController extends Controller
             'evidence.file' => 'Pilih file bukti pembayaran yang valid.',
             'evidence.mimes' => 'Bukti harus berupa PDF, JPG, JPEG, PNG, atau WEBP.',
             'evidence.max' => 'Ukuran bukti maksimal 10 MB.',
+            'invoice_document.required' => 'Unggah dokumen invoice asli dari vendor.',
+            'invoice_document.file' => 'Pilih dokumen invoice yang valid.',
+            'invoice_document.mimes' => 'Dokumen invoice harus berupa PDF, JPG, JPEG, PNG, atau WEBP.',
+            'invoice_document.max' => 'Ukuran dokumen invoice maksimal 10 MB.',
             'allocations.*.numeric' => 'Masukkan porsi tagihan dalam Rupiah, misalnya 1250000 atau 1.250.000.',
             'allocations.*.decimal' => 'Gunakan maksimal 2 angka pecahan, misalnya 1250000,50.',
             'service_costs.*.numeric' => 'Masukkan biaya layanan dalam Rupiah, misalnya 1250000 atau 1.250.000.',

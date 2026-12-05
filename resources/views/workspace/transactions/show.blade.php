@@ -167,13 +167,13 @@
                 @if (auth()->user()->hasPermission('invoices.manage') && ! $transaction->vendorInvoices->contains(fn ($invoice) => ! in_array($invoice->status, ['cancelled', 'unrecorded'], true)))
                     @if ($transaction->isReadyForVendorInvoice())
                         <div class="transaction-action-card">
-                            <strong>Invoice vendor</strong>
-                            <a class="internal-button internal-button-secondary" href="{{ route('transactions.invoices.create', $transaction) }}" data-open-internal-form data-modal-title="Catat invoice · {{ $transaction->transaction_number }} · {{ $transaction->vendor->name }}">Catat invoice vendor</a>
+                            <strong>Tagihan vendor</strong>
+                            <a class="internal-button internal-button-secondary" href="{{ route('transactions.invoices.create', $transaction) }}" data-open-internal-form data-modal-title="Catat tagihan · {{ $transaction->transaction_number }} · {{ $transaction->vendor->name }}">Catat tagihan vendor</a>
                         </div>
                     @elseif (! in_array($transaction->status, [\App\Enums\TransactionStatus::Rejected, \App\Enums\TransactionStatus::Cancelled], true))
                         <div class="internal-action-blocked transaction-action-card">
-                            <strong>Invoice vendor</strong>
-                            <button class="internal-button internal-button-secondary" type="button" disabled>Catat invoice vendor</button>
+                            <strong>Tagihan vendor</strong>
+                            <button class="internal-button internal-button-secondary" type="button" disabled>Catat tagihan vendor</button>
                             <span>Aktif setelah pengangkutan selesai dan tagihan dari vendor diterima.</span>
                         </div>
                     @endif
@@ -278,31 +278,38 @@
                         <td data-label="Netto"><strong>{{ $record->net_weight !== null ? \App\Support\WeightFormatter::format($record->net_weight) : 'Belum dihitung' }}</strong></td>
                         <td data-label="Petugas timbang">Tara: {{ $record->tareWeigher?->name ?? $record->weigher?->name ?? 'Tidak tercatat' }}<br>Bruto: {{ $record->grossWeigher?->name ?? ($record->gross_weighed_at ? $record->weigher?->name : 'Belum dicatat') }}</td>
                         <td data-label="Bukti">
-                            @php($tareEvidenceVersions = $record->evidenceVersions->where('stage', 'tare')->sortBy('version'))
-                            @php($grossEvidenceVersions = $record->evidenceVersions->where('stage', 'gross')->sortBy('version'))
+                            @php($latestTareEvidence = $record->evidenceVersions->where('stage', 'tare')->sortByDesc('version')->first())
+                            @php($latestGrossEvidence = $record->evidenceVersions->where('stage', 'gross')->sortByDesc('version')->first())
                             @if (auth()->user()->hasPermission('documents.download'))
-                                @if ($record->tare_evidence_path && ! str_starts_with($record->tare_evidence_path, 'generated-weighing/') && ! $tareEvidenceVersions->contains('storage_path', $record->tare_evidence_path))
+                                @if ($record->tare_evidence_path && ! str_starts_with($record->tare_evidence_path, 'generated-weighing/') && ! $record->evidenceVersions->contains('storage_path', $record->tare_evidence_path))
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'tare', 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat bukti Tara awal</a>
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'tare']) }}">Unduh bukti Tara awal</a>
-                                @elseif ($record->evidence_path && ! str_starts_with($record->evidence_path, 'generated-weighing/') && ! $record->gross_evidence_path && $tareEvidenceVersions->isEmpty())
+                                @elseif ($record->evidence_path && ! str_starts_with($record->evidence_path, 'generated-weighing/') && ! $record->gross_evidence_path && $record->evidenceVersions->isEmpty())
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat bukti timbang</a>
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', [$transaction, $record]) }}">Unduh bukti timbang</a>
                                 @endif
-                                @if ($record->gross_evidence_path && ! str_starts_with($record->gross_evidence_path, 'generated-weighing/') && ! $grossEvidenceVersions->contains('storage_path', $record->gross_evidence_path))
+                                @if ($record->gross_evidence_path && ! str_starts_with($record->gross_evidence_path, 'generated-weighing/') && ! $record->evidenceVersions->contains('storage_path', $record->gross_evidence_path))
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'gross', 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat bukti Bruto awal</a>
                                     <a class="internal-table-link" href="{{ route('weighing.evidence', ['transaction' => $transaction, 'record' => $record, 'stage' => 'gross']) }}">Unduh bukti Bruto awal</a>
                                 @endif
-                                <div class="internal-evidence-history">
-                                @foreach ($record->evidenceVersions->sortBy('version') as $evidence)
+                                @if ($latestTareEvidence)
                                     <div class="internal-evidence-history-item">
-                                        <small>Bukti {{ $evidence->stage === 'tare' ? 'Tara' : 'Bruto' }} · {{ $evidence->original_name }}<br>{{ $evidence->uploader?->name ?? 'Pengunggah tidak lagi tersedia' }} · {{ $evidence->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</small>
+                                        <small>Bukti Tara terbaru · {{ $latestTareEvidence->original_name }}<br>{{ $latestTareEvidence->uploader?->name ?? 'Pengunggah tidak lagi tersedia' }} · {{ $latestTareEvidence->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</small>
                                         <span>
-                                            <a class="internal-table-link" href="{{ route('weighing.evidence.version', ['transaction' => $transaction, 'record' => $record, 'evidence' => $evidence, 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat</a>
-                                            <a class="internal-table-link" href="{{ route('weighing.evidence.version', [$transaction, $record, $evidence]) }}">Unduh</a>
+                                            <a class="internal-table-link" href="{{ route('weighing.evidence.version', ['transaction' => $transaction, 'record' => $record, 'evidence' => $latestTareEvidence, 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat</a>
+                                            <a class="internal-table-link" href="{{ route('weighing.evidence.version', [$transaction, $record, $latestTareEvidence]) }}">Unduh</a>
                                         </span>
                                     </div>
-                                @endforeach
-                                </div>
+                                @endif
+                                @if ($latestGrossEvidence)
+                                    <div class="internal-evidence-history-item">
+                                        <small>Bukti Bruto terbaru · {{ $latestGrossEvidence->original_name }}<br>{{ $latestGrossEvidence->uploader?->name ?? 'Pengunggah tidak lagi tersedia' }} · {{ $latestGrossEvidence->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</small>
+                                        <span>
+                                            <a class="internal-table-link" href="{{ route('weighing.evidence.version', ['transaction' => $transaction, 'record' => $record, 'evidence' => $latestGrossEvidence, 'preview' => 1]) }}" target="_blank" rel="noopener">Lihat</a>
+                                            <a class="internal-table-link" href="{{ route('weighing.evidence.version', [$transaction, $record, $latestGrossEvidence]) }}">Unduh</a>
+                                        </span>
+                                    </div>
+                                @endif
                             @endif
                             @if ($record->tare_weight !== null)
                                 @php($tareResultVersions = $record->resultDocuments->where('snapshot', 'tare')->sortBy('version'))
@@ -310,37 +317,11 @@
                                 <div class="internal-evidence-history">
                                     <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $latestTareResult?->version]) }}" target="_blank" rel="noopener">Lihat Tara</a>
                                     <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $latestTareResult?->version, 'download' => 1]) }}">Unduh Tara</a>
-                                    @if ($tareResultVersions->count() > 1)
-                                        <details class="internal-evidence-history"><summary>Arsip versi Tara sebelumnya</summary>
-                                            @foreach ($tareResultVersions->take($tareResultVersions->count() - 1) as $archivedResult)
-                                                <div class="internal-evidence-history-item">
-                                                    <small>Tara v{{ $archivedResult->version }} · {{ $archivedResult->generated_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</small>
-                                                    <span>
-                                                        <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $archivedResult->version]) }}" target="_blank" rel="noopener">Lihat Tara</a>
-                                                        <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $archivedResult->version, 'download' => 1]) }}">Unduh Tara</a>
-                                                    </span>
-                                                </div>
-                                            @endforeach
-                                        </details>
-                                    @endif
                                     @if ($record->gross_weight !== null)
                                         @php($grossResultVersions = $record->resultDocuments->where('snapshot', 'gross')->sortBy('version'))
                                         @php($latestGrossResult = $grossResultVersions->last())
                                         <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $latestGrossResult?->version]) }}" target="_blank" rel="noopener">Lihat Bruto</a>
                                         <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $latestGrossResult?->version, 'download' => 1]) }}">Unduh Bruto</a>
-                                        @if ($grossResultVersions->count() > 1)
-                                            <details class="internal-evidence-history"><summary>Arsip versi Bruto sebelumnya</summary>
-                                                @foreach ($grossResultVersions->take($grossResultVersions->count() - 1) as $archivedResult)
-                                                    <div class="internal-evidence-history-item">
-                                                        <small>Bruto v{{ $archivedResult->version }} · {{ $archivedResult->generated_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</small>
-                                                        <span>
-                                                            <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $archivedResult->version]) }}" target="_blank" rel="noopener">Lihat Bruto</a>
-                                                            <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $archivedResult->version, 'download' => 1]) }}">Unduh Bruto</a>
-                                                        </span>
-                                                    </div>
-                                                @endforeach
-                                            </details>
-                                        @endif
                                     @endif
                                 </div>
                             @endif
@@ -373,25 +354,6 @@
                     <button class="internal-button" type="submit">{{ $canVerifyTare ? 'Verifikasi Tara sudah benar' : 'Verifikasi Bruto dan Netto sudah benar' }}</button>
                 </form>
             @endif
-            @php($canVerifySupervisorTare = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && $transaction->status === \App\Enums\TransactionStatus::ReverificationRequired && $currentWeighing->tare_weight !== null && $currentWeighing->tare_weighed_at !== null && $currentWeighing->tare_verified_at === null)
-            @php($canVerifySupervisorGross = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && $transaction->status === \App\Enums\TransactionStatus::ReverificationRequired && $currentWeighing->tare_verified_at !== null && $currentWeighing->gross_weight !== null && $currentWeighing->gross_weighed_at !== null && $currentWeighing->gross_verified_at === null)
-            @if ($canVerifySupervisorTare || $canVerifySupervisorGross)
-                <div class="internal-action-toolbar internal-section-gap">
-                    <p class="internal-field-help">Nilai yang diubah diverifikasi Supervisor tanpa mengulang pencatatan timbang.</p>
-                    @if ($canVerifySupervisorTare)
-                        <form method="POST" action="{{ route('weighing.supervisor-verify', [$transaction, $currentWeighing, 'tare']) }}">
-                            @csrf @method('PATCH')
-                            <button class="internal-button" type="submit">Verifikasi Tara terbaru</button>
-                        </form>
-                    @endif
-                    @if ($canVerifySupervisorGross)
-                        <form method="POST" action="{{ route('weighing.supervisor-verify', [$transaction, $currentWeighing, 'gross']) }}">
-                            @csrf @method('PATCH')
-                            <button class="internal-button" type="submit">Verifikasi Bruto dan Netto terbaru</button>
-                        </form>
-                    @endif
-                </div>
-            @endif
             @php($editableWeighingStatuses = [\App\Enums\TransactionStatus::AwaitingTareVerification, \App\Enums\TransactionStatus::AwaitingLoading, \App\Enums\TransactionStatus::AwaitingGrossWeighing, \App\Enums\TransactionStatus::AwaitingGrossVerification, \App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::RevisionRequired, \App\Enums\TransactionStatus::SupervisorRejected, \App\Enums\TransactionStatus::ReverificationRequired, \App\Enums\TransactionStatus::Approved, \App\Enums\TransactionStatus::AwaitingAdministration, \App\Enums\TransactionStatus::Completed])
             @php($canCorrectByWeigher = auth()->user()->role === \App\Enums\Role::Weighing && auth()->user()->hasPermission('weighing.record') && (in_array($transaction->status, $editableWeighingStatuses, true) || (($canVerifyTare || $canVerifyGross) && in_array($transaction->status, $legacyVerificationStatuses, true))))
             @php($canCorrectBySupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && in_array($transaction->status, $editableWeighingStatuses, true))
@@ -412,34 +374,17 @@
                     @endforeach
                 </div>
             @endif
-            @php($canDecideAsSupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && (auth()->user()->hasPermission('verification.approve') || auth()->user()->hasPermission('verification.reject') || auth()->user()->hasPermission('verification.revision')) && in_array($transaction->status, [\App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::ReverificationRequired], true) && $currentWeighing->tare_verified_at !== null && $currentWeighing->gross_verified_at !== null)
+            @php($canDecideAsSupervisor = auth()->user()->role === \App\Enums\Role::Supervisor && auth()->user()->hasPermission('verification.approve') && in_array($transaction->status, [\App\Enums\TransactionStatus::AwaitingApproval, \App\Enums\TransactionStatus::ReverificationRequired], true) && $currentWeighing->tare_weight !== null && $currentWeighing->gross_weight !== null && $currentWeighing->net_weight !== null && ($transaction->status === \App\Enums\TransactionStatus::ReverificationRequired || ($currentWeighing->tare_verified_at !== null && $currentWeighing->gross_verified_at !== null)))
             @if ($canDecideAsSupervisor)
                 <div class="internal-section-gap">
-                    <div class="internal-panel-heading"><div><span class="internal-eyebrow">PERSETUJUAN HASIL TIMBANG</span><h3>Keputusan akhir Supervisor</h3></div></div>
+                    <div class="internal-panel-heading"><div><span class="internal-eyebrow">PERSETUJUAN SUPERVISOR</span><h3>Periksa dan setujui hasil terbaru</h3></div></div>
                     <div class="internal-approval-form">
-                        <small class="internal-field-help">Tara dan Bruto terbaru sudah diverifikasi. Setujui hasil ini atau minta revisi/tolak bila masih belum benar.</small>
+                        <small class="internal-field-help">{{ $transaction->status === \App\Enums\TransactionStatus::ReverificationRequired ? 'Nilai berubah sejak persetujuan terakhir. Periksa Tara, Bruto, dan Netto terbaru, lalu setujui hasil ini.' : 'Tara dan Bruto telah diverifikasi Petugas Timbang. Periksa hasil terbaru sebelum memberikan persetujuan akhir.' }}</small>
                         <div class="internal-action-toolbar">
-                            @if (auth()->user()->hasPermission('verification.approve'))
-                                <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" data-confirm="Setujui hasil penimbangan terbaru?">
-                                    @csrf
-                                    <input type="hidden" name="decision" value="approved">
-                                    <button class="internal-button" type="submit">Setujui hasil timbang</button>
-                                </form>
-                            @endif
-                            @if (auth()->user()->hasPermission('verification.revision'))
-                                <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}">
-                                    @csrf
-                                    <input type="hidden" name="decision" value="revision_required">
-                                    <button class="internal-button internal-button-secondary" type="submit">Minta revisi</button>
-                                </form>
-                            @endif
-                            @if (auth()->user()->hasPermission('verification.reject'))
-                                <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" data-confirm="Tolak transaksi ini?">
-                                    @csrf
-                                    <input type="hidden" name="decision" value="rejected">
-                                    <button class="internal-table-link internal-danger-link" type="submit">Tolak</button>
-                                </form>
-                            @endif
+                            <form method="POST" action="{{ route('supervisor.approvals.decide', $transaction) }}" data-confirm="Setujui hasil penimbangan terbaru?">
+                                @csrf
+                                <button class="internal-button" type="submit">Setujui hasil timbang</button>
+                            </form>
                         </div>
                     </div>
                 </div>
@@ -457,7 +402,7 @@
                 <div class="internal-empty"><strong>Belum ada keputusan Supervisor</strong></div>
             @endforelse
             @foreach ($transaction->correctionRequests->sortByDesc('created_at') as $correction)
-                <article class="internal-history-item"><strong>Permintaan koreksi timbang · {{ ucfirst($correction->status) }}</strong><span>{{ $correction->requester->name }} · {{ $correction->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span><p>{{ $correction->request_reason }}</p>@if ($correction->decider)<p>Keputusan {{ $correction->decider->name }}: {{ $correction->decision_note }}</p>@endif</article>
+                <article class="internal-history-item"><strong>Permintaan koreksi timbang · {{ ['pending' => 'Menunggu persetujuan', 'approved' => 'Disetujui', 'rejected' => 'Ditolak'][$correction->status] ?? 'Status tidak diketahui' }}</strong><span>{{ $correction->requester->name }} · {{ $correction->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span><p>{{ $correction->request_reason }}</p>@if ($correction->decider)<p>Diputuskan oleh {{ $correction->decider->name }} · {{ $correction->decided_at?->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</p>@endif</article>
             @endforeach
         </div>
     </section>

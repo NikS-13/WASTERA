@@ -126,6 +126,7 @@ document.querySelectorAll('[data-sidebar-section-toggle]').forEach((toggle) => {
 });
 
 if (menuToggle instanceof HTMLButtonElement && sidebar instanceof HTMLElement) {
+    const mobileNavigation = window.matchMedia('(max-width: 1020px)');
     const setMenuOpen = (isOpen) => {
         menuToggle.setAttribute('aria-expanded', String(isOpen));
         menuToggle.setAttribute('aria-label', isOpen ? 'Tutup menu' : 'Buka menu');
@@ -138,6 +139,42 @@ if (menuToggle instanceof HTMLButtonElement && sidebar instanceof HTMLElement) {
     });
 
     menuClose?.addEventListener('click', () => setMenuOpen(false));
+
+    sidebar.querySelectorAll('a[href]').forEach((link) => {
+        link.addEventListener('click', () => {
+            if (mobileNavigation.matches) {
+                setMenuOpen(false);
+            }
+        });
+    });
+
+    document.addEventListener('click', (event) => {
+        if (!mobileNavigation.matches
+            || menuToggle.getAttribute('aria-expanded') !== 'true'
+            || !(event.target instanceof Node)
+            || sidebar.contains(event.target)
+            || menuToggle.contains(event.target)) {
+            return;
+        }
+
+        setMenuOpen(false);
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape'
+            || menuToggle.getAttribute('aria-expanded') !== 'true') {
+            return;
+        }
+
+        setMenuOpen(false);
+        menuToggle.focus();
+    });
+
+    window.addEventListener('resize', () => {
+        if (!mobileNavigation.matches) {
+            setMenuOpen(false);
+        }
+    });
 }
 
 const normalizeWeightValue = (value) => {

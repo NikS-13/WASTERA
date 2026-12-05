@@ -217,6 +217,12 @@ Route::middleware(['tab.auth:workspace', 'tab.authenticated', 'account.active', 
     Route::get('/vendor-invoices/{invoice}/payments/{payment}/evidence/preview', [VendorInvoiceController::class, 'previewEvidence'])
         ->middleware('permission:any,invoices.manage,invoices.reports')
         ->name('vendor-invoices.payments.evidence.preview');
+    Route::get('/vendor-invoices/{invoice}/documents/{version}/preview', [VendorInvoiceController::class, 'previewInvoiceDocument'])
+        ->middleware('permission:any,invoices.manage,invoices.reports')
+        ->name('vendor-invoices.documents.preview');
+    Route::get('/vendor-invoices/{invoice}/documents/{version}/download', [VendorInvoiceController::class, 'downloadInvoiceDocument'])
+        ->middleware('permission:any,invoices.manage,invoices.reports')
+        ->name('vendor-invoices.documents.download');
     Route::post('/vendor-invoices/{invoice}/payments/{payment}/xendit-approve', [XenditPayoutController::class, 'approve'])
         ->middleware(['role:supervisor', 'permission:verification.approve'])
         ->name('vendor-invoices.payments.xendit-approve');

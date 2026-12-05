@@ -237,18 +237,51 @@ const menuToggle = document.querySelector('.menu-toggle');
 const primaryNavigation = document.querySelector('.primary-nav');
 
 if (menuToggle instanceof HTMLButtonElement && primaryNavigation instanceof HTMLElement) {
+    const mobileNavigation = window.matchMedia('(max-width: 1200px)');
+    const setNavigationOpen = (isOpen) => {
+        menuToggle.setAttribute('aria-expanded', String(isOpen));
+        menuToggle.setAttribute('aria-label', isOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi');
+        primaryNavigation.classList.toggle('is-open', isOpen);
+    };
+
     menuToggle.addEventListener('click', () => {
         const isExpanded = menuToggle.getAttribute('aria-expanded') === 'true';
-        menuToggle.setAttribute('aria-expanded', String(!isExpanded));
-        menuToggle.setAttribute('aria-label', isExpanded ? 'Buka menu navigasi' : 'Tutup menu navigasi');
-        primaryNavigation.classList.toggle('is-open', !isExpanded);
+        setNavigationOpen(!isExpanded);
     });
 
     primaryNavigation.addEventListener('click', (event) => {
-        if (event.target instanceof HTMLAnchorElement && window.matchMedia('(max-width: 1200px)').matches) {
-            menuToggle.setAttribute('aria-expanded', 'false');
-            menuToggle.setAttribute('aria-label', 'Buka menu navigasi');
-            primaryNavigation.classList.remove('is-open');
+        const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+
+        if (link && mobileNavigation.matches) {
+            setNavigationOpen(false);
+        }
+    });
+
+    document.addEventListener('click', (event) => {
+        if (!mobileNavigation.matches
+            || menuToggle.getAttribute('aria-expanded') !== 'true'
+            || !(event.target instanceof Node)
+            || primaryNavigation.contains(event.target)
+            || menuToggle.contains(event.target)) {
+            return;
+        }
+
+        setNavigationOpen(false);
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape'
+            || menuToggle.getAttribute('aria-expanded') !== 'true') {
+            return;
+        }
+
+        setNavigationOpen(false);
+        menuToggle.focus();
+    });
+
+    window.addEventListener('resize', () => {
+        if (!mobileNavigation.matches) {
+            setNavigationOpen(false);
         }
     });
 }

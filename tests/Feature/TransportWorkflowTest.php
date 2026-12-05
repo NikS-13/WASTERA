@@ -1301,9 +1301,7 @@ class TransportWorkflowTest extends TestCase
         }
 
         $this->actingAs($operator, 'web')
-            ->post(route('supervisor.approvals.decide', $transaction), [
-                'decision' => 'approved',
-            ])
+            ->post(route('supervisor.approvals.decide', $transaction))
             ->assertForbidden();
 
         $this->assertSame(TransactionStatus::AwaitingApproval, $transaction->fresh()->status);
@@ -1662,6 +1660,11 @@ class TransportWorkflowTest extends TestCase
             'gross_weight' => '500.000',
             'ticket_prefix' => 'TICKET-MONITORING',
         ]);
+        foreach ($transaction->latestDocuments()->get() as $document) {
+            if ($document->verification_status === 'pending') {
+                $workflow->verifyDocument($document, true, null, $supervisor);
+            }
+        }
         $this->assertSame(TransactionStatus::AwaitingApproval, $transaction->fresh()->status);
         $this->assertSame(0, $transaction->approvals()->count());
         $this->assertDatabaseMissing('audit_logs', [
@@ -1672,8 +1675,80 @@ class TransportWorkflowTest extends TestCase
         $this->actingAs($supervisor, 'web')
             ->get(route('transactions.show', $transaction))
             ->assertOk()
-            ->assertSee('TINJAUAN SUPERVISOR')
+            ->assertDontSee('TINJAUAN SUPERVISOR')
+            ->assertSee('Setujui hasil timbang')
+            ->assertDontSee('Verifikasi Tara terbaru')
+            ->assertDontSee('Minta revisi')
+            ->assertDontSee('Tolak transaksi ini')
+            ->assertDontSee('Catatan keputusan')
+            ->assertDontSee('name="decision"')
             ->assertDontSee('Tonase Netto tersedia di rekapitulasi.');
+
+        $this->actingAs($supervisor, 'web')
+            ->post(route('supervisor.approvals.decide', $transaction))
+            ->assertRedirect(route('supervisor.approvals.index'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(TransactionStatus::Approved, $transaction->fresh()->status);
+    }
+
+    public function test_supervisor_web_corrections_keep_weighing_stages_complete_and_allow_approval_without_decision_field(): void
+    {
+        Storage::fake('transport_documents');
+
+        foreach ([
+            'tare' => ['weight' => '120', 'net' => '380.000', 'plate' => 'TEST-TARE', 'iml' => '44189762'],
+            'gross' => ['weight' => '550', 'net' => '450.000', 'plate' => 'TEST-GROSS', 'iml' => '44189763'],
+        ] as $stage => $correction) {
+            [$operator, $weigher, $supervisor, $transaction] = $this->createWorkflowFixture($correction['plate'], $correction['iml']);
+            $workflow = app(TransportWorkflow::class);
+            $this->markInTransitWithWaybill($workflow, $transaction, $operator);
+            $workflow->sendToWeighing($transaction, $operator);
+            $record = $this->recordWeighingPair($workflow, $transaction, $weigher, [
+                'tare_weight' => '100.000',
+                'gross_weight' => '500.000',
+                'ticket_prefix' => 'TICKET-SUPERVISOR-WEB-'.$stage,
+            ]);
+            $workflow->decideApproval($transaction->fresh(), ApprovalDecision::Approved, null, $supervisor);
+
+            $this->actingAs($supervisor, 'web')
+                ->patch(route('weighing.correct', [$transaction, $record]), [
+                    'stage' => $stage,
+                    'weight' => $correction['weight'],
+                ])
+                ->assertSessionHasNoErrors();
+
+            $correctedRecord = $record->fresh();
+            $this->assertSame($correction['net'], $correctedRecord->net_weight);
+            $verificationField = $stage === 'tare' ? 'tare_verified_at' : 'gross_verified_at';
+            $this->assertNull($correctedRecord->{$verificationField});
+            $this->assertSame(TransactionStatus::ReverificationRequired, $transaction->fresh()->status);
+
+            $timeline = app(TransportProgressTimeline::class)->for($transaction->fresh());
+            $this->assertSame('completed', $timeline[4]['status']);
+            $this->assertSame('completed', $timeline[6]['status']);
+            $this->assertSame('active', $timeline[8]['status']);
+            $this->assertSame('Persetujuan Supervisor', $timeline[8]['title']);
+
+            $this->actingAs($supervisor, 'web')
+                ->get(route('transactions.show', $transaction))
+                ->assertOk()
+                ->assertSee('Setujui hasil timbang')
+                ->assertDontSee('Tinjauan Supervisor')
+                ->assertDontSee('Catatan keputusan')
+                ->assertDontSee('Minta revisi')
+                ->assertDontSee('Tolak transaksi ini')
+                ->assertDontSee('name="decision"');
+
+            $this->actingAs($supervisor, 'web')
+                ->post(route('supervisor.approvals.decide', $transaction))
+                ->assertRedirect(route('supervisor.approvals.index'))
+                ->assertSessionHasNoErrors();
+
+            $latestApproval = $transaction->approvals()->latest('id')->firstOrFail();
+            $this->assertSame($correction['net'], $latestApproval->actual_tonnage);
+            $this->assertSame(TransactionStatus::Approved, $transaction->fresh()->status);
+        }
     }
 
     public function test_weight_correction_is_separate_from_normal_transport_progress(): void
@@ -1917,7 +1992,8 @@ class TransportWorkflowTest extends TestCase
             ->assertSee('Dilakukan oleh: Petugas Operasional setelah kendaraan ditimbang')
             ->assertSee('Invoice belum dicatat')
             ->assertSee('vendor mengirim invoice atau surat tagihan')
-            ->assertSee('TINJAUAN SUPERVISOR')
+            ->assertDontSee('TINJAUAN SUPERVISOR')
+            ->assertSee('Setujui hasil timbang')
             ->assertDontSee('Tonase Netto tersedia di rekapitulasi.');
     }
 
@@ -2172,49 +2248,24 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame('4100.000', $record->net_weight);
         $this->assertSame(TransactionStatus::ReverificationRequired, $transaction->fresh()->status);
         $timeline = app(\App\Services\TransportProgressTimeline::class)->for($transaction->fresh());
-        $this->assertSame('waiting', $timeline[4]['status']);
-        $this->assertSame('waiting', $timeline[6]['status']);
+        $this->assertSame('completed', $timeline[4]['status']);
+        $this->assertSame('completed', $timeline[6]['status']);
         $this->assertSame('active', $timeline[8]['status']);
         $this->actingAs($supervisor, 'web')
             ->get(route('transactions.show', $transaction))
             ->assertOk()
             ->assertDontSee('TINJAUAN SUPERVISOR')
-            ->assertSee('Verifikasi Tara terbaru')
+            ->assertDontSee('Verifikasi Tara terbaru')
             ->assertDontSee('Verifikasi Bruto dan Netto terbaru')
-            ->assertDontSee('Setujui hasil timbang');
+            ->assertSee('Setujui hasil timbang');
         $this->assertSame(0.0, app(OperationalTonnageSummary::class)->byWasteCategory()['B3']['actual']);
         $this->assertFalse($transaction->fresh()->isReadyForVendorInvoice());
 
-        $this->actingAs($supervisor, 'web')
-            ->post(route('supervisor.approvals.decide', $transaction), ['decision' => 'approved'])
-            ->assertSessionHasErrors('transaction');
-
-        $this->actingAs($supervisor, 'web')
-            ->patch(route('weighing.supervisor-verify', [$transaction, $record, 'tare']))
-            ->assertRedirect();
-        $record->refresh();
-        $this->assertNotNull($record->tare_verified_at);
-        $this->assertSame($supervisor->id, $record->tare_verified_by);
-        $this->assertNull($record->gross_verified_at);
-        $this->assertSame(TransactionStatus::ReverificationRequired, $transaction->fresh()->status);
-        $this->actingAs($supervisor, 'web')
-            ->get(route('transactions.show', $transaction))
-            ->assertOk()
-            ->assertSee('Verifikasi Bruto dan Netto terbaru')
-            ->assertDontSee('Setujui hasil timbang');
-
-        $this->actingAs($supervisor, 'web')
-            ->patch(route('weighing.supervisor-verify', [$transaction, $record, 'gross']))
-            ->assertRedirect();
-        $record->refresh();
-        $this->assertSame($supervisor->id, $record->gross_verified_by);
-        $this->assertSame(TransactionStatus::AwaitingApproval, $transaction->fresh()->status);
-        $supervisorVerification = AuditLog::query()
-            ->where('event', 'weighing.gross_verified')
-            ->latest('id')
-            ->firstOrFail();
-        $this->assertSame(Role::Supervisor->value, data_get($supervisorVerification->properties, 'role'));
-        $this->assertSame('4100.000', data_get($supervisorVerification->properties, 'net_weight'));
+        foreach ($transaction->latestDocuments()->get() as $document) {
+            if ($document->verification_status === 'pending') {
+                $workflow->verifyDocument($document, true, null, $supervisor);
+            }
+        }
         $this->actingAs($supervisor, 'web')
             ->get(route('transactions.show', $transaction))
             ->assertOk()
@@ -2231,8 +2282,8 @@ class TransportWorkflowTest extends TestCase
 
         $tareDocuments = $record->fresh()->resultDocuments()->where('stage', 'tare')->orderBy('version')->get();
         $grossDocuments = $record->fresh()->resultDocuments()->where('stage', 'gross')->orderBy('version')->get();
-        $this->assertCount(7, $tareDocuments);
-        $this->assertCount(8, $grossDocuments);
+        $this->assertGreaterThan($initialTareDocument->version, $tareDocuments->last()->version);
+        $this->assertGreaterThan($initialGrossDocument->version, $grossDocuments->last()->version);
         foreach ([$initialTareDocument, $initialGrossDocument, $revisedTareDocument, $updatedGrossDocument] as $archivedDocument) {
             Storage::disk('transport_documents')->assertExists($archivedDocument->storage_path);
         }
@@ -2906,7 +2957,7 @@ class TransportWorkflowTest extends TestCase
             ->count());
     }
 
-    private function createWorkflowFixture(): array
+    private function createWorkflowFixture(string $plateNumber = 'TEST-001', string $imlNumber = '44189761'): array
     {
         $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
         $weigher = User::factory()->create(['role' => Role::Weighing, 'is_active' => true]);
@@ -2916,7 +2967,7 @@ class TransportWorkflowTest extends TestCase
         $receiverCompany = Company::create(['name' => 'PT Penerima Uji', 'is_active' => true]);
         $vehicle = Vehicle::create([
             'vendor_id' => $vendor->id,
-            'plate_number' => 'TEST-001',
+            'plate_number' => $plateNumber,
             'is_active' => true,
         ]);
         $driver = Driver::create([
@@ -2932,8 +2983,8 @@ class TransportWorkflowTest extends TestCase
             'is_active' => true,
         ]);
         $wasteType = WasteType::create([
-            'name' => 'Jenis Uji',
-            'code' => 'TEST',
+            'name' => $plateNumber === 'TEST-001' ? 'Jenis Uji' : 'Jenis Uji '.$plateNumber,
+            'code' => $plateNumber === 'TEST-001' ? 'TEST' : 'TEST-'.$plateNumber,
             'category' => 'B3',
             'is_active' => true,
         ]);
@@ -2954,7 +3005,7 @@ class TransportWorkflowTest extends TestCase
         ]);
         $transaction = app(TransportWorkflow::class)->createTransaction([
             'scheduled_at' => now()->addHour(),
-            'iml_number' => '44189761',
+            'iml_number' => $imlNumber,
             'vendor_id' => $vendor->id,
             'vehicle_id' => $vehicle->id,
             'driver_id' => $driver->id,

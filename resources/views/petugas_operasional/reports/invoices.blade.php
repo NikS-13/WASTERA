@@ -5,7 +5,7 @@
 
 @section('content')
     <div class="internal-page-heading">
-        <div><span class="internal-eyebrow">ADMINISTRASI PEMBAYARAN</span><h1>Biaya dan invoice vendor</h1><p>Invoice gabungan ditampilkan sekali dengan alokasi per transaksi dan riwayat pembayaran. Nilai ditampilkan dalam Rupiah; WASTERA tidak menjalankan pembayaran otomatis.</p></div>
+        <div><span class="internal-eyebrow">ADMINISTRASI PEMBAYARAN</span><h1>Biaya dan tagihan vendor</h1><p>Tagihan gabungan ditampilkan sekali dengan alokasi per transaksi dan riwayat pembayaran. Nilai ditampilkan dalam Rupiah; WASTERA tidak menjalankan pembayaran otomatis.</p></div>
         @if (auth()->user()->hasPermission('invoices.reports.export'))<a class="internal-button" href="{{ route('reports.invoices.export', request()->query()) }}">Ekspor CSV</a>@endif
     </div>
     <section class="internal-panel">

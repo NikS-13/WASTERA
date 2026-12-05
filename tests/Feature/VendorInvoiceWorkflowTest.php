@@ -30,6 +30,13 @@ class VendorInvoiceWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('transport_documents');
+    }
+
     public function test_invoice_can_only_be_created_after_transport_is_complete(): void
     {
         [$operator, , , $firstTransaction, $secondTransaction] = $this->createFixture();
@@ -51,6 +58,112 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('name="scheduled_at"', false)
             ->assertDontSee('data-internal-modal-frame', false);
+    }
+
+    public function test_vendor_invoice_document_is_required_and_previous_versions_remain_available(): void
+    {
+        [$operator, , , $transaction] = $this->createFixture();
+        $this->actingAs($operator, 'web');
+
+        $invoiceData = [
+            'invoice_number' => 'INV-DOCUMENT-VERSIONS',
+            'invoice_date' => today()->toDateString(),
+            'transaction_ids' => [$transaction->id],
+            'allocations' => [$transaction->id => '100'],
+            'service_costs' => [$transaction->id => '10'],
+        ];
+
+        $this->post(route('transactions.invoices.store', $transaction), $invoiceData)
+            ->assertSessionHasErrors('invoice_document');
+        $this->assertDatabaseMissing('vendor_invoices', ['invoice_number' => 'INV-DOCUMENT-VERSIONS']);
+
+        $this->post(route('transactions.invoices.store', $transaction), [
+            ...$invoiceData,
+            'invoice_document' => $this->invoiceDocumentUpload('invoice-asli-vendor.pdf'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $invoice = VendorInvoice::query()->where('invoice_number', 'INV-DOCUMENT-VERSIONS')->firstOrFail();
+        $firstVersion = $invoice->documentVersions()->firstOrFail();
+        Storage::disk('transport_documents')->assertExists($firstVersion->storage_path);
+        $this->assertSame(
+            hash('sha256', Storage::disk('transport_documents')->get($firstVersion->storage_path)),
+            $firstVersion->sha256,
+        );
+        $this->get(route('vendor-invoices.documents.preview', [$invoice, $firstVersion]))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->get(route('vendor-invoices.documents.download', [$invoice, $firstVersion]))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'attachment; filename=invoice-asli-vendor.pdf');
+
+        $this->put(route('transactions.invoices.update', [$transaction, $invoice]), [
+            'status' => 'received',
+            'invoice_document' => $this->invoiceDocumentUpload('invoice-asli-vendor-revisi.pdf'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $versions = $invoice->documentVersions()->orderBy('version')->get();
+        $this->assertSame([1, 2], $versions->pluck('version')->all());
+        $this->assertSame($firstVersion->storage_path, $versions[0]->storage_path);
+        Storage::disk('transport_documents')->assertExists($versions[0]->storage_path);
+        Storage::disk('transport_documents')->assertExists($versions[1]->storage_path);
+        $this->get(route('transactions.invoices.edit', [$transaction, $invoice]))
+            ->assertOk()
+            ->assertSee('Versi 1')
+            ->assertSee('Versi 2')
+            ->assertSee('invoice-asli-vendor.pdf')
+            ->assertSee('invoice-asli-vendor-revisi.pdf');
+    }
+
+    public function test_automatic_invoice_confirmation_requires_and_archives_vendor_document(): void
+    {
+        [$operator, , , $transaction] = $this->createFixture();
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $transaction->vendor_id,
+            'total_amount' => '100.00',
+            'status' => 'under_review',
+            'source' => 'automatic',
+            'vendor_confirmation_status' => 'pending',
+            'prepared_at' => now(),
+            'recorded_by' => $operator->id,
+        ]);
+        $invoice->transactions()->attach($transaction->id, [
+            'billed_amount' => '100.00',
+            'service_cost' => '10.00',
+        ]);
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.invoices.edit', [$transaction, $invoice]))
+            ->assertOk()
+            ->assertSee('name="invoice_document"', false)
+            ->assertSee('vendor-confirmed-invoice-document');
+        $confirmationData = [
+            'invoice_number' => 'INV-VENDOR-CONFIRMED',
+            'invoice_date' => today()->toDateString(),
+            'confirm' => '1',
+        ];
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.invoices.confirm-vendor', [$transaction, $invoice]), $confirmationData)
+            ->assertSessionHasErrors('invoice_document');
+        $this->assertSame('pending', $invoice->fresh()->vendor_confirmation_status);
+        $this->assertSame(0, $invoice->documentVersions()->count());
+
+        $this->post(route('transactions.invoices.confirm-vendor', [$transaction, $invoice]), [
+            ...$confirmationData,
+            'invoice_document' => $this->invoiceDocumentUpload('invoice-resmi-vendor.pdf'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $invoice->refresh();
+        $documentVersion = $invoice->documentVersions()->firstOrFail();
+        $this->assertSame('confirmed', $invoice->vendor_confirmation_status);
+        $this->assertSame('awaiting_payment', $invoice->status);
+        $this->assertSame('INV-VENDOR-CONFIRMED', $invoice->invoice_number);
+        $this->assertSame(1, $documentVersion->version);
+        Storage::disk('transport_documents')->assertExists($documentVersion->storage_path);
+        $this->assertDatabaseHas('audit_logs', [
+            'subject_type' => $invoice->getMorphClass(),
+            'subject_id' => $invoice->id,
+            'event' => 'vendor_invoice.document_uploaded',
+        ]);
     }
 
     public function test_transport_list_shows_creation_time_payment_status_and_completed_color_state(): void
@@ -76,6 +189,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         $this->post(route('transactions.invoices.store', $transaction), [
             'invoice_number' => 'INV-STATUS-001',
             'invoice_date' => today()->toDateString(),
+            'invoice_document' => $this->invoiceDocumentUpload(),
             'transaction_ids' => [$transaction->id],
             'allocations' => [$transaction->id => '100.00'],
             'service_costs' => [$transaction->id => '10.00'],
@@ -194,6 +308,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         ]), [
             'invoice_number' => 'INV-TAB-CONTEXT-001',
             'invoice_date' => today()->toDateString(),
+            'invoice_document' => $this->invoiceDocumentUpload(),
             'transaction_ids' => [$transaction->id],
             'allocations' => [$transaction->id => '100'],
             'service_costs' => [$transaction->id => '10'],
@@ -560,6 +675,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $firstTransaction), [
                 'invoice_number' => 'INV-GABUNGAN-001',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'due_date' => today()->addDays(10)->toDateString(),
                 'transaction_ids' => [$firstTransaction->id, $secondTransaction->id],
                 'allocations' => [
@@ -659,6 +775,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $firstTransaction), [
                 'invoice_number' => 'INV-KOREKSI-001',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$firstTransaction->id, $secondTransaction->id],
                 'allocations' => [
                     $firstTransaction->id => '100.00',
@@ -723,6 +840,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-FORMAT-RUPIAH',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
                 'allocations' => [$transaction->id => '1.250.000,50'],
                 'service_costs' => [$transaction->id => '10.000'],
@@ -1164,6 +1282,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-XENDIT-001',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
                 'allocations' => [$transaction->id => '100'],
                 'service_costs' => [$transaction->id => '10'],
@@ -1312,6 +1431,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-XENDIT-AUTO-001',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
                 'allocations' => [$transaction->id => '100'],
                 'service_costs' => [$transaction->id => '10'],
@@ -1383,6 +1503,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-XENDIT-REJECTED',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
                 'allocations' => [$transaction->id => '100'],
                 'service_costs' => [$transaction->id => '10'],
@@ -1448,6 +1569,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-XENDIT-VALIDATION',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
                 'allocations' => [$transaction->id => '100'],
                 'service_costs' => [$transaction->id => '10'],
@@ -1520,6 +1642,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-XENDIT-VALIDATION-SHAPE',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
                 'allocations' => [$transaction->id => '100'],
                 'service_costs' => [$transaction->id => '10'],
@@ -1567,6 +1690,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $firstTransaction), [
                 'invoice_number' => 'INV-KOREKSI-BAYAR-001',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$firstTransaction->id, $secondTransaction->id],
                 'allocations' => [
                     $firstTransaction->id => '100.00',
@@ -1635,6 +1759,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->post(route('transactions.invoices.store', $transaction), [
                 'invoice_number' => 'INV-CROSS-VENDOR',
                 'invoice_date' => today()->toDateString(),
+                'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id, $otherTransaction->id],
                 'allocations' => [
                     $transaction->id => '10.00',
@@ -1665,6 +1790,11 @@ class VendorInvoiceWorkflowTest extends TestCase
             'bank_code' => $bankCode,
             'is_active' => true,
         ]);
+    }
+
+    private function invoiceDocumentUpload(string $name = 'invoice-vendor.pdf'): UploadedFile
+    {
+        return UploadedFile::fake()->create($name, 20, 'application/pdf');
     }
 
     private function createFixture(): array

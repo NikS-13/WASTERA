@@ -4,10 +4,10 @@
 @section('breadcrumb', 'SUPERVISOR / PEMERIKSAAN')
 
 @section('content')
-    <div class="internal-page-heading"><div><span class="internal-eyebrow">SUPERVISOR / APPROVER</span><h1>Antrean pemeriksaan</h1><p>Periksa hasil Timbang 1 dan 2 yang telah diverifikasi Petugas Timbang, lalu setujui atau kembalikan untuk koreksi.</p></div></div>
+    <div class="internal-page-heading"><div><span class="internal-eyebrow">SUPERVISOR / APPROVER</span><h1>Antrean persetujuan</h1><p>Periksa Tara, Bruto, dan Netto terbaru, lalu berikan persetujuan akhir pada hasil yang benar.</p></div></div>
     <section class="internal-alert is-info">
         <strong>Persetujuan Supervisor wajib sebelum hasil digunakan sebagai tonase final.</strong>
-        <span>Koreksi setelah persetujuan membatalkan status final dan mengharuskan persetujuan ulang. Penolakan mengembalikan hasil kepada Petugas Timbang.</span>
+        <span>Jika nilai timbang berubah, status final dibatalkan dan hasil terbaru harus diperiksa serta disetujui kembali.</span>
     </section>
     <section class="internal-panel">
         <div class="internal-panel-heading"><div><span class="internal-eyebrow">TRANSAKSI</span><h2>Menunggu persetujuan / persetujuan ulang</h2></div></div>
@@ -27,9 +27,9 @@
         <p class="internal-field-help">Nilai berat menggunakan kilogram (Kg). Data historis dipertahankan tanpa konversi.</p>
     </section>
     <section class="internal-panel internal-section-gap">
-        <div class="internal-panel-heading"><div><span class="internal-eyebrow">KOREKSI TIMBANG</span><h2>Permintaan yang menunggu</h2></div></div>
+        <div class="internal-panel-heading"><div><span class="internal-eyebrow">KOREKSI TIMBANG</span><h2>Permintaan penimbangan ulang</h2></div></div>
         <div class="internal-table-wrap"><table class="internal-table">
-            <thead><tr><th>Nomor transaksi</th><th>Hasil timbang</th><th>Diminta oleh</th><th>Alasan</th><th>Keputusan</th></tr></thead>
+            <thead><tr><th>Nomor transaksi</th><th>Hasil timbang</th><th>Diminta oleh</th><th>Alasan</th><th>Tindakan</th></tr></thead>
             <tbody>
                 @forelse ($corrections as $correction)
                     <tr>
@@ -37,20 +37,14 @@
                         <td data-label="Hasil timbang">v{{ $correction->weighingRecord->version }} · netto {{ \App\Support\WeightFormatter::format($correction->weighingRecord->net_weight) }} Kg</td>
                         <td data-label="Diminta oleh">{{ $correction->requester->name }}</td>
                         <td data-label="Alasan">{{ $correction->request_reason }}</td>
-                        <td data-label="Keputusan">
-                            @if (auth()->user()->hasPermission('verification.approve') || auth()->user()->hasPermission('verification.reject'))
+                        <td data-label="Tindakan">
+                            @if (auth()->user()->hasPermission('verification.approve'))
                                 <form class="internal-correction-decision" method="POST" action="{{ route('supervisor.corrections.decide', $correction) }}">
                                     @csrf @method('PATCH')
-                                    <input name="note" type="text" minlength="5" maxlength="2000" placeholder="Catatan keputusan" required>
-                                    @if (auth()->user()->hasPermission('verification.approve'))
-                                        <button class="internal-table-link" type="submit" name="decision" value="approved" data-confirm="Izinkan penimbangan ulang? Hasil lama tetap tersimpan.">Izinkan</button>
-                                    @endif
-                                    @if (auth()->user()->hasPermission('verification.reject'))
-                                        <button class="internal-table-link internal-danger-link" type="submit" name="decision" value="rejected" data-confirm="Tolak permintaan koreksi?">Tolak</button>
-                                    @endif
+                                    <button class="internal-button" type="submit" data-confirm="Setujui penimbangan ulang? Hasil lama tetap tersimpan.">Setujui penimbangan ulang</button>
                                 </form>
                             @else
-                                <span class="internal-field-help">Keputusan tidak diberikan.</span>
+                                <span class="internal-field-help">Persetujuan tidak tersedia.</span>
                             @endif
                         </td>
                     </tr>

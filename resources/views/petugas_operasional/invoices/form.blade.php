@@ -1,13 +1,13 @@
 @extends('layouts.workspace')
 
-@section('title', $invoice->exists ? 'Kelola Invoice Vendor' : 'Catat Invoice Vendor')
+@section('title', $invoice->exists ? 'Kelola Tagihan Vendor' : 'Catat Tagihan Vendor')
 @section('breadcrumb', 'PENGANGKUTAN / ADMINISTRASI')
 
 @section('content')
     <div class="internal-page-heading">
         <div>
             <span class="internal-eyebrow">ADMINISTRASI VENDOR</span>
-            <h1>{{ $invoice->exists ? 'Kelola invoice dan pembayaran' : 'Catat invoice vendor' }}</h1>
+            <h1>{{ $invoice->exists ? 'Kelola tagihan dan pembayaran' : 'Catat tagihan vendor' }}</h1>
             <p>{{ $transaction->transaction_number }} · {{ $transaction->vendor->name }}</p>
         </div>
         <div class="internal-heading-actions">
@@ -20,7 +20,7 @@
     </div>
 
     <section class="internal-panel internal-form-panel">
-        <form method="POST" action="{{ $invoice->exists ? route('transactions.invoices.update', [$transaction, $invoice]) : route('transactions.invoices.store', $transaction) }}">
+        <form method="POST" enctype="multipart/form-data" action="{{ $invoice->exists ? route('transactions.invoices.update', [$transaction, $invoice]) : route('transactions.invoices.store', $transaction) }}">
             @csrf
             @if ($invoice->exists)
                 @method('PUT')
@@ -63,6 +63,23 @@
                     <label for="administrative-note">Catatan administrasi</label>
                     <textarea id="administrative-note" name="administrative_note" rows="3" maxlength="2000">{{ old('administrative_note', $invoice->administrative_note) }}</textarea>
                     @error('administrative_note')<small class="internal-field-error">{{ $message }}</small>@enderror
+                </div>
+                <div class="internal-field internal-field-full">
+                    <label for="invoice-document">{{ $invoice->exists ? 'Dokumen invoice asli vendor (opsional)' : 'Dokumen invoice asli vendor (wajib)' }}</label>
+                    <input id="invoice-document" name="invoice_document" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" @required(! $invoice->exists)>
+                    <small class="internal-field-help">PDF, JPG, JPEG, PNG, atau WEBP; maksimal 10 MB. Dokumen baru menjadi versi terbaru; versi sebelumnya tetap tersimpan.</small>
+                    @error('invoice_document')<small class="internal-field-error">{{ $message }}</small>@enderror
+                    @if ($invoice->exists && $invoice->documentVersions->isNotEmpty())
+                        <div class="internal-payment-evidence-actions">
+                            @foreach ($invoice->documentVersions->sortByDesc('version') as $documentVersion)
+                                <span>Versi {{ $documentVersion->version }} · {{ $documentVersion->original_name }} · {{ $documentVersion->created_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB</span>
+                                <a class="internal-table-link" href="{{ route('vendor-invoices.documents.preview', [$invoice, $documentVersion]) }}" target="_blank" rel="noopener">Lihat</a>
+                                <a class="internal-table-link" href="{{ route('vendor-invoices.documents.download', [$invoice, $documentVersion]) }}">Unduh</a>
+                            @endforeach
+                        </div>
+                    @elseif ($invoice->exists)
+                        <small class="internal-field-help">Belum ada dokumen invoice vendor yang diunggah.</small>
+                    @endif
                 </div>
             </div>
 
@@ -118,32 +135,6 @@
                     <strong>Sisa tagihan Rp {{ number_format((float) $invoice->outstanding_amount, 2, ',', '.') }}</strong>
                     <span>Total invoice Rp {{ number_format((float) $invoice->total_amount, 2, ',', '.') }} · Sudah dibayar Rp {{ number_format((float) $invoice->paid_amount, 2, ',', '.') }} · Status {{ $invoice->display_status }}. Sisa tagihan berkurang setelah pembayaran berhasil dicatat; pembayaran yang masih diproses belum dihitung sebagai lunas.</span>
                 </div>
-                @if ($invoice->source === 'automatic' && $invoice->vendor_confirmation_status === 'pending')
-                    <section class="internal-notice-panel internal-section-gap">
-                        <span class="internal-eyebrow">KONFIRMASI INVOICE RESMI</span>
-                        <h2>Menunggu dokumen dan nomor invoice dari Vendor</h2>
-                        <p>Nilai yang ditampilkan berasal dari tarif vendor dan berat Netto. Konfirmasi hanya setelah surat tagihan atau invoice resmi Vendor diterima. Sistem tidak mengklaim penerbitan atas nama Vendor.</p>
-                        <form method="POST" action="{{ route('transactions.invoices.confirm-vendor', [$transaction, $invoice]) }}" data-async-internal-action="1">
-                            @csrf
-                            <div class="internal-form-grid">
-                                <div class="internal-field">
-                                    <label for="vendor-confirmed-invoice-number">Nomor invoice resmi Vendor</label>
-                                    <input id="vendor-confirmed-invoice-number" name="invoice_number" type="text" maxlength="100" value="{{ old('invoice_number', $invoice->invoice_number) }}" required>
-                                </div>
-                                <div class="internal-field">
-                                    <label for="vendor-confirmed-invoice-date">Tanggal invoice resmi</label>
-                                    <input id="vendor-confirmed-invoice-date" name="invoice_date" type="date" value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}" required>
-                                </div>
-                                <div class="internal-field internal-field-full">
-                                    <label><input type="checkbox" name="confirm" value="1" required> Saya telah menerima dan memeriksa dokumen invoice resmi dari Vendor.</label>
-                                </div>
-                            </div>
-                            <div class="internal-form-actions">
-                                <button class="internal-button" type="submit">Konfirmasi invoice Vendor</button>
-                            </div>
-                        </form>
-                    </section>
-                @endif
                 <div class="internal-panel-heading internal-section-gap">
                     <div><span class="internal-eyebrow">RINCIAN INVOICE</span><h2>Transaksi terkait</h2></div>
                 </div>
@@ -186,9 +177,46 @@
     </section>
 
     @if ($invoice->exists)
+        @if ($invoice->source === 'automatic' && $invoice->vendor_confirmation_status === 'pending')
+            <section class="internal-panel internal-section-gap">
+                <span class="internal-eyebrow">KONFIRMASI TAGIHAN RESMI</span>
+                <h2>Menunggu dokumen dan nomor invoice dari Vendor</h2>
+                <p>Nilai yang ditampilkan berasal dari tarif vendor dan berat Netto. Konfirmasi hanya setelah surat tagihan atau invoice resmi Vendor diterima. Sistem tidak mengklaim penerbitan atas nama Vendor.</p>
+                <form method="POST" enctype="multipart/form-data" action="{{ route('transactions.invoices.confirm-vendor', [$transaction, $invoice]) }}" data-async-internal-action="1">
+                    @csrf
+                    <div class="internal-form-grid">
+                        <div class="internal-field">
+                            <label for="vendor-confirmed-invoice-number">Nomor invoice resmi Vendor</label>
+                            <input id="vendor-confirmed-invoice-number" name="invoice_number" type="text" maxlength="100" value="{{ old('invoice_number', $invoice->invoice_number) }}" required>
+                            @error('invoice_number')<small class="internal-field-error">{{ $message }}</small>@enderror
+                        </div>
+                        <div class="internal-field">
+                            <label for="vendor-confirmed-invoice-date">Tanggal invoice resmi</label>
+                            <input id="vendor-confirmed-invoice-date" name="invoice_date" type="date" value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}" required>
+                            @error('invoice_date')<small class="internal-field-error">{{ $message }}</small>@enderror
+                        </div>
+                        <div class="internal-field internal-field-full">
+                            <label for="vendor-confirmed-invoice-document">Dokumen invoice resmi dari Vendor (wajib)</label>
+                            <input id="vendor-confirmed-invoice-document" name="invoice_document" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required>
+                            <small class="internal-field-help">PDF, JPG, JPEG, PNG, atau WEBP; maksimal 10 MB. Versi sebelumnya tetap tersimpan.</small>
+                            @error('invoice_document')<small class="internal-field-error">{{ $message }}</small>@enderror
+                        </div>
+                        <div class="internal-field internal-field-full">
+                            <label><input type="checkbox" name="confirm" value="1" required> Saya telah menerima dan memeriksa dokumen invoice resmi dari Vendor.</label>
+                            @error('confirm')<small class="internal-field-error">{{ $message }}</small>@enderror
+                        </div>
+                    </div>
+                    <div class="internal-form-actions">
+                        <button class="internal-button" type="submit">Konfirmasi tagihan Vendor</button>
+                    </div>
+                </form>
+            </section>
+        @endif
         @php($auditEventLabels = [
             'vendor_invoice.recorded' => 'Invoice dicatat',
             'vendor_invoice.updated' => 'Informasi invoice dikoreksi',
+            'vendor_invoice.document_uploaded' => 'Dokumen invoice diunggah',
+            'vendor_invoice.vendor_confirmed' => 'Tagihan vendor dikonfirmasi',
             'vendor_invoice.payment_recorded' => 'Pembayaran dicatat',
             'vendor_invoice.payment_status_updated' => 'Pembayaran dikoreksi',
             'vendor_invoice.xendit_payout_started' => 'Instruksi transfer dikirim',
