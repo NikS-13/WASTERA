@@ -112,6 +112,14 @@ class MasterDataProposalController extends Controller
                 : [],
         )->validate();
 
+        if ($categoryData['category'] === 'vendor-rates') {
+            $proposalService->validateVendorRateProposal(
+                $categoryData['type'],
+                $targetId,
+                $validated['proposed_data'],
+            );
+        }
+
         if ($categoryData['category'] === 'locations' && $categoryData['type'] === 'add') {
             Validator::make($validated, [
                 'proposed_data.company_id' => ['required', 'integer', Rule::exists('companies', 'id')->where('is_active', true)],

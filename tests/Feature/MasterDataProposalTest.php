@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Models\MasterDataProposal;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Models\VendorRate;
 use App\Models\WasteType;
 use App\Notifications\MasterDataProposalSubmitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -94,6 +95,60 @@ class MasterDataProposalTest extends TestCase
             'category' => 'waste-types',
             'status' => 'pending',
         ]);
+    }
+
+    public function test_vendor_rate_proposals_reject_overlapping_periods_and_inactive_materials(): void
+    {
+        User::factory()->create(['role' => Role::Admin, 'is_active' => true]);
+        $operator = User::factory()->create(['role' => Role::Operational, 'is_active' => true]);
+        $vendor = Vendor::query()->create(['name' => 'Vendor Proposal Tarif', 'is_active' => true]);
+        $activeMaterial = WasteType::query()->create([
+            'name' => 'Material Proposal Aktif',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $inactiveMaterial = WasteType::query()->create([
+            'name' => 'Material Proposal Nonaktif',
+            'category' => 'Non-B3',
+            'is_active' => false,
+        ]);
+        VendorRate::query()->create([
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $activeMaterial->getKey(),
+            'rate' => 150000,
+            'effective_from' => '2026-01-01',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($operator, 'web')
+            ->from(route('operasional.master-data-proposals.create'))
+            ->post(route('operasional.master-data-proposals.store'), [
+                'category' => 'vendor-rates',
+                'type' => 'add',
+                'proposed_data' => [
+                    'vendor_id' => $vendor->getKey(),
+                    'waste_type_id' => $activeMaterial->getKey(),
+                    'rate' => '175000',
+                    'effective_from' => '2026-02-01',
+                ],
+                'reason' => 'Tarif baru ini menggantikan periode tarif yang masih berlaku.',
+            ])
+            ->assertSessionHasErrors('proposed_data.effective_from');
+
+        $this->post(route('operasional.master-data-proposals.store'), [
+            'category' => 'vendor-rates',
+            'type' => 'add',
+            'proposed_data' => [
+                'vendor_id' => $vendor->getKey(),
+                'waste_type_id' => $inactiveMaterial->getKey(),
+                'rate' => '175000',
+                'effective_from' => '2027-01-01',
+            ],
+            'reason' => 'Material sudah dinonaktifkan dalam master data.',
+        ])->assertSessionHasErrors('proposed_data.waste_type_id');
+
+        $this->assertDatabaseMissing('master_data_proposals', ['category' => 'vendor-rates']);
+        $this->assertDatabaseCount('vendor_rates', 1);
     }
 
     public function test_operational_user_can_submit_and_only_view_own_reference_data_proposals(): void

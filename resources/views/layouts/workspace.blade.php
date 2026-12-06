@@ -96,7 +96,7 @@
                     <div class="internal-alert is-success" role="status">{{ session('status') }}</div>
                 @endif
                 @if ($errors->any())
-                    <div class="internal-alert is-error" role="alert">{{ $errors->first() }}</div>
+                    <div class="internal-alert is-error" role="alert" data-persistent-notification>{{ $errors->first() }}</div>
                 @endif
                 @yield('content')
             </main>

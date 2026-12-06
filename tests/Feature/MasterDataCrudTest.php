@@ -98,6 +98,225 @@ class MasterDataCrudTest extends TestCase
             ->assertJsonValidationErrors('rate');
     }
 
+    public function test_vendor_rate_periods_cannot_overlap_for_the_same_vendor_and_material(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Periode', 'is_active' => true]);
+        $otherVendor = Vendor::query()->create(['name' => 'Vendor Periode Lain', 'is_active' => true]);
+        $material = WasteType::query()->create([
+            'name' => 'Material Periode',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $otherMaterial = WasteType::query()->create([
+            'name' => 'Material Periode Lain',
+            'category' => 'Non-B3',
+            'is_active' => true,
+        ]);
+        $url = route('admin.master-data.store', 'vendor-rates');
+        $base = [
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $material->getKey(),
+            'rate' => '150000',
+        ];
+
+        $this->postJson($url, [
+            ...$base,
+            'effective_from' => '2026-01-01',
+            'effective_to' => '2026-03-31',
+        ])->assertCreated();
+
+        $this->postJson($url, [
+            ...$base,
+            'effective_from' => '2026-03-31',
+            'effective_to' => '2026-04-30',
+        ])->assertUnprocessable()
+            ->assertJsonPath('errors.effective_from.0', 'Tarif untuk vendor dan material ini sudah tersedia pada periode tersebut.');
+
+        $this->postJson($url, [
+            ...$base,
+            'effective_from' => '2026-04-01',
+        ])->assertCreated();
+
+        $this->postJson($url, [
+            ...$base,
+            'effective_from' => '2026-05-01',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('effective_from');
+
+        $this->postJson($url, [
+            ...$base,
+            'vendor_id' => $otherVendor->getKey(),
+            'effective_from' => '2026-02-01',
+        ])->assertCreated();
+
+        $this->postJson($url, [
+            ...$base,
+            'waste_type_id' => $otherMaterial->getKey(),
+            'effective_from' => '2026-02-01',
+        ])->assertCreated();
+
+        DB::table('vendor_rates')->insert([
+            'vendor_id' => $otherVendor->getKey(),
+            'waste_type_id' => $otherMaterial->getKey(),
+            'rate' => '125000.00',
+            'effective_from' => '2026-01-01',
+            'effective_to' => '2026-01-31',
+            'is_active' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->postJson($url, [
+            ...$base,
+            'vendor_id' => $otherVendor->getKey(),
+            'waste_type_id' => $otherMaterial->getKey(),
+            'effective_from' => '2026-01-31',
+        ])->assertCreated();
+    }
+
+    public function test_editing_vendor_rate_cannot_create_an_overlapping_period(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Edit Periode', 'is_active' => true]);
+        $material = WasteType::query()->create([
+            'name' => 'Material Edit Periode',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $firstRate = DB::table('vendor_rates')->insertGetId([
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $material->getKey(),
+            'rate' => '100000.00',
+            'effective_from' => '2026-01-01',
+            'effective_to' => '2026-01-31',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('vendor_rates')->insert([
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $material->getKey(),
+            'rate' => '120000.00',
+            'effective_from' => '2026-02-01',
+            'effective_to' => '2026-03-31',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->putJson(route('admin.master-data.update', ['vendor-rates', $firstRate]), [
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $material->getKey(),
+            'rate' => '110000',
+            'effective_from' => '2026-03-01',
+            'effective_to' => '2026-04-01',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('effective_from');
+    }
+
+    public function test_inactive_vendor_rate_cannot_be_reactivated_over_an_active_period(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Aktifkan Tarif', 'is_active' => true]);
+        $material = WasteType::query()->create([
+            'name' => 'Material Aktifkan Tarif',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $inactiveRateId = DB::table('vendor_rates')->insertGetId([
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $material->getKey(),
+            'rate' => '100000.00',
+            'effective_from' => '2026-01-01',
+            'effective_to' => '2026-03-31',
+            'is_active' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('vendor_rates')->insert([
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $material->getKey(),
+            'rate' => '120000.00',
+            'effective_from' => '2026-02-01',
+            'effective_to' => '2026-04-30',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->patch(route('admin.master-data.status', ['vendor-rates', $inactiveRateId]))
+            ->assertSessionHasErrors('effective_from');
+
+        $this->assertDatabaseHas('vendor_rates', [
+            'id' => $inactiveRateId,
+            'is_active' => false,
+        ]);
+    }
+
+    public function test_vendor_rate_forms_only_offer_active_materials_and_preserve_inactive_history(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Material Aktif', 'is_active' => true]);
+        $activeMaterial = WasteType::query()->create([
+            'name' => 'Material Aktif',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $inactiveMaterial = WasteType::query()->create([
+            'name' => 'Material Nonaktif Riwayat',
+            'category' => 'Non-B3',
+            'is_active' => false,
+        ]);
+        $rateId = DB::table('vendor_rates')->insertGetId([
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $inactiveMaterial->getKey(),
+            'rate' => '150000.00',
+            'effective_from' => '2026-01-01',
+            'effective_to' => null,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->get(route('admin.master-data.create', 'vendor-rates'))
+            ->assertOk()
+            ->assertSee('Material Aktif')
+            ->assertDontSee('Material Nonaktif Riwayat');
+
+        $this->get(route('admin.master-data.edit', ['vendor-rates', $rateId]))
+            ->assertOk()
+            ->assertSee('Material Nonaktif Riwayat · Non-B3 · Nonaktif')
+            ->assertSee('selected', false);
+
+        $this->postJson(route('admin.master-data.store', 'vendor-rates'), [
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $inactiveMaterial->getKey(),
+            'rate' => '175000',
+            'effective_from' => '2027-01-01',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('waste_type_id');
+
+        $this->putJson(route('admin.master-data.update', ['vendor-rates', $rateId]), [
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $inactiveMaterial->getKey(),
+            'rate' => '150000',
+            'effective_from' => '2026-01-01',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('vendor_rates', [
+            'id' => $rateId,
+            'waste_type_id' => $inactiveMaterial->getKey(),
+        ]);
+        $this->assertDatabaseHas('waste_types', [
+            'id' => $inactiveMaterial->getKey(),
+            'is_active' => false,
+        ]);
+        $this->assertDatabaseHas('waste_types', [
+            'id' => $activeMaterial->getKey(),
+            'is_active' => true,
+        ]);
+    }
+
     public function test_vehicle_can_be_created_and_edited_with_only_required_master_data_fields(): void
     {
         $this->actingAs($this->administrator(), 'admin');

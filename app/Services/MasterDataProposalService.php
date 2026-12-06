@@ -10,7 +10,9 @@ use App\Models\Vendor;
 use App\Models\VendorRate;
 use App\Models\WasteType;
 use App\Notifications\MasterDataProposalSubmitted;
+use App\Support\VendorRatePeriodGuard;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\Rule;
@@ -177,6 +179,20 @@ class MasterDataProposalService
             );
             validator($lockedProposal->proposed_data, $rules)->validate();
 
+            $vendorRateRecord = null;
+            if ($lockedProposal->category === 'vendor-rates') {
+                $this->validateVendorRateProposal(
+                    $lockedProposal->type,
+                    $lockedProposal->target_id,
+                    $lockedProposal->proposed_data,
+                );
+                $vendorRateRecord = $this->lockVendorRateProposal(
+                    $lockedProposal->type,
+                    $lockedProposal->target_id,
+                    $lockedProposal->proposed_data,
+                );
+            }
+
             $before = null;
             if ($lockedProposal->type === 'add') {
                 $record = new $model;
@@ -185,10 +201,11 @@ class MasterDataProposalService
                     + ['is_active' => true]);
                 $record->save();
             } else {
-                $record = $model::query()
-                    ->whereKey($lockedProposal->target_id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
+                $record = $vendorRateRecord
+                    ?? $model::query()
+                        ->whereKey($lockedProposal->target_id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
                 $before = $record->only(array_keys($lockedProposal->proposed_data));
                 $record->fill($lockedProposal->proposed_data)->save();
             }
@@ -229,6 +246,23 @@ class MasterDataProposalService
             ];
         }
 
+        if ($category === 'vendor-rates') {
+            $existingWasteTypeId = $type === 'update' && $targetId !== null
+                ? (int) VendorRate::query()->whereKey($targetId)->value('waste_type_id')
+                : null;
+            $rules['waste_type_id'] = [
+                $type === 'add' ? 'required' : 'sometimes',
+                'integer',
+                Rule::exists('waste_types', 'id')->where(static function (QueryBuilder $query) use ($existingWasteTypeId): void {
+                    $query->where('is_active', true);
+
+                    if ($existingWasteTypeId !== null) {
+                        $query->orWhere('id', $existingWasteTypeId);
+                    }
+                }),
+            ];
+        }
+
         $uniqueFields = match ($category) {
             'vehicles' => ['plate_number'],
             'waste-types' => ['name', 'code'],
@@ -255,5 +289,119 @@ class MasterDataProposalService
         }
 
         return $rules;
+    }
+
+    /**
+     * @param  array<string, mixed>  $proposedData
+     */
+    public function validateVendorRateProposal(string $type, ?int $targetId, array $proposedData): void
+    {
+        $existing = $type === 'update' && $targetId !== null
+            ? VendorRate::query()->findOrFail($targetId)
+            : null;
+        $candidate = $this->vendorRateCandidate($existing, $proposedData);
+        $wasteTypeQuery = WasteType::query()->whereKey($candidate['waste_type_id']);
+
+        if ($existing === null || (int) $candidate['waste_type_id'] !== (int) $existing->waste_type_id) {
+            $wasteTypeQuery->where('is_active', true);
+        }
+
+        if (! $wasteTypeQuery->exists()) {
+            throw ValidationException::withMessages([
+                'proposed_data.waste_type_id' => 'Pilih material yang masih aktif untuk tarif baru.',
+            ]);
+        }
+
+        if (
+            ($existing === null || $existing->is_active)
+            && VendorRatePeriodGuard::hasOverlap(
+                (int) $candidate['vendor_id'],
+                (int) $candidate['waste_type_id'],
+                (string) $candidate['effective_from'],
+                filled($candidate['effective_to']) ? (string) $candidate['effective_to'] : null,
+                $existing === null ? null : (int) $existing->getKey(),
+            )
+        ) {
+            throw ValidationException::withMessages([
+                'proposed_data.effective_from' => VendorRatePeriodGuard::OVERLAP_MESSAGE,
+            ]);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $proposedData
+     */
+    private function lockVendorRateProposal(string $type, ?int $targetId, array $proposedData): ?VendorRate
+    {
+        $existing = $type === 'update' && $targetId !== null
+            ? VendorRate::query()->findOrFail($targetId)
+            : null;
+        $candidate = $this->vendorRateCandidate($existing, $proposedData);
+        $vendorIds = [(int) $candidate['vendor_id']];
+
+        if ($existing !== null) {
+            $vendorIds[] = (int) $existing->vendor_id;
+        }
+
+        VendorRatePeriodGuard::lockVendors($vendorIds);
+        VendorRatePeriodGuard::lockWasteType(
+            (int) $candidate['waste_type_id'],
+            $existing === null ? null : (int) $existing->waste_type_id,
+        );
+
+        if ($existing === null) {
+            VendorRatePeriodGuard::assertNoOverlap(
+                (int) $candidate['vendor_id'],
+                (int) $candidate['waste_type_id'],
+                (string) $candidate['effective_from'],
+                filled($candidate['effective_to']) ? (string) $candidate['effective_to'] : null,
+            );
+
+            return null;
+        }
+
+        $locked = VendorRate::query()
+            ->whereKey($existing->getKey())
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        if (
+            (int) $locked->vendor_id !== (int) $existing->vendor_id
+            || (int) $locked->waste_type_id !== (int) $existing->waste_type_id
+            || (string) $locked->getRawOriginal('effective_from') !== (string) $existing->getRawOriginal('effective_from')
+            || (string) $locked->getRawOriginal('effective_to') !== (string) $existing->getRawOriginal('effective_to')
+            || $locked->is_active !== $existing->is_active
+        ) {
+            throw ValidationException::withMessages([
+                'target_id' => 'Tarif berubah saat pengajuan diproses. Muat ulang data sebelum mencoba kembali.',
+            ]);
+        }
+
+        VendorRatePeriodGuard::assertNoOverlap(
+            (int) $candidate['vendor_id'],
+            (int) $candidate['waste_type_id'],
+            (string) $candidate['effective_from'],
+            filled($candidate['effective_to']) ? (string) $candidate['effective_to'] : null,
+            (int) $locked->getKey(),
+            $locked->is_active,
+        );
+
+        return $locked;
+    }
+
+    /**
+     * @param  array<string, mixed>  $proposedData
+     * @return array{vendor_id:mixed, waste_type_id:mixed, effective_from:mixed, effective_to:mixed}
+     */
+    private function vendorRateCandidate(?VendorRate $existing, array $proposedData): array
+    {
+        $attributes = $existing?->getAttributes() ?? [];
+
+        return [
+            'vendor_id' => array_key_exists('vendor_id', $proposedData) ? $proposedData['vendor_id'] : ($attributes['vendor_id'] ?? null),
+            'waste_type_id' => array_key_exists('waste_type_id', $proposedData) ? $proposedData['waste_type_id'] : ($attributes['waste_type_id'] ?? null),
+            'effective_from' => array_key_exists('effective_from', $proposedData) ? $proposedData['effective_from'] : ($attributes['effective_from'] ?? null),
+            'effective_to' => array_key_exists('effective_to', $proposedData) ? $proposedData['effective_to'] : ($attributes['effective_to'] ?? null),
+        ];
     }
 }

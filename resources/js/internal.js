@@ -1,3 +1,5 @@
+import { initializeInternalNotifications } from './internal-notifications.js';
+
 const workspaceTabAuthContext = document.querySelector('meta[name="tab-auth-context"]')?.content;
 
 if (workspaceTabAuthContext) {
@@ -1499,26 +1501,7 @@ const confirmDialog = document.querySelector('[data-internal-confirm-modal]');
 let pendingConfirmForm = null;
 let pendingConfirmSubmitter = null;
 
-const showInternalSuccessToast = (message) => {
-    document.querySelectorAll('[data-internal-success-toast]').forEach((toast) => toast.remove());
-
-    const toast = document.createElement('div');
-    toast.className = 'internal-success-toast';
-    toast.setAttribute('data-internal-success-toast', '');
-    toast.setAttribute('role', 'status');
-    toast.setAttribute('aria-live', 'polite');
-    toast.textContent = message;
-
-    const closeToast = document.createElement('button');
-    closeToast.type = 'button';
-    closeToast.setAttribute('aria-label', 'Tutup notifikasi');
-    closeToast.textContent = '×';
-    closeToast.addEventListener('click', () => toast.remove());
-    toast.append(closeToast);
-    document.body.append(toast);
-
-    window.setTimeout(() => toast.remove(), 5000);
-};
+const { showInternalSuccessToast } = initializeInternalNotifications();
 
 const refreshInternalContent = async (status) => {
     const currentContent = document.querySelector('.internal-content');
@@ -1637,6 +1620,7 @@ const showAsyncValidationErrors = (form, errors) => {
         summary.className = 'internal-alert is-error';
         summary.setAttribute('role', 'alert');
         summary.dataset.asyncValidationSummary = 'true';
+        summary.dataset.persistentNotification = 'true';
         summary.textContent = form.matches('[data-master-data-form]')
             ? [...new Set(validationMessages)].join(' ')
             : unassignedMessages.join(' ');

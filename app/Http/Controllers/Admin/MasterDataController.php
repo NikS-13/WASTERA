@@ -14,6 +14,8 @@ use App\Models\Warehouse;
 use App\Models\WasteType;
 use App\Services\AuditTrail;
 use App\Support\AdminPermissionModules;
+use App\Support\VendorRatePeriodGuard;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\QueryException;
@@ -84,7 +86,7 @@ class MasterDataController extends Controller
         $this->normalizeVendorRateInput($request, $resource);
         $data = $this->validatedData(
             $request,
-            $this->rules($definition),
+            $this->rules($definition, null, $resource),
             $resource === 'vendors',
             $this->validationMessages($resource),
         );
@@ -96,6 +98,17 @@ class MasterDataController extends Controller
         $model = $definition['model'];
         try {
             DB::transaction(function () use ($model, $data, $resource, $auditTrail, $auditValues): void {
+                if ($resource === 'vendor-rates') {
+                    VendorRatePeriodGuard::lockVendors([(int) $data['vendor_id']]);
+                    VendorRatePeriodGuard::lockWasteType((int) $data['waste_type_id']);
+                    VendorRatePeriodGuard::assertNoOverlap(
+                        (int) $data['vendor_id'],
+                        (int) $data['waste_type_id'],
+                        (string) $data['effective_from'],
+                        filled($data['effective_to'] ?? null) ? (string) $data['effective_to'] : null,
+                    );
+                }
+
                 $record = new $model;
                 $record->fill($data + ['is_active' => true]);
                 $record->save();
@@ -119,15 +132,17 @@ class MasterDataController extends Controller
 
     public function edit(string $resource, int $record): View
     {
-        $definition = $this->definition($resource, true);
+        $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
         $model = $definition['model'];
+        $item = $model::findOrFail($record);
+        $definition = $this->definition($resource, true, $item);
 
         return view('workspace.master-data.form', [
             'resource' => $resource,
             'definition' => $definition,
             'routePrefix' => $this->routePrefix(),
-            'record' => $model::findOrFail($record),
+            'record' => $item,
         ]);
     }
 
@@ -151,10 +166,41 @@ class MasterDataController extends Controller
         }
 
         $auditValues = $this->auditValues($resource, $data);
+        $initialVendorId = $resource === 'vendor-rates' ? (int) $item->vendor_id : null;
+        $initialWasteTypeId = $resource === 'vendor-rates' ? (int) $item->waste_type_id : null;
+        $vendorIds = $resource === 'vendor-rates'
+            ? [(int) $item->vendor_id, (int) $data['vendor_id']]
+            : [];
 
         try {
-            DB::transaction(function () use ($model, $record, $data, $resource, $auditTrail, $auditValues): void {
+            DB::transaction(function () use ($model, $record, $data, $resource, $auditTrail, $auditValues, $initialVendorId, $initialWasteTypeId, $vendorIds): void {
+                if ($resource === 'vendor-rates') {
+                    VendorRatePeriodGuard::lockVendors($vendorIds);
+                    VendorRatePeriodGuard::lockWasteType((int) $data['waste_type_id'], $initialWasteTypeId);
+                }
+
                 $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
+
+                if ($resource === 'vendor-rates') {
+                    if (
+                        (int) $item->vendor_id !== $initialVendorId
+                        || (int) $item->waste_type_id !== $initialWasteTypeId
+                    ) {
+                        throw ValidationException::withMessages([
+                            'vendor_id' => 'Tarif berubah saat formulir dibuka. Muat ulang sebelum menyimpan.',
+                        ]);
+                    }
+
+                    VendorRatePeriodGuard::assertNoOverlap(
+                        (int) $data['vendor_id'],
+                        (int) $data['waste_type_id'],
+                        (string) $data['effective_from'],
+                        filled($data['effective_to'] ?? null) ? (string) $data['effective_to'] : null,
+                        (int) $item->getKey(),
+                        $item->is_active,
+                    );
+                }
+
                 $before = Arr::except(Arr::only($item->getAttributes(), array_keys($data)), ['xendit_account_number']);
 
                 if (
@@ -192,8 +238,42 @@ class MasterDataController extends Controller
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
         $model = $definition['model'];
-        DB::transaction(function () use ($model, $record, $resource, $auditTrail): void {
+        $initialVendorRate = $resource === 'vendor-rates' ? VendorRate::query()->findOrFail($record) : null;
+        DB::transaction(function () use ($model, $record, $resource, $auditTrail, $initialVendorRate): void {
+            if ($initialVendorRate instanceof VendorRate) {
+                VendorRatePeriodGuard::lockVendors([(int) $initialVendorRate->vendor_id]);
+                VendorRatePeriodGuard::lockWasteType(
+                    (int) $initialVendorRate->waste_type_id,
+                    $initialVendorRate->is_active ? (int) $initialVendorRate->waste_type_id : null,
+                );
+            }
+
             $item = $model::whereKey($record)->lockForUpdate()->firstOrFail();
+
+            if ($initialVendorRate instanceof VendorRate) {
+                if (
+                    (int) $item->vendor_id !== (int) $initialVendorRate->vendor_id
+                    || (int) $item->waste_type_id !== (int) $initialVendorRate->waste_type_id
+                    || $item->is_active !== $initialVendorRate->is_active
+                    || (string) $item->getRawOriginal('effective_from') !== (string) $initialVendorRate->getRawOriginal('effective_from')
+                    || (string) $item->getRawOriginal('effective_to') !== (string) $initialVendorRate->getRawOriginal('effective_to')
+                ) {
+                    throw ValidationException::withMessages([
+                        'vendor_id' => 'Tarif berubah saat tindakan diproses. Muat ulang sebelum mencoba kembali.',
+                    ]);
+                }
+
+                if (! $item->is_active) {
+                    VendorRatePeriodGuard::assertNoOverlap(
+                        (int) $item->vendor_id,
+                        (int) $item->waste_type_id,
+                        $item->effective_from->toDateString(),
+                        $item->effective_to?->toDateString(),
+                        (int) $item->getKey(),
+                    );
+                }
+            }
+
             $item->update(['is_active' => ! $item->is_active]);
             $auditTrail->record('master_data.status_changed', $item, [
                 'resource' => $resource,
@@ -277,7 +357,7 @@ class MasterDataController extends Controller
      *     fields:array<string, array{label:string, type:string, rules:list<mixed>, options?:array<int|string, string>, option_company_ids?:array<int, int>, unique?:bool, unique_with?:list<string>, help?:string, required_with?:string}>
      * }
      */
-    private function definition(string $resource, bool $includeFormOptions = false): array
+    private function definition(string $resource, bool $includeFormOptions = false, ?Model $record = null): array
     {
         $definitions = [
             'vendors' => [
@@ -492,13 +572,19 @@ class MasterDataController extends Controller
             };
 
             if ($resource === 'vendor-rates') {
-                $options['waste_type_id'] = DB::table('waste_types')
+                $options['waste_type_id'] = WasteType::query()
+                    ->where('is_active', true)
                     ->orderBy('name')
                     ->get(['id', 'name', 'category'])
-                    ->mapWithKeys(static fn (object $wasteType): array => [
+                    ->mapWithKeys(static fn (WasteType $wasteType): array => [
                         $wasteType->id => $wasteType->name.' · '.$wasteType->category,
                     ])
                     ->all();
+
+                if ($record instanceof VendorRate && $record->wasteType !== null && ! $record->wasteType->is_active) {
+                    $wasteType = $record->wasteType;
+                    $options['waste_type_id'][$wasteType->getKey()] = $wasteType->name.' · '.$wasteType->category.' · Nonaktif';
+                }
             }
 
             foreach ($options as $field => $fieldOptions) {
@@ -560,6 +646,47 @@ class MasterDataController extends Controller
                 }
 
                 $rules[$field][] = $unique;
+            }
+        }
+
+        if ($resource === 'vendor-rates') {
+            $rules['waste_type_id'] = [
+                'required',
+                Rule::exists('waste_types', 'id')->where(static function (QueryBuilder $query) use ($record): void {
+                    $query->where('is_active', true);
+
+                    if ($record instanceof VendorRate) {
+                        $query->orWhere('id', $record->waste_type_id);
+                    }
+                }),
+            ];
+
+            if (! ($record instanceof VendorRate) || $record->is_active) {
+                $rules['effective_from'][] = function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+                    $vendorId = filter_var(request()->input('vendor_id'), FILTER_VALIDATE_INT);
+                    $wasteTypeId = filter_var(request()->input('waste_type_id'), FILTER_VALIDATE_INT);
+                    $effectiveTo = request()->input('effective_to');
+
+                    if (
+                        $vendorId === false
+                        || $wasteTypeId === false
+                        || ! is_string($value)
+                        || strtotime($value) === false
+                        || (filled($effectiveTo) && (! is_string($effectiveTo) || strtotime($effectiveTo) === false))
+                    ) {
+                        return;
+                    }
+
+                    if (VendorRatePeriodGuard::hasOverlap(
+                        (int) $vendorId,
+                        (int) $wasteTypeId,
+                        date('Y-m-d', strtotime($value)),
+                        filled($effectiveTo) ? date('Y-m-d', strtotime((string) $effectiveTo)) : null,
+                        $record instanceof VendorRate ? (int) $record->getKey() : null,
+                    )) {
+                        $fail(VendorRatePeriodGuard::OVERLAP_MESSAGE);
+                    }
+                };
             }
         }
 

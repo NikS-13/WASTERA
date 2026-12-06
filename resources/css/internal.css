@@ -97,10 +97,11 @@
 .internal-notice-panel { background: linear-gradient(145deg, #eff6ed, #e4f0e5); }
 .internal-notice-panel h2 { margin-top: 12px; }
 .internal-data-note { display: inline-block; margin-top: 8px; padding: 7px 9px; color: #466e4c; background: rgba(255,255,255,.7); border-radius: 5px; font-size: 9px; }
-.internal-alert { margin-bottom: 18px; padding: 12px 15px; border: 1px solid; border-radius: 7px; font-size: 11px; line-height: 1.6; }
+.internal-alert { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; padding: 12px 15px; border: 1px solid; border-radius: 7px; font-size: 11px; line-height: 1.6; }
 .internal-alert.is-success { color: #285d38; background: #eaf5e9; border-color: #cfe5cc; }
 .internal-alert.is-error { color: #88423a; background: #fff0ed; border-color: #f0d2cb; }
 .internal-alert.is-warning { color: #725b2d; background: #fbf5e6; border-color: #ecdfbd; }
+.internal-alert [data-close-notification] { flex: 0 0 auto; margin: -4px -3px 0 auto; padding: 0 3px; color: inherit; background: transparent; border: 0; cursor: pointer; font: inherit; font-size: 18px; line-height: 1; }
 .internal-success-toast {
     position: fixed;
     z-index: 10000;
