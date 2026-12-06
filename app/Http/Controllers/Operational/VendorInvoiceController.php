@@ -56,14 +56,6 @@ class VendorInvoiceController extends Controller
             ->filter(fn (TransportTransaction $candidate): bool => $candidate->isReadyForVendorInvoice())
             ->values();
 
-        $knownServiceCosts = DB::table('vendor_invoice_transactions')
-            ->whereIn('transport_transaction_id', $transactions->modelKeys())
-            ->whereNotNull('service_cost')
-            ->select('transport_transaction_id')
-            ->selectRaw('SUM(service_cost) as service_cost_total')
-            ->groupBy('transport_transaction_id')
-            ->pluck('service_cost_total', 'transport_transaction_id');
-
         $scheduledDate = $transaction->scheduled_at->timezone('Asia/Jakarta')->toDateString();
         $availableVendorRates = VendorRate::query()
             ->where('vendor_id', $transaction->vendor_id)
@@ -84,7 +76,6 @@ class VendorInvoiceController extends Controller
                 'status' => 'received',
             ]),
             'transactions' => $transactions,
-            'knownServiceCosts' => $knownServiceCosts,
             'availableVendorRates' => $availableVendorRates,
         ]);
     }
@@ -125,8 +116,14 @@ class VendorInvoiceController extends Controller
             ]);
         }
 
-        $totalCents = 0;
-        $allocations = [];
+        $totalCents = $this->amountToCents((string) $data['official_invoice_amount']);
+
+        if ($totalCents === 0) {
+            throw ValidationException::withMessages([
+                'official_invoice_amount' => 'Total invoice resmi vendor harus lebih besar dari nol.',
+            ]);
+        }
+
         $rateSnapshots = [];
 
         if ($vendorRate !== null) {
@@ -168,23 +165,6 @@ class VendorInvoiceController extends Controller
                     ]);
                 }
 
-                $invoiceAmount = $data['allocations'][$transactionId] ?? null;
-
-                if ($invoiceAmount === null || $invoiceAmount === '') {
-                    throw ValidationException::withMessages([
-                        "allocations.{$transactionId}" => 'Isi porsi tagihan sesuai invoice resmi vendor.',
-                    ]);
-                }
-
-                $invoiceAmountCents = $this->amountToCents((string) $invoiceAmount);
-                $totalCents += $invoiceAmountCents;
-                if ($totalCents > 999999999999999) {
-                    throw ValidationException::withMessages([
-                        'allocations' => 'Total invoice melebihi batas nilai yang dapat disimpan.',
-                    ]);
-                }
-
-                $allocations[$transactionId] = $this->centsToAmount($invoiceAmountCents);
                 $rateSnapshots[$transactionId] = [
                     'vendor_rate_id' => $vendorRate->id,
                     'tariff_rate' => number_format((float) $vendorRate->rate, 2, '.', ''),
@@ -196,30 +176,6 @@ class VendorInvoiceController extends Controller
                     'calculated_amount' => $this->centsToAmount($calculatedCents),
                 ];
             }
-        } else {
-            foreach ($transactionIds as $transactionId) {
-                $billedAmount = $data['allocations'][$transactionId] ?? null;
-
-                if ($billedAmount === null || $billedAmount === '') {
-                    throw ValidationException::withMessages([
-                        "allocations.{$transactionId}" => 'Isi alokasi tagihan untuk setiap transaksi yang dipilih.',
-                    ]);
-                }
-
-                $totalCents += $this->amountToCents((string) $billedAmount);
-                if ($totalCents > 999999999999999) {
-                    throw ValidationException::withMessages([
-                        'allocations' => 'Total invoice melebihi batas nilai yang dapat disimpan.',
-                    ]);
-                }
-                $allocations[$transactionId] = (string) $billedAmount;
-            }
-        }
-
-        if ($totalCents === 0) {
-            throw ValidationException::withMessages([
-                'allocations' => 'Total invoice resmi vendor harus lebih besar dari nol.',
-            ]);
         }
 
         $storedDocument = $this->storeInvoiceDocument($invoiceDocument);
@@ -230,7 +186,6 @@ class VendorInvoiceController extends Controller
                 $transaction,
                 $transactionIds,
                 $totalCents,
-                $allocations,
                 $request,
                 $auditTrail,
                 $storedDocument,
@@ -297,14 +252,6 @@ class VendorInvoiceController extends Controller
                 }
             }
 
-            $existingCosts = DB::table('vendor_invoice_transactions')
-                ->whereIn('transport_transaction_id', $transactionIds)
-                ->whereNotNull('service_cost')
-                ->select('transport_transaction_id')
-                ->selectRaw('SUM(service_cost) as service_cost_total')
-                ->groupBy('transport_transaction_id')
-                ->pluck('service_cost_total', 'transport_transaction_id');
-
             $invoice = VendorInvoice::create([
                 'vendor_id' => $transaction->vendor_id,
                 'invoice_number' => filled($data['invoice_number'] ?? null) ? trim($data['invoice_number']) : null,
@@ -318,34 +265,20 @@ class VendorInvoiceController extends Controller
             $documentVersion = $this->recordInvoiceDocumentVersion($invoice, $storedDocument, $request, $auditTrail);
 
             foreach ($lockedTransactions as $item) {
+                $pivotData = [
+                    'service_cost' => null,
+                    'billed_amount' => null,
+                ];
+
                 if ($vendorRate !== null) {
-                    $invoice->transactions()->attach($item->id, [
-                        'service_cost' => null,
-                        'billed_amount' => $allocations[$item->id],
+                    $pivotData += [
                         'tariff_rate' => $rateSnapshots[$item->id]['tariff_rate'],
                         'tariff_effective_from' => $rateSnapshots[$item->id]['tariff_effective_from'],
                         'net_weight' => $rateSnapshots[$item->id]['net_weight'],
-                    ]);
-                } else {
-                    $serviceCost = $existingCosts->has($item->id)
-                        ? null
-                        : ($data['service_costs'][$item->id] ?? null);
-
-                    if ($serviceCost === null || $serviceCost === '') {
-                        if (! $existingCosts->has($item->id)) {
-                            throw ValidationException::withMessages([
-                                "service_costs.{$item->id}" => "Isi biaya layanan untuk transaksi {$item->transaction_number}.",
-                            ]);
-                        }
-                    } else {
-                        $serviceCost = (string) $serviceCost;
-                    }
-
-                    $invoice->transactions()->attach($item->id, [
-                        'service_cost' => $serviceCost,
-                        'billed_amount' => $allocations[$item->id],
-                    ]);
+                    ];
                 }
+
+                $invoice->transactions()->attach($item->id, $pivotData);
             }
 
             $auditTrail->record('vendor_invoice.recorded', $invoice, [
@@ -376,7 +309,7 @@ class VendorInvoiceController extends Controller
         }
 
         return redirect()->route('transactions.show', $transaction)
-            ->with('status', 'Invoice vendor dan alokasi per transaksi berhasil dicatat.');
+            ->with('status', 'Invoice vendor dan total resminya berhasil dicatat.');
     }
 
     public function edit(
@@ -445,7 +378,6 @@ class VendorInvoiceController extends Controller
             'transaction' => $transaction->load('vendor'),
             'invoice' => $invoice,
             'transactions' => collect(),
-            'knownServiceCosts' => collect(),
             'tariffCalculatedAmounts' => $tariffCalculatedAmounts,
             'xenditPayoutReady' => $xendit->isReady(),
             'xenditPayoutDefaultsReady' => $xendit->payoutDefaults() !== null,
@@ -480,7 +412,7 @@ class VendorInvoiceController extends Controller
         abort_unless($invoice->vendor_id === $transaction->vendor_id, 404);
         abort_unless($invoice->transactions()->whereKey($transaction->id)->exists(), 404);
 
-        $this->normalizeAmountInputs($request, ['allocations']);
+        $this->normalizeAmountInputs($request, ['allocations', 'official_invoice_amount']);
 
         $data = $request->validate([
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id)],
@@ -489,19 +421,39 @@ class VendorInvoiceController extends Controller
             'status' => ['required', 'in:received,under_review,awaiting_payment,cancelled'],
             'administrative_note' => ['nullable', 'string', 'max:2000'],
             'invoice_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
+            'official_invoice_amount' => ['nullable', 'numeric', 'min:0.01', 'decimal:0,2', 'max:9999999999999.99'],
             'allocations' => ['nullable', 'array'],
             'allocations.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:9999999999999.99'],
         ], $this->amountValidationMessages());
         $allocationInputs = $data['allocations'] ?? [];
+        $officialInvoiceAmount = $data['official_invoice_amount'] ?? null;
+        if ($officialInvoiceAmount !== null && $request->exists('allocations')) {
+            throw ValidationException::withMessages([
+                'official_invoice_amount' => 'Ubah total invoice atau koreksi alokasi historis, jangan keduanya sekaligus.',
+            ]);
+        }
+        if ($officialInvoiceAmount !== null && (
+            $invoice->source === 'automatic'
+            || DB::table('vendor_invoice_transactions')
+                ->where('vendor_invoice_id', $invoice->id)
+                ->whereNotNull('billed_amount')
+                ->exists()
+        )) {
+            throw ValidationException::withMessages([
+                'official_invoice_amount' => 'Total invoice tingkat induk hanya dapat diubah pada invoice manual yang belum memiliki alokasi historis.',
+            ]);
+        }
+
         $invoiceDocument = $request->file('invoice_document');
         unset($data['invoice_document']);
         unset($data['allocations']);
+        unset($data['official_invoice_amount']);
         $storedDocument = $invoiceDocument instanceof UploadedFile
             ? $this->storeInvoiceDocument($invoiceDocument)
             : null;
 
         try {
-            DB::transaction(function () use ($data, $allocationInputs, $invoice, $request, $auditTrail, $storedDocument): void {
+            DB::transaction(function () use ($data, $allocationInputs, $officialInvoiceAmount, $invoice, $request, $auditTrail, $storedDocument): void {
             $locked = VendorInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
 
             if (
@@ -595,6 +547,18 @@ class VendorInvoiceController extends Controller
                         ->where('vendor_invoice_id', $locked->id)
                         ->where('transport_transaction_id', $transactionId)
                         ->update(['billed_amount' => $amount]);
+                }
+
+                $data['total_amount'] = $this->centsToAmount($totalCents);
+            }
+
+            if ($officialInvoiceAmount !== null) {
+                $totalCents = $this->amountToCents((string) $officialInvoiceAmount);
+
+                if ($this->sumPaymentCents($locked, ['processing', 'paid']) > $totalCents) {
+                    throw ValidationException::withMessages([
+                        'official_invoice_amount' => 'Total invoice tidak boleh lebih kecil dari pembayaran yang sudah diproses atau dibayar.',
+                    ]);
                 }
 
                 $data['total_amount'] = $this->centsToAmount($totalCents);
@@ -1230,10 +1194,20 @@ class VendorInvoiceController extends Controller
             'transactions.wasteType',
             'payments.recorder',
         ]);
+        $tariffCalculatedAmounts = $invoice->transactions
+            ->filter(fn (TransportTransaction $item): bool => is_numeric($item->pivot->tariff_rate)
+                && is_numeric($item->pivot->net_weight))
+            ->mapWithKeys(fn (TransportTransaction $item): array => [
+                $item->id => $this->centsToAmount($this->vendorRateCalculator->calculateCents(
+                    (string) $item->pivot->net_weight,
+                    (string) $item->pivot->tariff_rate,
+                )),
+            ]);
         $invoiceFileName = Str::slug($invoice->invoice_number ?: 'invoice-'.$invoice->id);
 
         $pdf = Pdf::loadView('petugas_operasional.invoices.summary', [
             'invoice' => $invoice,
+            'tariffCalculatedAmounts' => $tariffCalculatedAmounts,
             'generatedAt' => now('Asia/Jakarta'),
         ])
             ->setPaper('a4', 'portrait');
@@ -1301,19 +1275,18 @@ class VendorInvoiceController extends Controller
      */
     private function validatedInvoiceData(Request $request): array
     {
-        $this->normalizeAmountInputs($request, ['allocations', 'service_costs']);
+        $this->normalizeAmountInputs($request, ['official_invoice_amount']);
 
         return $request->validate([
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')],
             'due_date' => ['nullable', 'date'],
             'invoice_document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
+            'official_invoice_amount' => ['required', 'numeric', 'min:0.01', 'decimal:0,2', 'max:9999999999999.99'],
             'transaction_ids' => ['required', 'array', 'min:1'],
             'transaction_ids.*' => ['required', 'integer', 'distinct', 'exists:transport_transactions,id'],
             'vendor_rate_id' => ['nullable', 'integer', 'exists:vendor_rates,id'],
-            'allocations' => ['required', 'array'],
-            'allocations.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:9999999999999.99'],
-            'service_costs' => ['nullable', 'array'],
-            'service_costs.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:9999999999999.99'],
+            'allocations' => ['prohibited'],
+            'service_costs' => ['prohibited'],
             'administrative_note' => ['nullable', 'string', 'max:2000'],
         ], $this->amountValidationMessages());
     }
@@ -1388,10 +1361,10 @@ class VendorInvoiceController extends Controller
             'invoice_document.file' => 'Pilih dokumen invoice yang valid.',
             'invoice_document.mimes' => 'Dokumen invoice harus berupa PDF, JPG, JPEG, PNG, atau WEBP.',
             'invoice_document.max' => 'Ukuran dokumen invoice maksimal 10 MB.',
-            'allocations.*.numeric' => 'Masukkan porsi tagihan dalam Rupiah, misalnya 1250000 atau 1.250.000.',
-            'allocations.*.decimal' => 'Gunakan maksimal 2 angka pecahan, misalnya 1250000,50.',
-            'service_costs.*.numeric' => 'Masukkan biaya layanan dalam Rupiah, misalnya 1250000 atau 1.250.000.',
-            'service_costs.*.decimal' => 'Gunakan maksimal 2 angka pecahan, misalnya 1250000,50.',
+            'official_invoice_amount.required' => 'Isi total invoice resmi sesuai dokumen dari vendor.',
+            'official_invoice_amount.numeric' => 'Masukkan total invoice dalam Rupiah, misalnya 1250000 atau 1.250.000.',
+            'official_invoice_amount.min' => 'Total invoice resmi vendor harus lebih besar dari nol.',
+            'official_invoice_amount.decimal' => 'Gunakan maksimal 2 angka pecahan, misalnya 1250000,50.',
         ];
     }
 

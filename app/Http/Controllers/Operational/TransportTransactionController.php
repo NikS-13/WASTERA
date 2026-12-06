@@ -10,6 +10,7 @@ use App\Models\Location;
 use App\Models\TransportTransaction;
 use App\Models\Vehicle;
 use App\Models\Vendor;
+use App\Models\VendorInvoice;
 use App\Models\WasteType;
 use App\Models\WeighingRecord;
 use App\Services\GeneratedTransportDocumentService;
@@ -17,6 +18,7 @@ use App\Services\ImlNumberRegistry;
 use App\Services\TransportProgressTimeline;
 use App\Services\TransportWorkflow;
 use App\Services\XenditPayoutGateway;
+use App\Support\VendorRateCalculator;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -118,6 +120,7 @@ class TransportTransactionController extends Controller
         TransportProgressTimeline $timeline,
         XenditPayoutGateway $payoutGateway,
         GeneratedTransportDocumentService $generatedDocuments,
+        VendorRateCalculator $vendorRateCalculator,
     ): View {
         $transaction->load([
             'vendor.bankAccounts',
@@ -155,6 +158,15 @@ class TransportTransactionController extends Controller
             'vendorInvoices.payments.recorder',
             'vendorInvoices.payments.vendorBankAccount',
         ]);
+        $vendorInvoiceTariffCalculations = $transaction->vendorInvoices
+            ->filter(fn (VendorInvoice $invoice): bool => is_numeric($invoice->pivot->tariff_rate)
+                && is_numeric($invoice->pivot->net_weight))
+            ->mapWithKeys(fn (VendorInvoice $invoice): array => [
+                $invoice->id => $vendorRateCalculator->calculateCents(
+                    (string) $invoice->pivot->net_weight,
+                    (string) $invoice->pivot->tariff_rate,
+                ),
+            ]);
         $scheduleHistory = AuditLog::query()
             ->with('user')
             ->where('subject_type', $transaction->getMorphClass())
@@ -184,6 +196,7 @@ class TransportTransactionController extends Controller
 
         return view('workspace.transactions.show', [
             'transaction' => $transaction,
+            'vendorInvoiceTariffCalculations' => $vendorInvoiceTariffCalculations,
             'progressTimeline' => $timeline->for($transaction),
             'scheduleHistory' => $scheduleHistory,
             'weighingAuditHistory' => $weighingAuditHistory,

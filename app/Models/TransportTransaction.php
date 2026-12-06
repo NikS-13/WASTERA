@@ -171,7 +171,7 @@ class TransportTransaction extends Model
     public function vendorInvoices(): BelongsToMany
     {
         return $this->belongsToMany(VendorInvoice::class, 'vendor_invoice_transactions')
-            ->withPivot(['id', 'legacy_invoice_id', 'service_cost', 'billed_amount'])
+            ->withPivot(['id', 'legacy_invoice_id', 'service_cost', 'billed_amount', 'tariff_rate', 'net_weight'])
             ->withTimestamps();
     }
 

@@ -50,6 +50,14 @@
                     @error('due_date')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 @if ($invoice->exists)
+                    @if ($invoice->source !== 'automatic' && $invoice->transactions->every(fn ($item) => $item->pivot->billed_amount === null))
+                        <div class="internal-field">
+                            <label for="official-invoice-amount">Total Invoice Resmi Vendor (Rp)</label>
+                            <div class="internal-money-input"><span>Rp</span><input id="official-invoice-amount" name="official_invoice_amount" type="text" inputmode="decimal" value="{{ old('official_invoice_amount', $invoice->total_amount) }}" required></div>
+                            <small class="internal-field-help">Perbarui sesuai nominal pada dokumen invoice vendor. Nilai ini tidak dibagi ke tiap transaksi.</small>
+                            @error('official_invoice_amount')<small class="internal-field-error">{{ $message }}</small>@enderror
+                        </div>
+                    @endif
                     <div class="internal-field">
                         <label for="invoice-status">Status administrasi</label>
                         <select id="invoice-status" name="status" required>
@@ -96,6 +104,12 @@
                 </div>
                 <div class="internal-form-grid internal-section-gap">
                     <div class="internal-field internal-field-full">
+                        <label for="official-invoice-amount">Total Invoice Resmi Vendor (Rp)</label>
+                        <div class="internal-money-input"><span>Rp</span><input id="official-invoice-amount" name="official_invoice_amount" type="text" inputmode="decimal" placeholder="Contoh: 750.000" value="{{ old('official_invoice_amount') }}" required data-official-invoice-amount></div>
+                        <small class="internal-field-help">Catat total yang tertera pada invoice resmi vendor. Nilai ini disimpan pada invoice gabungan; sistem tidak membaginya ke setiap transaksi.</small>
+                        @error('official_invoice_amount')<small class="internal-field-error">{{ $message }}</small>@enderror
+                    </div>
+                    <div class="internal-field internal-field-full">
                         <label for="vendor-rate-id">Tarif vendor (nilai perhitungan referensi)</label>
                         <select id="vendor-rate-id" name="vendor_rate_id">
                             <option value="">Tarif belum dipilih</option>
@@ -126,17 +140,17 @@
                     <p>Tara: <span data-rate-tare>—</span> · Bruto: <span data-rate-gross>—</span> · Netto: <span data-rate-net>—</span></p>
                     <p>Konversi Netto: <span data-rate-conversion>—</span></p>
                     <p>Tarif jasa: <span data-rate-per-ton>—</span></p>
+                    <p>Perhitungan: <span data-rate-formula>—</span></p>
                     <p>Total perhitungan tarif (referensi): <strong data-rate-total>—</strong></p>
-                    <p>Total invoice resmi dari alokasi yang diisi: <strong data-official-invoice-total>Belum diisi</strong></p>
+                    <p>Total Invoice Resmi Vendor: <strong data-official-invoice-total>Belum diisi</strong></p>
                 </section>
                 <div class="internal-table-wrap">
                     <table class="internal-table">
-                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Nama Barang</th><th>Tara (kg)</th><th>Bruto (kg)</th><th>Netto (kg)</th><th>Alokasi invoice resmi (Rp)</th><th>Biaya layanan (Rp)</th></tr></thead>
+                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Vendor</th><th>Material</th><th>Tara (kg)</th><th>Bruto (kg)</th><th>Netto (kg)</th><th>Tarif vendor per ton</th><th>Perhitungan tarif (referensi)</th><th>Status tagihan</th></tr></thead>
                         <tbody>
                             @forelse ($transactions as $candidate)
                                 @php($selected = in_array($candidate->id, old('transaction_ids', [$transaction->id]), true) || in_array((string) $candidate->id, old('transaction_ids', [$transaction->id]), true))
                                 @php($weighing = $candidate->currentWeighing)
-                                @php($knownServiceCost = ($knownServiceCosts ?? collect())->has($candidate->id))
                                 <tr
                                     data-invoice-transaction
                                     data-waste-type-id="{{ $candidate->waste_type_id }}"
@@ -147,28 +161,17 @@
                                 >
                                     <td data-label="Pilih"><input type="checkbox" name="transaction_ids[]" value="{{ $candidate->id }}" @checked($selected) aria-label="Masukkan transaksi {{ $candidate->transaction_number }} ke invoice" data-invoice-transaction-toggle></td>
                                     <td data-label="Transaksi"><strong>{{ $candidate->transaction_number }}</strong><br><small>{{ $candidate->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB · {{ $candidate->vehicle->plate_number }}</small></td>
-                                    <td data-label="Nama Barang">{{ $candidate->wasteType->name }}</td>
+                                    <td data-label="Vendor">{{ $candidate->vendor->name }}</td>
+                                    <td data-label="Material">{{ $candidate->wasteType->name }} · {{ $candidate->wasteType->category }}</td>
                                     <td data-label="Tara (kg)">{{ $weighing?->tare_weight !== null ? \App\Support\WeightFormatter::format($weighing->tare_weight).' kg' : 'Belum tersedia' }}</td>
                                     <td data-label="Bruto (kg)">{{ $weighing?->gross_weight !== null ? \App\Support\WeightFormatter::format($weighing->gross_weight).' kg' : 'Belum tersedia' }}</td>
                                     <td data-label="Netto (kg)">{{ $weighing?->net_weight !== null ? \App\Support\WeightFormatter::format($weighing->net_weight).' kg' : 'Belum tersedia' }}</td>
-                                    <td data-label="Alokasi invoice resmi (Rp)">
-                                        <label class="sr-only" for="invoice-allocation-{{ $candidate->id }}">Alokasi invoice resmi untuk {{ $candidate->transaction_number }}</label>
-                                        <div class="internal-money-input"><span>Rp</span><input id="invoice-allocation-{{ $candidate->id }}" class="invoice-official-allocation" name="allocations[{{ $candidate->id }}]" type="text" inputmode="decimal" placeholder="Contoh: 750.000" value="{{ old('allocations.'.$candidate->id) }}" @disabled(! $selected) @required($selected)></div>
-                                        <small class="internal-field-help">Isi sesuai invoice resmi vendor.</small>
-                                        @error('allocations.'.$candidate->id)<small class="internal-field-error">{{ $message }}</small>@enderror
-                                    </td>
-                                    <td data-label="Biaya layanan (Rp)">
-                                        @if ($knownServiceCost)
-                                            <span>Sudah dicatat terpisah</span>
-                                        @else
-                                            <label class="sr-only" for="service-cost-{{ $candidate->id }}">Biaya layanan untuk {{ $candidate->transaction_number }}</label>
-                                            <div class="internal-money-input"><span>Rp</span><input id="service-cost-{{ $candidate->id }}" class="invoice-service-cost" name="service_costs[{{ $candidate->id }}]" type="text" inputmode="decimal" placeholder="Biaya layanan" value="{{ old('service_costs.'.$candidate->id) }}" @disabled(! $selected || filled(old('vendor_rate_id'))) @required($selected && blank(old('vendor_rate_id')))></div>
-                                            @error('service_costs.'.$candidate->id)<small class="internal-field-error">{{ $message }}</small>@enderror
-                                        @endif
-                                    </td>
+                                    <td data-label="Tarif vendor per ton"><span data-transaction-rate>Tarif belum dipilih</span></td>
+                                    <td data-label="Perhitungan tarif (referensi)"><span data-transaction-calculation>Belum dihitung</span></td>
+                                    <td data-label="Status tagihan">Disetujui · siap dicatat</td>
                                 </tr>
                             @empty
-                                <tr><td class="internal-table-empty" colspan="8">Tidak ada transaksi vendor yang tersedia untuk invoice baru.</td></tr>
+                                <tr><td class="internal-table-empty" colspan="10">Tidak ada transaksi vendor yang tersedia untuk invoice baru.</td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -183,17 +186,17 @@
                     <div><span class="internal-eyebrow">RINCIAN INVOICE</span><h2>Transaksi terkait</h2></div>
                 </div>
                 <div class="invoice-step-guide">
-                    <strong>Koreksi jika ada angka yang salah</strong>
-                    <p>Ubah porsi invoice pada transaksi yang keliru, lalu simpan perubahan. Total tagihan akan dihitung ulang dari seluruh porsi dan perubahan tercatat pada riwayat audit. Pembayaran yang sudah diproses atau dibayar tidak akan dihapus, dan total baru tidak boleh lebih kecil dari jumlah tersebut.</p>
+                    <strong>Total invoice resmi dicatat pada invoice gabungan</strong>
+                    <p>Nominal resmi tersimpan pada invoice vendor dan tidak dibagi otomatis ke tiap transaksi. Data alokasi yang sudah ada pada invoice historis tetap dapat dikoreksi melalui kontrol di bawah bila tersedia.</p>
                 </div>
                 <div class="internal-table-wrap">
                     <table class="internal-table">
-                        <thead><tr><th>Transaksi</th><th>Biaya layanan (Rp)</th><th>Perhitungan tarif (referensi)</th><th>Porsi invoice resmi (Rp)</th></tr></thead>
+                        <thead><tr><th>Transaksi</th><th>Biaya layanan historis (Rp)</th><th>Perhitungan tarif (referensi)</th><th>Alokasi invoice historis (Rp)</th></tr></thead>
                         <tbody>
                             @foreach ($invoice->transactions as $item)
                                 <tr>
                                     <td data-label="Transaksi">{{ $item->transaction_number }}</td>
-                                    <td data-label="Biaya layanan">{{ $item->pivot->service_cost !== null ? 'Rp '.number_format((float) $item->pivot->service_cost, 2, ',', '.') : 'Sudah dicatat terpisah' }}</td>
+                                    <td data-label="Biaya layanan historis">{{ $item->pivot->service_cost !== null ? 'Rp '.number_format((float) $item->pivot->service_cost, 2, ',', '.') : '—' }}</td>
                                     <td data-label="Perhitungan tarif (referensi)">
                                         @if (isset($tariffCalculatedAmounts[$item->id]))
                                             @php($formattedTariffCalculation = number_format((float) $tariffCalculatedAmounts[$item->id], 2, ',', '.'))
@@ -203,14 +206,15 @@
                                             Belum tersedia
                                         @endif
                                     </td>
-                                    <td data-label="Porsi invoice resmi">
-                                        <label class="sr-only" for="invoice-allocation-{{ $item->id }}">Porsi invoice untuk {{ $item->transaction_number }}</label>
-                                        <div class="internal-money-input"><span>Rp</span><input id="invoice-allocation-{{ $item->id }}" name="allocations[{{ $item->id }}]" type="text" inputmode="decimal" placeholder="Contoh: 1.250.000,50" value="{{ old('allocations.'.$item->id, $item->pivot->billed_amount) }}" aria-describedby="invoice-allocation-help-{{ $item->id }}"></div>
-                                        <small id="invoice-allocation-help-{{ $item->id }}" class="internal-field-help">Tulis angka biasa tanpa titik jika mau. Contoh: 1250000 atau 1.250.000,50. Angka pecahan maksimal 2 digit.</small>
-                                        @if ($item->pivot->billed_amount === null)
-                                            <small class="internal-field-help">Nilai alokasi tidak tersedia pada catatan lama.</small>
+                                    <td data-label="Alokasi invoice historis">
+                                        @if ($item->pivot->billed_amount !== null)
+                                            <label class="sr-only" for="invoice-allocation-{{ $item->id }}">Koreksi alokasi historis untuk {{ $item->transaction_number }}</label>
+                                            <div class="internal-money-input"><span>Rp</span><input id="invoice-allocation-{{ $item->id }}" name="allocations[{{ $item->id }}]" type="text" inputmode="decimal" placeholder="Contoh: 1.250.000,50" value="{{ old('allocations.'.$item->id, $item->pivot->billed_amount) }}" aria-describedby="invoice-allocation-help-{{ $item->id }}"></div>
+                                            <small id="invoice-allocation-help-{{ $item->id }}" class="internal-field-help">Koreksi hanya untuk alokasi historis. Total tagihan resmi tetap tersimpan pada invoice.</small>
+                                            @error('allocations.'.$item->id)<small class="internal-field-error">{{ $message }}</small>@enderror
+                                        @else
+                                            Tidak dialokasikan per transaksi
                                         @endif
-                                        @error('allocations.'.$item->id)<small class="internal-field-error">{{ $message }}</small>@enderror
                                     </td>
                                 </tr>
                             @endforeach
@@ -222,7 +226,7 @@
             @endif
 
             @if (! $invoice->exists)
-                <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa transaksi yang dipilih dan masukkan alokasi sesuai invoice resmi vendor. Perhitungan tarif hanya menjadi nilai pembanding.</p>
+                <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa transaksi yang dipilih dan catat satu total invoice resmi dari dokumen vendor. Perhitungan tarif hanya menjadi nilai pembanding dan tidak dibagi ke tiap transaksi.</p>
             @endif
             <div class="internal-form-actions"><button class="internal-button" type="submit">{{ $invoice->exists ? 'Simpan perubahan' : 'Simpan invoice' }}</button></div>
         </form>

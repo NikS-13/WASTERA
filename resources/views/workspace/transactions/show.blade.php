@@ -603,14 +603,22 @@
                     </div>
                 </dialog>
             @endif
-            <div class="internal-table-wrap"><table class="internal-table internal-vendor-invoice-table"><thead><tr><th>Nomor invoice</th><th>Tanggal / jatuh tempo</th><th>Biaya layanan</th><th>Porsi invoice</th><th>Status</th><th>Pembayaran</th><th>Tindakan</th></tr></thead><tbody>
+            <div class="internal-table-wrap"><table class="internal-table internal-vendor-invoice-table"><thead><tr><th>Nomor invoice</th><th>Tanggal / jatuh tempo</th><th>Perhitungan tarif (referensi)</th><th>Biaya layanan historis</th><th>Alokasi historis</th><th>Status</th><th>Pembayaran</th><th>Tindakan</th></tr></thead><tbody>
                 @forelse ($transaction->vendorInvoices as $invoice)
                     @php($invoiceLine = $invoice->pivot)
                     <tr>
                         <td data-label="Nomor invoice"><strong>{{ $invoice->invoice_number ?: 'Data lama tanpa nomor invoice' }}</strong><br><small>{{ $invoice->vendor->name }}</small></td>
                         <td data-label="Tanggal / jatuh tempo">{{ $invoice->invoice_date?->format('d M Y') ?: '—' }}<br><small>Jatuh tempo: {{ $invoice->due_date?->format('d M Y') ?: 'tidak dicatat' }}</small></td>
-                        <td data-label="Biaya layanan">{{ $invoiceLine->service_cost !== null ? 'Rp '.number_format((float) $invoiceLine->service_cost, 2, ',', '.') : '—' }}</td>
-                        <td data-label="Alokasi tagihan">{{ $invoiceLine->billed_amount !== null ? 'Rp '.number_format((float) $invoiceLine->billed_amount, 2, ',', '.') : '—' }}</td>
+                        <td data-label="Perhitungan tarif (referensi)">
+                            @if (isset($vendorInvoiceTariffCalculations[$invoice->id]))
+                                Rp{{ number_format($vendorInvoiceTariffCalculations[$invoice->id] / 100, 2, ',', '.') }}
+                                <small class="internal-field-help">{{ \App\Support\WeightFormatter::format($invoiceLine->net_weight) }} kg ÷ 1.000 × Rp{{ number_format((float) $invoiceLine->tariff_rate, 0, ',', '.') }}/ton</small>
+                            @else
+                                Belum tersedia
+                            @endif
+                        </td>
+                        <td data-label="Biaya layanan historis">{{ $invoiceLine->service_cost !== null ? 'Rp '.number_format((float) $invoiceLine->service_cost, 2, ',', '.') : '—' }}</td>
+                        <td data-label="Alokasi historis">{{ $invoiceLine->billed_amount !== null ? 'Rp '.number_format((float) $invoiceLine->billed_amount, 2, ',', '.') : 'Tidak dialokasikan per transaksi' }}</td>
                         <td data-label="Status administrasi">
                             <span @class([
                                 'internal-status-pill',

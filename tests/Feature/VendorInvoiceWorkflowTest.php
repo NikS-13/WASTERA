@@ -63,7 +63,7 @@ class VendorInvoiceWorkflowTest extends TestCase
 
     public function test_manual_invoice_creation_keeps_vendor_amount_and_compares_server_calculated_tariff(): void
     {
-        [$operator, , $vendor, $transaction] = $this->createFixture();
+        [$operator, $supervisor, $vendor, $transaction] = $this->createFixture();
         $weighing = $transaction->currentWeighing;
         $weighing->update([
             'tare_weight' => '3000.000',
@@ -86,7 +86,10 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->get(route('transactions.invoices.create', $transaction))
             ->assertOk()
             ->assertSee('name="vendor_rate_id"', false)
-            ->assertSee('name="allocations[')
+            ->assertSee('name="official_invoice_amount"', false)
+            ->assertDontSee('name="allocations[', false)
+            ->assertDontSee('name="service_costs[', false)
+            ->assertSee('Total Invoice Resmi Vendor')
             ->assertSee('Rincian Perhitungan Tarif')
             ->assertSee('Tara (kg)')
             ->assertSee('Bruto (kg)')
@@ -104,7 +107,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'invoice_document' => $this->invoiceDocumentUpload('invoice-master-rate.pdf'),
             'transaction_ids' => [$transaction->id],
             'vendor_rate_id' => $rate->id,
-            'allocations' => [$transaction->id => '700000'],
+            'official_invoice_amount' => '700000',
             'calculated_total' => '1',
         ])
             ->assertRedirect(route('transactions.show', $transaction))
@@ -120,7 +123,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->first();
         $this->assertNotNull($pivot);
         $this->assertSame('5000.000', $pivot->net_weight);
-        $this->assertSame('700000.00', number_format((float) $pivot->billed_amount, 2, '.', ''));
+        $this->assertNull($pivot->billed_amount);
         $this->assertNull($pivot->service_cost);
         $audit = AuditLog::query()
             ->where('subject_type', $invoice->getMorphClass())
@@ -131,10 +134,15 @@ class VendorInvoiceWorkflowTest extends TestCase
             '750000.00',
             $audit->properties['tariff_calculations'][$transaction->id]['calculated_amount'],
         );
-        $this->assertSame(
-            $rate->id,
-            $audit->properties['tariff_calculations'][$transaction->id]['vendor_rate_id'],
-        );
+        $this->assertSame($rate->id, $audit->properties['tariff_calculations'][$transaction->id]['vendor_rate_id']);
+        $this->actingAs($supervisor, 'web')
+            ->get(route('reports.invoices.index', ['vendor_id' => $vendor->id]))
+            ->assertOk()
+            ->assertSee('Perhitungan tarif (referensi): Rp750.000,00')
+            ->assertSee('Alokasi historis: tidak dicatat per transaksi')
+            ->assertSee('Rp 700.000,00');
+
+        $this->actingAs($operator, 'web');
         $this->get(route('transactions.invoices.edit', [$transaction, $invoice]))
             ->assertOk()
             ->assertSee('Perhitungan tarif (referensi)')
@@ -184,7 +192,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_document' => $this->invoiceDocumentUpload('invoice-invalid-rate-'.$index.'.pdf'),
                 'transaction_ids' => [$transaction->id],
                 'vendor_rate_id' => $invalidRate->id,
-                'allocations' => [$transaction->id => '400000'],
+                'official_invoice_amount' => '400000',
             ])->assertSessionHasErrors('vendor_rate_id');
         }
 
@@ -200,8 +208,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'invoice_number' => 'INV-DOCUMENT-VERSIONS',
             'invoice_date' => today()->toDateString(),
             'transaction_ids' => [$transaction->id],
-            'allocations' => [$transaction->id => '100'],
-            'service_costs' => [$transaction->id => '10'],
+            'official_invoice_amount' => '100',
         ];
 
         $this->post(route('transactions.invoices.store', $transaction), $invoiceData)
@@ -322,8 +329,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'invoice_date' => today()->toDateString(),
             'invoice_document' => $this->invoiceDocumentUpload(),
             'transaction_ids' => [$transaction->id],
-            'allocations' => [$transaction->id => '100.00'],
-            'service_costs' => [$transaction->id => '10.00'],
+            'official_invoice_amount' => '100.00',
         ])->assertRedirect();
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-STATUS-001')->firstOrFail();
@@ -441,8 +447,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             'invoice_date' => today()->toDateString(),
             'invoice_document' => $this->invoiceDocumentUpload(),
             'transaction_ids' => [$transaction->id],
-            'allocations' => [$transaction->id => '100'],
-            'service_costs' => [$transaction->id => '10'],
+            'official_invoice_amount' => '100',
         ])->assertRedirect(route('transactions.show', [
             'transaction' => $transaction,
             'context' => $context,
@@ -797,7 +802,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertDontSee('Tambah riwayat pembayaran');
     }
 
-    public function test_combined_invoice_allocations_and_partial_payment_history_are_reported_once(): void
+    public function test_combined_invoice_total_and_partial_payment_history_are_reported_once_without_allocations(): void
     {
         Storage::fake('transport_documents');
         [$operator, $supervisor, $vendor, $firstTransaction, $secondTransaction] = $this->createFixture();
@@ -809,22 +814,16 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'due_date' => today()->addDays(10)->toDateString(),
                 'transaction_ids' => [$firstTransaction->id, $secondTransaction->id],
-                'allocations' => [
-                    $firstTransaction->id => '100.25',
-                    $secondTransaction->id => '200.75',
-                ],
-                'service_costs' => [
-                    $firstTransaction->id => '25.00',
-                    $secondTransaction->id => '30.00',
-                ],
+                'official_invoice_amount' => '301.00',
             ])
             ->assertRedirect(route('transactions.show', $firstTransaction));
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-GABUNGAN-001')->firstOrFail();
         $this->assertSame('301.00', $invoice->total_amount);
         $this->assertSame(2, $invoice->transactions()->count());
-        $this->assertSame('55.00', number_format((float) $invoice->transactions()->sum('vendor_invoice_transactions.service_cost'), 2, '.', ''));
-        $this->assertSame(100.25, (float) $invoice->transactions()->whereKey($firstTransaction->id)->firstOrFail()->pivot->billed_amount);
+        $this->assertSame('0.00', number_format((float) $invoice->transactions()->sum('vendor_invoice_transactions.service_cost'), 2, '.', ''));
+        $this->assertNull($invoice->transactions()->whereKey($firstTransaction->id)->firstOrFail()->pivot->billed_amount);
+        $this->assertNull($invoice->transactions()->whereKey($secondTransaction->id)->firstOrFail()->pivot->billed_amount);
 
         $this->actingAs($supervisor, 'web')
             ->get(route('reports.invoices.index', ['vendor_id' => $vendor->id]))
@@ -885,6 +884,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertSee('Lunas')
             ->assertSee('Rp 301,00')
             ->assertSee('301,00')
+            ->assertSee('tidak dicatat per transaksi')
             ->assertSee('Total nilai tagihan');
 
         $this->get(route('vendor-invoices.payments.evidence', [$invoice, $payment]))
@@ -902,30 +902,22 @@ class VendorInvoiceWorkflowTest extends TestCase
     {
         [$operator, , , $firstTransaction, $secondTransaction] = $this->createFixture();
 
-        $this->actingAs($operator, 'web')
-            ->post(route('transactions.invoices.store', $firstTransaction), [
-                'invoice_number' => 'INV-KOREKSI-001',
-                'invoice_date' => today()->toDateString(),
-                'invoice_document' => $this->invoiceDocumentUpload(),
-                'transaction_ids' => [$firstTransaction->id, $secondTransaction->id],
-                'allocations' => [
-                    $firstTransaction->id => '100.00',
-                    $secondTransaction->id => '200.00',
-                ],
-                'service_costs' => [
-                    $firstTransaction->id => '10.00',
-                    $secondTransaction->id => '20.00',
-                ],
-            ])
-            ->assertRedirect();
-
-        $invoice = VendorInvoice::query()->where('invoice_number', 'INV-KOREKSI-001')->firstOrFail();
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $firstTransaction->vendor_id,
+            'invoice_number' => 'INV-KOREKSI-001',
+            'invoice_date' => today()->toDateString(),
+            'total_amount' => '300.00',
+            'status' => 'received',
+            'recorded_by' => $operator->id,
+        ]);
+        $invoice->transactions()->attach($firstTransaction->id, ['billed_amount' => '100.00', 'service_cost' => '10.00']);
+        $invoice->transactions()->attach($secondTransaction->id, ['billed_amount' => '200.00', 'service_cost' => '20.00']);
 
         $this->actingAs($operator, 'web')
             ->get(route('transactions.invoices.edit', [$firstTransaction, $invoice]))
             ->assertOk()
-            ->assertSee('Koreksi jika ada angka yang salah')
-            ->assertSee('Porsi invoice (Rp)');
+            ->assertSee('Total invoice resmi dicatat pada invoice gabungan')
+            ->assertSee('Alokasi invoice historis (Rp)');
 
         $this->put(route('transactions.invoices.update', [$firstTransaction, $invoice]), [
             'invoice_number' => 'INV-KOREKSI-001',
@@ -973,8 +965,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
-                'allocations' => [$transaction->id => '1.250.000,50'],
-                'service_costs' => [$transaction->id => '10.000'],
+                'official_invoice_amount' => '1.250.000,50',
             ])
             ->assertRedirect(route('transactions.show', $transaction));
 
@@ -983,20 +974,20 @@ class VendorInvoiceWorkflowTest extends TestCase
 
         $this->get(route('transactions.invoices.edit', [$transaction, $invoice]))
             ->assertOk()
-            ->assertSee('inputmode="decimal"', false)
-            ->assertSee('1.250.000,50')
-            ->assertSee('value="1250000.50"', false)
+            ->assertSee('name="official_invoice_amount"', false)
+            ->assertSee('Rp 1.250.000,50')
             ->assertDontSee('Masukkan angka dengan titik desimal');
 
         $this->put(route('transactions.invoices.update', [$transaction, $invoice]), [
             'invoice_number' => 'INV-FORMAT-RUPIAH',
             'invoice_date' => today()->toDateString(),
             'status' => 'received',
-            'allocations' => [$transaction->id => '1.500.000,75'],
+            'official_invoice_amount' => '1.500.000,75',
         ])->assertRedirect(route('transactions.invoices.edit', [$transaction, $invoice]));
 
         $invoice->refresh();
         $this->assertSame('1500000.75', $invoice->total_amount);
+        $this->assertNull($invoice->transactions()->firstOrFail()->pivot->billed_amount);
 
         $this->post(route('vendor-invoices.payments.store', $invoice), [
             'amount' => '1.500.000,75',
@@ -1009,6 +1000,49 @@ class VendorInvoiceWorkflowTest extends TestCase
         $this->assertSame('1500000.75', $invoice->paid_amount);
         $this->assertSame('0.00', $invoice->outstanding_amount);
         $this->assertSame('Lunas', $invoice->display_status);
+    }
+
+    public function test_official_invoice_total_accepts_grouped_and_plain_rupiah_without_creating_allocations(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , , $firstTransaction, $secondTransaction] = $this->createFixture();
+        $this->actingAs($operator, 'web');
+
+        foreach ([
+            [$firstTransaction, 'INV-TOTAL-GROUPED', '150.000'],
+            [$secondTransaction, 'INV-TOTAL-PLAIN', '150000'],
+        ] as [$transaction, $invoiceNumber, $amount]) {
+            $this->post(route('transactions.invoices.store', $transaction), [
+                'invoice_number' => $invoiceNumber,
+                'invoice_document' => $this->invoiceDocumentUpload($invoiceNumber.'.pdf'),
+                'transaction_ids' => [$transaction->id],
+                'official_invoice_amount' => $amount,
+            ])->assertRedirect()->assertSessionHasNoErrors();
+
+            $invoice = VendorInvoice::query()->where('invoice_number', $invoiceNumber)->firstOrFail();
+            $this->assertSame('150000.00', $invoice->total_amount);
+            $this->assertNull($invoice->transactions()->firstOrFail()->pivot->billed_amount);
+            $this->assertNull($invoice->transactions()->firstOrFail()->pivot->service_cost);
+        }
+    }
+
+    public function test_new_invoice_rejects_per_transaction_amount_fields(): void
+    {
+        Storage::fake('transport_documents');
+        [$operator, , , $transaction] = $this->createFixture();
+
+        $this->actingAs($operator, 'web')
+            ->post(route('transactions.invoices.store', $transaction), [
+                'invoice_number' => 'INV-DITOLAK-ALOKASI',
+                'invoice_document' => $this->invoiceDocumentUpload(),
+                'transaction_ids' => [$transaction->id],
+                'official_invoice_amount' => '150000',
+                'allocations' => [$transaction->id => '1'],
+                'service_costs' => [$transaction->id => '1'],
+            ])
+            ->assertSessionHasErrors(['allocations', 'service_costs']);
+
+        $this->assertDatabaseMissing('vendor_invoices', ['invoice_number' => 'INV-DITOLAK-ALOKASI']);
     }
 
     public function test_operational_staff_can_add_multiple_encrypted_vendor_bank_accounts_from_admin_vendor_section(): void
@@ -1415,8 +1449,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
-                'allocations' => [$transaction->id => '100'],
-                'service_costs' => [$transaction->id => '10'],
+                'official_invoice_amount' => '100',
             ])
             ->assertRedirect();
 
@@ -1564,8 +1597,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
-                'allocations' => [$transaction->id => '100'],
-                'service_costs' => [$transaction->id => '10'],
+                'official_invoice_amount' => '100',
             ])
             ->assertRedirect();
 
@@ -1636,8 +1668,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
-                'allocations' => [$transaction->id => '100'],
-                'service_costs' => [$transaction->id => '10'],
+                'official_invoice_amount' => '100',
             ])
             ->assertRedirect();
 
@@ -1702,8 +1733,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
-                'allocations' => [$transaction->id => '100'],
-                'service_costs' => [$transaction->id => '10'],
+                'official_invoice_amount' => '100',
             ])
             ->assertRedirect();
 
@@ -1775,8 +1805,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id],
-                'allocations' => [$transaction->id => '100'],
-                'service_costs' => [$transaction->id => '10'],
+                'official_invoice_amount' => '100',
             ])
             ->assertRedirect();
 
@@ -1817,24 +1846,16 @@ class VendorInvoiceWorkflowTest extends TestCase
         Storage::fake('transport_documents');
         [$operator, , , $firstTransaction, $secondTransaction] = $this->createFixture();
 
-        $this->actingAs($operator, 'web')
-            ->post(route('transactions.invoices.store', $firstTransaction), [
-                'invoice_number' => 'INV-KOREKSI-BAYAR-001',
-                'invoice_date' => today()->toDateString(),
-                'invoice_document' => $this->invoiceDocumentUpload(),
-                'transaction_ids' => [$firstTransaction->id, $secondTransaction->id],
-                'allocations' => [
-                    $firstTransaction->id => '100.00',
-                    $secondTransaction->id => '200.00',
-                ],
-                'service_costs' => [
-                    $firstTransaction->id => '10.00',
-                    $secondTransaction->id => '20.00',
-                ],
-            ])
-            ->assertRedirect();
-
-        $invoice = VendorInvoice::query()->where('invoice_number', 'INV-KOREKSI-BAYAR-001')->firstOrFail();
+        $invoice = VendorInvoice::create([
+            'vendor_id' => $firstTransaction->vendor_id,
+            'invoice_number' => 'INV-KOREKSI-BAYAR-001',
+            'invoice_date' => today()->toDateString(),
+            'total_amount' => '300.00',
+            'status' => 'received',
+            'recorded_by' => $operator->id,
+        ]);
+        $invoice->transactions()->attach($firstTransaction->id, ['billed_amount' => '100.00', 'service_cost' => '10.00']);
+        $invoice->transactions()->attach($secondTransaction->id, ['billed_amount' => '200.00', 'service_cost' => '20.00']);
 
         $this->post(route('vendor-invoices.payments.store', $invoice), [
             'amount' => '50.00',
@@ -1892,14 +1913,7 @@ class VendorInvoiceWorkflowTest extends TestCase
                 'invoice_date' => today()->toDateString(),
                 'invoice_document' => $this->invoiceDocumentUpload(),
                 'transaction_ids' => [$transaction->id, $otherTransaction->id],
-                'allocations' => [
-                    $transaction->id => '10.00',
-                    $otherTransaction->id => '20.00',
-                ],
-                'service_costs' => [
-                    $transaction->id => '5.00',
-                    $otherTransaction->id => '5.00',
-                ],
+                'official_invoice_amount' => '30.00',
             ])
             ->assertSessionHasErrors('transaction_ids');
 

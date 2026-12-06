@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Reports;
 
 use App\Http\Controllers\Controller;
+use App\Models\TransportTransaction;
 use App\Models\Vendor;
 use App\Models\VendorInvoice;
+use App\Support\VendorRateCalculator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,21 +16,37 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class InvoiceReportController extends Controller
 {
+    public function __construct(private readonly VendorRateCalculator $vendorRateCalculator) {}
+
     public function index(Request $request): View
     {
         $filters = $this->validatedFilters($request);
         $query = $this->filteredQuery($filters);
+        $invoices = $query
+            ->with(['vendor', 'transactions', 'payments.recorder'])
+            ->orderByDesc('invoice_date')
+            ->orderByDesc('id')
+            ->paginate(25)
+            ->withQueryString();
+        $tariffCalculatedAmounts = [];
+
+        foreach ($invoices as $invoice) {
+            foreach ($invoice->transactions as $transaction) {
+                if (is_numeric($transaction->pivot->tariff_rate) && is_numeric($transaction->pivot->net_weight)) {
+                    $tariffCalculatedAmounts[$invoice->id][$transaction->id] = $this->vendorRateCalculator->calculateCents(
+                        (string) $transaction->pivot->net_weight,
+                        (string) $transaction->pivot->tariff_rate,
+                    );
+                }
+            }
+        }
 
         return view('petugas_operasional.reports.invoices', [
             'filters' => $filters,
             'vendors' => Vendor::query()->orderBy('name')->get(['id', 'name']),
             'totals' => $this->totals(clone $query),
-            'invoices' => $query
-                ->with(['vendor', 'transactions', 'payments.recorder'])
-                ->orderByDesc('invoice_date')
-                ->orderByDesc('id')
-                ->paginate(25)
-                ->withQueryString(),
+            'invoices' => $invoices,
+            'tariffCalculatedAmounts' => $tariffCalculatedAmounts,
         ]);
     }
 
@@ -47,10 +65,11 @@ class InvoiceReportController extends Controller
             fputcsv($output, [
                 'Vendor',
                 'Transaksi terkait',
+                'Perhitungan tarif per transaksi (referensi)',
                 'Nomor invoice',
                 'Tanggal invoice',
                 'Jatuh tempo',
-                'Biaya layanan',
+                'Biaya layanan historis',
                 'Total tagihan',
                 'Total dibayar',
                 'Sisa tagihan',
@@ -69,10 +88,15 @@ class InvoiceReportController extends Controller
                         $serviceCost = $invoice->transactions->sum(
                             fn ($transaction): float => (float) $transaction->pivot->service_cost,
                         );
+                        $tariffCalculations = $invoice->transactions
+                            ->map(fn (TransportTransaction $transaction): ?string => $this->formatTariffCalculation($transaction))
+                            ->filter()
+                            ->implode('; ');
 
                         fputcsv($output, [
                             $this->safeCsvCell($invoice->vendor->name),
                             $this->safeCsvCell($invoice->transactions->pluck('transaction_number')->implode('; ')),
+                            $this->safeCsvCell($tariffCalculations),
                             $this->safeCsvCell($invoice->invoice_number),
                             $invoice->invoice_date?->toDateString(),
                             $invoice->due_date?->toDateString(),
@@ -203,5 +227,19 @@ class InvoiceReportController extends Controller
         }
 
         return $value;
+    }
+
+    private function formatTariffCalculation(TransportTransaction $transaction): ?string
+    {
+        if (! is_numeric($transaction->pivot->tariff_rate) || ! is_numeric($transaction->pivot->net_weight)) {
+            return null;
+        }
+
+        $cents = $this->vendorRateCalculator->calculateCents(
+            (string) $transaction->pivot->net_weight,
+            (string) $transaction->pivot->tariff_rate,
+        );
+
+        return $transaction->transaction_number.': Rp'.number_format($cents / 100, 2, ',', '.');
     }
 }

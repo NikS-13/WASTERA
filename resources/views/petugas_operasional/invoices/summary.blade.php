@@ -53,7 +53,7 @@
     <div class="table-wrap">
         <table>
             <thead>
-                <tr><th>Nomor transaksi</th><th>Jadwal</th><th>Nama Barang</th><th class="right">Biaya layanan</th><th class="right">Porsi tagihan</th></tr>
+                <tr><th>Nomor transaksi</th><th>Jadwal</th><th>Nama Barang</th><th class="right">Perhitungan tarif (referensi)</th><th class="right">Biaya layanan historis</th><th class="right">Alokasi historis</th></tr>
             </thead>
             <tbody>
                 @foreach ($invoice->transactions as $transaction)
@@ -61,8 +61,16 @@
                         <td>{{ $transaction->transaction_number }}</td>
                         <td>{{ $transaction->scheduled_at?->timezone('Asia/Jakarta')->format('d M Y, H:i') ?: '—' }} WIB</td>
                         <td>{{ $transaction->wasteType?->name ?: '—' }}</td>
+                        <td class="right">
+                            @if (isset($tariffCalculatedAmounts[$transaction->id]))
+                                Rp{{ number_format((float) $tariffCalculatedAmounts[$transaction->id], 2, ',', '.') }}
+                                <br><span class="muted">{{ \App\Support\WeightFormatter::format($transaction->pivot->net_weight) }} kg ÷ 1.000 × Rp{{ number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.') }}/ton</span>
+                            @else
+                                —
+                            @endif
+                        </td>
                         <td class="right">{{ $transaction->pivot->service_cost !== null ? 'Rp '.number_format((float) $transaction->pivot->service_cost, 2, ',', '.') : '—' }}</td>
-                        <td class="right">{{ $transaction->pivot->billed_amount !== null ? 'Rp '.number_format((float) $transaction->pivot->billed_amount, 2, ',', '.') : '—' }}</td>
+                        <td class="right">{{ $transaction->pivot->billed_amount !== null ? 'Rp '.number_format((float) $transaction->pivot->billed_amount, 2, ',', '.') : 'Tidak dialokasikan per transaksi' }}</td>
                     </tr>
                 @endforeach
             </tbody>

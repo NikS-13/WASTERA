@@ -5,7 +5,7 @@
 
 @section('content')
     <div class="internal-page-heading">
-        <div><span class="internal-eyebrow">ADMINISTRASI PEMBAYARAN</span><h1>Biaya dan tagihan vendor</h1><p>Tagihan gabungan ditampilkan sekali dengan alokasi per transaksi dan riwayat pembayaran. Nilai ditampilkan dalam Rupiah; WASTERA tidak menjalankan pembayaran otomatis.</p></div>
+        <div><span class="internal-eyebrow">ADMINISTRASI PEMBAYARAN</span><h1>Biaya dan tagihan vendor</h1><p>Tagihan gabungan ditampilkan sekali. Total invoice resmi tidak dibagi otomatis ke tiap transaksi; perhitungan tarif ditampilkan sebagai referensi, dan alokasi historis tetap dipertahankan. Nilai ditampilkan dalam Rupiah; pembayaran tetap melalui alur pembayaran yang tersedia.</p></div>
         @if (auth()->user()->hasPermission('invoices.reports.export'))<a class="internal-button" href="{{ route('reports.invoices.export', request()->query()) }}">Ekspor CSV</a>@endif
     </div>
     <section class="internal-panel">
@@ -24,7 +24,7 @@
         </form>
     </section>
     <section class="internal-tonnage-summary internal-section-gap">
-        <article><span>Total biaya layanan tercatat</span><strong>Rp {{ number_format((float) $totals->service_cost_total, 2, ',', '.') }}</strong><small>Jumlah biaya per transaksi pada invoice terfilter</small></article>
+        <article><span>Total biaya layanan historis</span><strong>Rp {{ number_format((float) $totals->service_cost_total, 2, ',', '.') }}</strong><small>Biaya layanan per transaksi yang memang pernah tercatat</small></article>
         <article><span>Total nilai tagihan</span><strong>Rp {{ number_format((float) $totals->billed_amount_total, 2, ',', '.') }}</strong><small>Setiap invoice gabungan dihitung satu kali</small></article>
         <article><span>Total pembayaran tercatat</span><strong>Rp {{ number_format((float) $totals->paid_total, 2, ',', '.') }}</strong><small>Hanya pembayaran berstatus dibayar</small></article>
         <article><span>Sisa tagihan</span><strong>Rp {{ number_format((float) $totals->outstanding_total, 2, ',', '.') }}</strong><small>{{ number_format((int) $totals->overdue_count) }} invoice melewati jatuh tempo</small></article>
@@ -46,11 +46,17 @@
                                     <br><strong>{{ $daysUntilDue < 0 ? 'Terlambat '.abs($daysUntilDue).' hari' : ($daysUntilDue === 0 ? 'Jatuh tempo hari ini' : 'Jatuh tempo dalam '.$daysUntilDue.' hari') }}</strong>
                                 @endif
                             </td>
-                            <td data-label="Transaksi dan alokasi">
+                            <td data-label="Transaksi dan referensi tarif">
                                 @foreach ($invoice->transactions as $transaction)
-                                    <div>{{ $transaction->transaction_number }} · {{ $transaction->pivot->billed_amount !== null ? 'Rp '.number_format((float) $transaction->pivot->billed_amount, 2, ',', '.') : 'alokasi lama tidak tersedia' }}</div>
+                                    <div>
+                                        <strong>{{ $transaction->transaction_number }}</strong>
+                                        @if (isset($tariffCalculatedAmounts[$invoice->id][$transaction->id]))
+                                            <br><small>Perhitungan tarif (referensi): Rp{{ number_format($tariffCalculatedAmounts[$invoice->id][$transaction->id] / 100, 2, ',', '.') }}</small>
+                                        @endif
+                                        <br><small>Alokasi historis: {{ $transaction->pivot->billed_amount !== null ? 'Rp '.number_format((float) $transaction->pivot->billed_amount, 2, ',', '.') : 'tidak dicatat per transaksi' }}</small>
+                                    </div>
                                 @endforeach
-                                <small>Biaya jasa: Rp {{ number_format((float) $invoice->transactions->sum(fn ($transaction) => (float) $transaction->pivot->service_cost), 2, ',', '.') }}</small>
+                                <small>Biaya layanan historis: Rp {{ number_format((float) $invoice->transactions->sum(fn ($transaction) => (float) $transaction->pivot->service_cost), 2, ',', '.') }}</small>
                             </td>
                             <td data-label="Total tagihan">{{ $invoice->total_amount !== null ? 'Rp '.number_format((float) $invoice->total_amount, 2, ',', '.') : 'Belum tercatat' }}</td>
                             <td data-label="Pembayaran">Dibayar Rp {{ number_format((float) $invoice->paid_amount, 2, ',', '.') }}<br>Sisa {{ $invoice->outstanding_amount !== null ? 'Rp '.number_format((float) $invoice->outstanding_amount, 2, ',', '.') : '—' }}
