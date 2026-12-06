@@ -81,6 +81,7 @@ class MasterDataController extends Controller
         $definition = $this->definition($resource);
         $this->authorizeAdministrator($resource);
         $this->clearWarehouseForDestinationLocation($request, $resource);
+        $this->normalizeVendorRateInput($request, $resource);
         $data = $this->validatedData(
             $request,
             $this->rules($definition),
@@ -137,6 +138,7 @@ class MasterDataController extends Controller
         $model = $definition['model'];
         $item = $model::findOrFail($record);
         $this->clearWarehouseForDestinationLocation($request, $resource);
+        $this->normalizeVendorRateInput($request, $resource);
         $data = $this->validatedData(
             $request,
             $this->rules($definition, $item, $resource),
@@ -441,9 +443,9 @@ class MasterDataController extends Controller
                     ],
                     'rate' => [
                         'label' => 'Tarif jasa pengangkutan per ton (Rp)',
-                        'type' => 'number',
-                        'rules' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
-                        'help' => 'Biaya jasa vendor per ton Netto, digunakan untuk perhitungan invoice otomatis. Bukan harga jual limbah.',
+                        'type' => 'text',
+                        'rules' => ['required', 'integer', 'min:0', 'max:9999999999999'],
+                        'help' => 'Masukkan Rupiah bulat, misalnya 150000 atau 150.000. Biaya jasa vendor per ton Netto; bukan harga jual limbah.',
                     ],
                     'effective_from' => ['label' => 'Berlaku sejak', 'type' => 'date', 'rules' => ['required', 'date']],
                     'effective_to' => ['label' => 'Berlaku sampai (opsional)', 'type' => 'date', 'rules' => ['nullable', 'date', 'after_or_equal:effective_from']],
@@ -621,6 +623,25 @@ class MasterDataController extends Controller
     {
         if ($resource === 'locations' && $request->input('location_type') === 'tujuan') {
             $request->merge(['warehouse_id' => null]);
+        }
+    }
+
+    private function normalizeVendorRateInput(Request $request, string $resource): void
+    {
+        if ($resource !== 'vendor-rates') {
+            return;
+        }
+
+        $rate = $request->input('rate');
+
+        if (! is_string($rate) && ! is_int($rate)) {
+            return;
+        }
+
+        $rate = trim((string) $rate);
+
+        if (preg_match('/^\d{1,3}(?:\.\d{3})+$/', $rate) === 1) {
+            $request->merge(['rate' => str_replace('.', '', $rate)]);
         }
     }
 

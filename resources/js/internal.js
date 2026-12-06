@@ -230,6 +230,275 @@ document.querySelectorAll('[data-weight-input]').forEach((input) => {
     });
 });
 
+const normalizeIntegerRupiah = (value) => {
+    const trimmed = value.trim().replace(/^Rp\s*/i, '').replace(/\s/g, '');
+
+    if (/^\d+$/.test(trimmed)) {
+        return trimmed;
+    }
+
+    return /^\d{1,3}(?:\.\d{3})+$/.test(trimmed)
+        ? trimmed.replace(/\./g, '')
+        : null;
+};
+
+const formatIntegerRupiah = (value) => {
+    const normalized = normalizeIntegerRupiah(value);
+
+    return normalized === null
+        ? value
+        : normalized.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+document.querySelectorAll('[data-rupiah-integer]').forEach((input) => {
+    if (input instanceof HTMLInputElement) {
+        input.value = formatIntegerRupiah(input.value);
+    }
+});
+
+document.addEventListener('focusin', (event) => {
+    const input = event.target;
+
+    if (input instanceof HTMLInputElement && input.matches('[data-rupiah-integer]')) {
+        input.value = normalizeIntegerRupiah(input.value) ?? input.value;
+    }
+});
+
+document.addEventListener('focusout', (event) => {
+    const input = event.target;
+
+    if (input instanceof HTMLInputElement && input.matches('[data-rupiah-integer]')) {
+        input.value = formatIntegerRupiah(input.value);
+    }
+});
+
+document.addEventListener('submit', (event) => {
+    if (!(event.target instanceof HTMLFormElement)) {
+        return;
+    }
+
+    event.target.querySelectorAll('[data-rupiah-integer]').forEach((input) => {
+        if (input instanceof HTMLInputElement) {
+            input.value = normalizeIntegerRupiah(input.value) ?? input.value;
+        }
+    });
+}, true);
+
+const parseRupiahCents = (value) => {
+    const amount = value.trim().replace(/^Rp\s*/i, '').replace(/\s/g, '');
+    let normalized;
+
+    if (/^\d+(?:,\d{1,2})?$/.test(amount)) {
+        normalized = amount.replace(',', '.');
+    } else if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(amount)) {
+        normalized = amount.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d+\.\d{1,2}$/.test(amount)) {
+        normalized = amount;
+    } else {
+        return null;
+    }
+
+    const [whole, fraction = ''] = normalized.split('.');
+    const cents = (Number(whole) * 100) + Number((fraction + '00').slice(0, 2));
+
+    return Number.isSafeInteger(cents) ? cents : null;
+};
+
+const parseWeightMilliKg = (value) => {
+    const normalized = value.trim().replace(',', '.');
+
+    if (!/^\d+(?:\.\d{1,3})?$/.test(normalized)) {
+        return null;
+    }
+
+    const [whole, fraction = ''] = normalized.split('.');
+    const milliKg = (Number(whole) * 1000) + Number((fraction + '000').slice(0, 3));
+
+    return Number.isSafeInteger(milliKg) ? milliKg : null;
+};
+
+const formatRupiahCents = (cents) => {
+    const wholeRupiah = Math.floor(cents / 100);
+    const fraction = cents % 100;
+    const formattedWhole = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(wholeRupiah);
+
+    return `Rp${formattedWhole}${fraction ? `,${String(fraction).padStart(2, '0')}` : ''}`;
+};
+
+const invoiceRateForm = document.querySelector('[data-vendor-invoice-calculator]');
+
+if (invoiceRateForm instanceof HTMLFormElement) {
+    const rateSelect = invoiceRateForm.querySelector('#vendor-rate-id');
+    const summary = invoiceRateForm.querySelector('[data-vendor-invoice-calculation-summary]');
+    const rows = [...invoiceRateForm.querySelectorAll('[data-invoice-transaction]')];
+    const selectedRows = () => rows.filter((row) => row.querySelector('[data-invoice-transaction-toggle]')?.checked);
+
+    const updateInvoiceRateCalculation = () => {
+        if (!(rateSelect instanceof HTMLSelectElement) || !(summary instanceof HTMLElement)) {
+            return;
+        }
+
+        const selected = selectedRows();
+        const rateOption = rateSelect.selectedOptions[0];
+        const rateSelected = rateSelect.value !== '' && rateOption instanceof HTMLOptionElement;
+
+        rows.forEach((row) => {
+            const checkbox = row.querySelector('[data-invoice-transaction-toggle]');
+            const allocation = row.querySelector('.invoice-official-allocation');
+            const serviceCost = row.querySelector('.invoice-service-cost');
+            const isChecked = checkbox instanceof HTMLInputElement && checkbox.checked;
+            const hasExistingServiceCost = row.dataset.serviceCostExisting === '1';
+
+            if (allocation instanceof HTMLInputElement) {
+                allocation.disabled = !isChecked;
+                allocation.required = isChecked;
+            }
+
+            if (serviceCost instanceof HTMLInputElement) {
+                serviceCost.disabled = !isChecked || rateSelected || hasExistingServiceCost;
+                serviceCost.required = isChecked && !rateSelected && !hasExistingServiceCost;
+            }
+        });
+
+        const setSummary = (name, value) => {
+            const element = summary.querySelector(`[data-${name}]`);
+
+            if (element instanceof HTMLElement) {
+                element.textContent = value;
+            }
+        };
+        const invoiceTotal = selected.reduce((total, row) => {
+            const input = row.querySelector('.invoice-official-allocation');
+            const cents = input instanceof HTMLInputElement ? parseRupiahCents(input.value) : null;
+
+            return cents === null ? total : total + cents;
+        }, 0);
+        const enteredAllocations = selected
+            .map((row) => row.querySelector('.invoice-official-allocation'))
+            .filter((input) => input instanceof HTMLInputElement && input.value.trim() !== '');
+
+        setSummary(
+            'official-invoice-total',
+            enteredAllocations.length === 0 || enteredAllocations.length !== selected.length
+                ? 'Belum diisi lengkap'
+                : formatRupiahCents(invoiceTotal),
+        );
+
+        if (!rateSelected) {
+            setSummary('rate-calculation-status', selected.length === 0
+                ? 'Pilih setidaknya satu transaksi. Tarif belum dipilih.'
+                : 'Tarif belum dipilih. Perhitungan tarif tidak tersedia.');
+            setSummary('rate-tare', '—');
+            setSummary('rate-gross', '—');
+            setSummary('rate-net', '—');
+            setSummary('rate-conversion', '—');
+            setSummary('rate-per-ton', '—');
+            setSummary('rate-total', '—');
+
+            return;
+        }
+
+        if (selected.length === 0) {
+            setSummary('rate-calculation-status', 'Pilih setidaknya satu transaksi untuk menghitung tarif.');
+            setSummary('rate-tare', '—');
+            setSummary('rate-gross', '—');
+            setSummary('rate-net', '—');
+            setSummary('rate-conversion', '—');
+            setSummary('rate-per-ton', '—');
+            setSummary('rate-total', '—');
+
+            return;
+        }
+
+        const wasteTypeId = rateOption.dataset.wasteTypeId;
+        const effectiveFrom = rateOption.dataset.effectiveFrom || '';
+        const effectiveTo = rateOption.dataset.effectiveTo || '';
+        const hasValidRateForAll = selected.every((row) => row.dataset.wasteTypeId === wasteTypeId
+            && row.dataset.scheduledDate >= effectiveFrom
+            && (effectiveTo === '' || row.dataset.scheduledDate <= effectiveTo));
+
+        if (!hasValidRateForAll) {
+            setSummary('rate-calculation-status', 'Tarif ini tidak berlaku untuk material, klasifikasi, atau periode salah satu transaksi yang dipilih.');
+            setSummary('rate-tare', '—');
+            setSummary('rate-gross', '—');
+            setSummary('rate-net', '—');
+            setSummary('rate-conversion', '—');
+            setSummary('rate-per-ton', '—');
+            setSummary('rate-total', '—');
+
+            return;
+        }
+
+        const weightValues = selected.map((row) => ({
+            tare: parseWeightMilliKg(row.dataset.tareWeight || ''),
+            gross: parseWeightMilliKg(row.dataset.grossWeight || ''),
+            net: parseWeightMilliKg(row.dataset.netWeight || ''),
+        }));
+
+        if (weightValues.some((weight) => weight.tare === null || weight.gross === null || weight.net === null)) {
+            setSummary('rate-calculation-status', 'Data timbang terverifikasi belum lengkap; perhitungan tarif tidak tersedia.');
+            setSummary('rate-tare', '—');
+            setSummary('rate-gross', '—');
+            setSummary('rate-net', '—');
+            setSummary('rate-conversion', '—');
+            setSummary('rate-per-ton', '—');
+            setSummary('rate-total', '—');
+
+            return;
+        }
+
+        const rateCents = parseRupiahCents(rateOption.dataset.rateValue || '');
+        if (rateCents === null || weightValues.some((weight) => !Number.isSafeInteger(weight.net * rateCents))) {
+            setSummary('rate-calculation-status', 'Nilai tarif atau berat terlalu besar untuk dihitung.');
+            setSummary('rate-tare', '—');
+            setSummary('rate-gross', '—');
+            setSummary('rate-net', '—');
+            setSummary('rate-conversion', '—');
+            setSummary('rate-per-ton', '—');
+            setSummary('rate-total', '—');
+
+            return;
+        }
+
+        const totalTareMilliKg = weightValues.reduce((total, weight) => total + weight.tare, 0);
+        const totalGrossMilliKg = weightValues.reduce((total, weight) => total + weight.gross, 0);
+        const totalNetMilliKg = weightValues.reduce((total, weight) => total + weight.net, 0);
+        const calculatedCents = weightValues.reduce(
+            (total, weight) => total + Math.round((weight.net * rateCents) / 1000000),
+            0,
+        );
+        const formatKg = (milliKg) => `${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(milliKg / 1000)} kg`;
+        const formatTon = (milliKg) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 6 }).format(milliKg / 1000000);
+
+        if (!Number.isSafeInteger(calculatedCents)) {
+            setSummary('rate-calculation-status', 'Nilai tarif atau berat terlalu besar untuk dihitung.');
+            setSummary('rate-tare', '—');
+            setSummary('rate-gross', '—');
+            setSummary('rate-net', '—');
+            setSummary('rate-conversion', '—');
+            setSummary('rate-per-ton', '—');
+            setSummary('rate-total', '—');
+
+            return;
+        }
+
+        setSummary('rate-calculation-status', 'Hasil ini hanya pembanding; nominal invoice resmi mengikuti dokumen vendor.');
+        setSummary('rate-tare', formatKg(totalTareMilliKg));
+        setSummary('rate-gross', formatKg(totalGrossMilliKg));
+        setSummary('rate-net', formatKg(totalNetMilliKg));
+        setSummary('rate-conversion', `${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(totalNetMilliKg / 1000)} ÷ 1.000 = ${formatTon(totalNetMilliKg)} ton`);
+        setSummary('rate-per-ton', `${formatRupiahCents(rateCents)}/ton`);
+        setSummary('rate-total', formatRupiahCents(calculatedCents));
+    };
+
+    rateSelect?.addEventListener('change', updateInvoiceRateCalculation);
+    rows.forEach((row) => {
+        row.querySelector('[data-invoice-transaction-toggle]')?.addEventListener('change', updateInvoiceRateCalculation);
+        row.querySelector('.invoice-official-allocation')?.addEventListener('input', updateInvoiceRateCalculation);
+    });
+    updateInvoiceRateCalculation();
+}
+
 const nettoForm = document.querySelector('[data-netto-form]');
 
 if (nettoForm instanceof HTMLFormElement) {

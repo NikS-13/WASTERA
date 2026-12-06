@@ -18,6 +18,14 @@
         @foreach ($definition['fields'] as $field => $metadata)
             @php($fieldId = $formIdPrefix.'-'.$field)
             @php($value = $metadata['type'] === 'password' ? '' : ($oldInputMatchesForm ? old($field, $record->{$field}) : $record->{$field}))
+            @php($isVendorRate = $resource === 'vendor-rates' && $field === 'rate')
+            @php($hasVendorRateOldInput = $isVendorRate && $oldInputMatchesForm && session()->hasOldInput($field))
+            @if ($isVendorRate && ! $hasVendorRateOldInput && (string) $value !== '')
+                @php($normalizedRate = preg_replace('/\.00$/', '', (string) $value))
+                @if (preg_match('/^\d+$/', $normalizedRate) === 1)
+                    @php($value = number_format((int) $normalizedRate, 0, ',', '.'))
+                @endif
+            @endif
             @if ($metadata['type'] === 'hidden')
                 <input id="{{ $fieldId }}" name="{{ $field }}" type="hidden" value="{{ $value }}">
                 @continue
@@ -60,7 +68,7 @@
                         @endif
                     </select>
                 @else
-                    <input id="{{ $fieldId }}" name="{{ $field }}" type="{{ $metadata['type'] }}" value="{{ $value }}" @if ($metadata['type'] === 'password') autocomplete="new-password" @endif @if ($metadata['type'] === 'number') step="any" min="0" @endif @required(in_array('required', $metadata['rules'], true))>
+                    <input id="{{ $fieldId }}" name="{{ $field }}" type="{{ $metadata['type'] }}" value="{{ $value }}" @if ($metadata['type'] === 'password') autocomplete="new-password" @endif @if ($metadata['type'] === 'number') step="any" min="0" @endif @if ($isVendorRate) inputmode="numeric" placeholder="150.000" data-rupiah-integer autocomplete="off" @endif @required(in_array('required', $metadata['rules'], true))>
                 @endif
                 @if ($metadata['help'] ?? false)
                     <small class="internal-field-help">{{ $metadata['help'] }}</small>

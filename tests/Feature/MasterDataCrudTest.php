@@ -49,6 +49,55 @@ class MasterDataCrudTest extends TestCase
         $this->assertDatabaseCount('waste_types', 2);
     }
 
+    public function test_vendor_rates_accept_grouped_or_plain_integer_rupiah_and_display_without_decimal_zeros(): void
+    {
+        $this->actingAs($this->administrator(), 'admin');
+        $vendor = Vendor::query()->create(['name' => 'Vendor Tarif Bulat', 'is_active' => true]);
+        $wasteType = WasteType::query()->create([
+            'name' => 'Material Tarif Bulat',
+            'category' => 'B3',
+            'is_active' => true,
+        ]);
+        $payload = [
+            'vendor_id' => $vendor->getKey(),
+            'waste_type_id' => $wasteType->getKey(),
+            'effective_from' => '2026-01-01',
+        ];
+
+        $this->postJson(route('admin.master-data.store', 'vendor-rates'), [
+            ...$payload,
+            'rate' => '150.000',
+        ])->assertCreated();
+
+        $rateId = (int) DB::table('vendor_rates')->value('id');
+        $this->assertSame(150000.0, (float) DB::table('vendor_rates')->where('id', $rateId)->value('rate'));
+
+        $this->get(route('admin.master-data.edit', ['vendor-rates', $rateId]))
+            ->assertOk()
+            ->assertSee('value="150.000"', false);
+
+        $this->putJson(route('admin.master-data.update', ['vendor-rates', $rateId]), [
+            ...$payload,
+            'rate' => '150000',
+        ])->assertOk();
+
+        $this->assertSame(150000.0, (float) DB::table('vendor_rates')->where('id', $rateId)->value('rate'));
+        $this->get(route('admin.master-data.index', 'vendor-rates'))
+            ->assertOk()
+            ->assertSee('Rp150.000');
+
+        $this->postJson(route('admin.master-data.store', 'vendor-rates'), [
+            ...$payload,
+            'rate' => '-150000',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('rate');
+        $this->postJson(route('admin.master-data.store', 'vendor-rates'), [
+            ...$payload,
+            'rate' => '150.00',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('rate');
+    }
+
     public function test_vehicle_can_be_created_and_edited_with_only_required_master_data_fields(): void
     {
         $this->actingAs($this->administrator(), 'admin');
@@ -534,7 +583,7 @@ class MasterDataCrudTest extends TestCase
                 'waste_type_id' => $wasteTypeId,
                 'rate' => '12000',
                 'effective_from' => '2026-01-01',
-            ], '12000.00'],
+            ], 'Rp12.000'],
         ];
 
         foreach ($updates as $resource => [$recordId, $data, $expectedListValue]) {

@@ -7,12 +7,16 @@ use App\Models\TransportTransaction;
 use App\Models\User;
 use App\Models\VendorInvoice;
 use App\Models\VendorRate;
+use App\Support\VendorRateCalculator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class VendorInvoiceAutomationService
 {
-    public function __construct(private readonly AuditTrail $auditTrail) {}
+    public function __construct(
+        private readonly AuditTrail $auditTrail,
+        private readonly VendorRateCalculator $vendorRateCalculator,
+    ) {}
 
     public function prepareForTransaction(TransportTransaction $transaction, ?User $actor = null): ?VendorInvoice
     {
@@ -95,9 +99,7 @@ class VendorInvoiceAutomationService
             }
 
             $netWeight = (string) $approvedWeighing->net_weight;
-            $netMilli = $this->toMilliUnits($netWeight);
-            $rateCents = $this->toCents((string) $rate->rate);
-            $billedCents = (int) round(($netMilli * $rateCents) / 1000);
+            $billedCents = $this->vendorRateCalculator->calculateCents($netWeight, (string) $rate->rate);
 
             if ($billedCents <= 0) {
                 throw new \RuntimeException('Tarif vendor menghasilkan total invoice yang tidak valid.');
@@ -155,26 +157,6 @@ class VendorInvoiceAutomationService
     private function nowJakarta()
     {
         return now('Asia/Jakarta');
-    }
-
-    private function toCents(string $amount): int
-    {
-        $normalized = str_replace([' ', ','], ['', '.'], trim($amount));
-        $parts = explode('.', $normalized, 2);
-        $whole = preg_replace('/\D/', '', $parts[0] ?: '0') ?: '0';
-        $fraction = substr(($parts[1] ?? '').str_pad('', 2, '0'), 0, 2);
-
-        return ((int) $whole * 100) + (int) str_pad($fraction, 2, '0', STR_PAD_RIGHT);
-    }
-
-    private function toMilliUnits(string $amount): int
-    {
-        $normalized = str_replace(',', '.', $amount);
-        $parts = explode('.', $normalized, 2);
-        $whole = preg_replace('/\D/', '', $parts[0] ?: '0') ?: '0';
-        $fraction = str_pad(substr($parts[1] ?? '', 0, 3), 3, '0');
-
-        return ((int) $whole * 1000) + (int) $fraction;
     }
 
     private function centsToAmount(int $cents): string

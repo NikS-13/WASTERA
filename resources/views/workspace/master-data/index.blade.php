@@ -39,7 +39,15 @@
                     @forelse ($records as $record)
                         <tr>
                             @foreach ($definition['columns'] as $column => $label)
-                                <td data-label="{{ $label }}">{{ data_get($record, $column) ?: '—' }}</td>
+                                <td data-label="{{ $label }}">
+                                    @if ($resource === 'vendor-rates' && $column === 'rate')
+                                        @php($rateValue = preg_replace('/\.00$/', '', (string) $record->rate))
+                                        @php($rateParts = explode('.', $rateValue, 2))
+                                        Rp{{ number_format((int) $rateParts[0], 0, ',', '.') }}@if (($rateParts[1] ?? '') !== ''){{ ','.$rateParts[1] }}@endif
+                                    @else
+                                        {{ data_get($record, $column) ?: '—' }}
+                                    @endif
+                                </td>
                             @endforeach
                             <td data-label="Status"><span @class(['internal-status-pill', 'is-active' => $record->is_active, 'is-inactive' => ! $record->is_active])>{{ $record->is_active ? 'Aktif' : 'Nonaktif' }}</span></td>
                             <td data-label="Tindakan">
