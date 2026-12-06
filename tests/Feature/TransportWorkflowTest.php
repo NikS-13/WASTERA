@@ -1716,7 +1716,10 @@ class TransportWorkflowTest extends TestCase
                     'stage' => $stage,
                     'weight' => $correction['weight'],
                 ])
-                ->assertSessionHasNoErrors();
+                ->assertSessionHasNoErrors()
+                ->assertSessionHas('status', $stage === 'tare'
+                    ? 'Perubahan Tara berhasil disimpan. Periksa hasil terbaru sebelum persetujuan akhir.'
+                    : 'Perubahan Bruto berhasil disimpan. Periksa Bruto dan Netto terbaru sebelum persetujuan akhir.');
 
             $correctedRecord = $record->fresh();
             $this->assertSame($correction['net'], $correctedRecord->net_weight);
@@ -1748,6 +1751,30 @@ class TransportWorkflowTest extends TestCase
             $latestApproval = $transaction->approvals()->latest('id')->firstOrFail();
             $this->assertSame($correction['net'], $latestApproval->actual_tonnage);
             $this->assertSame(TransactionStatus::Approved, $transaction->fresh()->status);
+
+            foreach ([$operator, $weigher, $supervisor] as $user) {
+                $this->actingAs($user, 'web')
+                    ->get(route('transactions.show', $transaction))
+                    ->assertOk()
+                    ->assertViewHas('progressTimeline', static fn (array $timeline): bool => $timeline[4]['status'] === 'completed'
+                        && $timeline[6]['status'] === 'completed'
+                        && $timeline[8]['status'] === 'completed');
+            }
+
+            $this->actingAs($supervisor, 'web')
+                ->get(route('transactions.show', $transaction))
+                ->assertOk()
+                ->assertSee('Lihat Dokumen Timbang 1')
+                ->assertSee('Unduh Dokumen Timbang 1')
+                ->assertSee('Lihat Dokumen Timbang 2')
+                ->assertSee('Unduh Dokumen Timbang 2');
+
+            $this->actingAs($supervisor, 'web')
+                ->patch(route('weighing.correct', [$transaction, $record]), [
+                    'stage' => $stage,
+                    'weight' => '-1',
+                ])
+                ->assertSessionHasErrors('weight');
         }
     }
 
@@ -2035,6 +2062,12 @@ class TransportWorkflowTest extends TestCase
             'verification_status' => 'Belum diverifikasi Supervisor',
             'verificationStatus' => 'Belum diverifikasi Supervisor',
         ])->render();
+        $this->assertStringContainsString('<h1>Dokumen Timbang 2</h1>', $renderedDocument);
+        $this->assertStringNotContainsString('Dokumen Timbang 2 · Bruto', $renderedDocument);
+        $this->assertStringContainsString('<th>Tara (Kg)</th><td>100</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Bruto (Kg)</th><td>500</td>', $renderedDocument);
+        $this->assertStringContainsString('<th>Netto (Bruto', $renderedDocument);
+        $this->assertStringContainsString('<strong>400</strong>', $renderedDocument);
         $this->assertStringContainsString('Belum diverifikasi Supervisor', $renderedDocument);
         $this->assertStringContainsString('<th>Status verifikasi</th><td>Belum diverifikasi Supervisor</td>', $renderedDocument);
         $this->assertStringNotContainsString('Perusahaan asal', $renderedDocument);
@@ -2053,7 +2086,7 @@ class TransportWorkflowTest extends TestCase
         $refreshedMetadata = json_decode($disk->get($metadataPath), true, flags: JSON_THROW_ON_ERROR);
 
         $this->assertStringStartsWith('%PDF', $refreshedPdf);
-        $this->assertSame(4, $refreshedMetadata['presentation_version']);
+        $this->assertSame(5, $refreshedMetadata['presentation_version']);
 
         $unauthorizedUser = User::factory()->create([
             'role' => Role::Operational,

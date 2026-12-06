@@ -315,13 +315,13 @@
                                 @php($tareResultVersions = $record->resultDocuments->where('snapshot', 'tare')->sortBy('version'))
                                 @php($latestTareResult = $tareResultVersions->last())
                                 <div class="internal-evidence-history">
-                                    <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $latestTareResult?->version]) }}" target="_blank" rel="noopener">Lihat Tara</a>
-                                    <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $latestTareResult?->version, 'download' => 1]) }}">Unduh Tara</a>
+                                    <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $latestTareResult?->version]) }}" target="_blank" rel="noopener">Lihat Dokumen Timbang 1</a>
+                                    <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'tare', 'version' => $latestTareResult?->version, 'download' => 1]) }}">Unduh Dokumen Timbang 1</a>
                                     @if ($record->gross_weight !== null)
                                         @php($grossResultVersions = $record->resultDocuments->where('snapshot', 'gross')->sortBy('version'))
                                         @php($latestGrossResult = $grossResultVersions->last())
-                                        <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $latestGrossResult?->version]) }}" target="_blank" rel="noopener">Lihat Bruto</a>
-                                        <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $latestGrossResult?->version, 'download' => 1]) }}">Unduh Bruto</a>
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $latestGrossResult?->version]) }}" target="_blank" rel="noopener">Lihat Dokumen Timbang 2</a>
+                                        <a class="internal-table-link" href="{{ route('weighing.result-document', ['transaction' => $transaction, 'record' => $record, 'snapshot' => 'gross', 'version' => $latestGrossResult?->version, 'download' => 1]) }}">Unduh Dokumen Timbang 2</a>
                                     @endif
                                 </div>
                             @endif

@@ -18,7 +18,7 @@
     @php($origin = $transportSnapshot['origin'])
     @php($destination = $transportSnapshot['destination'])
     @php($warehouse = $transportSnapshot['warehouse'])
-    <h1>{{ $stage === 'tare' ? 'Dokumen Timbang 1 · Tara' : ($stage === 'gross' ? 'Dokumen Timbang 2 · Bruto' : 'Bukti Penimbangan') }}</h1>
+    <h1>{{ $stage === 'tare' ? 'Dokumen Timbang 1' : ($stage === 'gross' ? 'Dokumen Timbang 2' : 'Bukti Penimbangan') }}</h1>
     <p>Dokumen dibuat otomatis dari catatan penimbangan WASTERA.</p>
 
     @if (in_array($stage, ['tare', 'gross'], true))

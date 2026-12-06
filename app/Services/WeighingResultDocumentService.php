@@ -17,7 +17,7 @@ use RuntimeException;
 
 class WeighingResultDocumentService
 {
-    private const PRESENTATION_VERSION = 4;
+    private const PRESENTATION_VERSION = 5;
 
     private const RELATIONS = [
         'vendor',

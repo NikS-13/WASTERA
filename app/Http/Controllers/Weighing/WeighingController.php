@@ -279,7 +279,13 @@ class WeighingController extends Controller
             );
         });
 
-        return back()->with('status', 'Perubahan hasil timbang tersimpan. Verifikasi sebelumnya dibatalkan dan harus dilakukan kembali.');
+        $statusMessage = $request->user()->role === Role::Supervisor
+            ? ($stage === 'tare'
+                ? 'Perubahan Tara berhasil disimpan. Periksa hasil terbaru sebelum persetujuan akhir.'
+                : 'Perubahan Bruto berhasil disimpan. Periksa Bruto dan Netto terbaru sebelum persetujuan akhir.')
+            : 'Perubahan hasil timbang tersimpan. Verifikasi sebelumnya dibatalkan dan harus dilakukan kembali.';
+
+        return back()->with('status', $statusMessage);
     }
 
     public function requestCorrection(
