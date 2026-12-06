@@ -29,7 +29,13 @@
             <tr><th>No. Polisi</th><td>{{ $transportSnapshot['vehicle']['plate_number'] ?: '—' }}</td></tr>
             <tr><th>Nama Sopir</th><td>{{ $transportSnapshot['driver']['name'] ?? '—' }}</td></tr>
             <tr><th>Material</th><td>{{ $transportSnapshot['waste_type']['name'] ?: '—' }}</td></tr>
-            <tr><th>{{ $stage === 'tare' ? 'Tara (Kg)' : 'Bruto (Kg)' }}</th><td>{{ \App\Support\WeightFormatter::format($stage === 'tare' ? $record->tare_weight : $record->gross_weight) }}</td></tr>
+            @if ($stage === 'tare')
+                <tr><th>Tara (Kg)</th><td>{{ \App\Support\WeightFormatter::format($record->tare_weight) }}</td></tr>
+            @else
+                <tr><th>Bruto (Kg)</th><td>{{ \App\Support\WeightFormatter::format($record->gross_weight) }}</td></tr>
+                <tr><th>Tara (Kg)</th><td>{{ \App\Support\WeightFormatter::format($record->tare_weight) }}</td></tr>
+                <tr><th>Netto (Bruto − Tara) (Kg)</th><td><strong>{{ \App\Support\WeightFormatter::format($record->net_weight) }}</strong></td></tr>
+            @endif
             <tr><th>Waktu</th><td>{{ ($stage === 'tare' ? $record->tare_weighed_at : $record->gross_weighed_at)?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y, H:i:s') ?? 'Tidak tercatat' }} WIB</td></tr>
             @if (($stage === 'tare' ? $record->tare_corrected_at : $record->gross_corrected_at) !== null)
                 <tr><th>Terakhir diubah oleh</th><td>{{ ($stage === 'tare' ? $record->tareCorrector : $record->grossCorrector)?->name ?? 'Pengguna tidak lagi tersedia' }}</td></tr>

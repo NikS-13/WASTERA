@@ -29,7 +29,7 @@
                 <div class="internal-panel-heading">
                     <div><span class="internal-eyebrow">LANGKAH 1 · DATA DOKUMEN</span><h2>Catat informasi dari invoice yang diterima</h2></div>
                 </div>
-                <p class="internal-field-help">Masukkan nomor invoice dan tanggal sesuai dokumen vendor. Nomor invoice dapat dikosongkan jika memang tidak tersedia.</p>
+                <p class="internal-field-help">Masukkan nomor invoice sesuai dokumen vendor. Nomor invoice dapat dikosongkan jika memang tidak tersedia.</p>
             @endif
             <div class="internal-form-grid">
                 <div class="internal-field">
@@ -37,11 +37,13 @@
                     <input id="invoice-number" name="invoice_number" type="text" maxlength="100" value="{{ old('invoice_number', $invoice->invoice_number) }}">
                     @error('invoice_number')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
-                <div class="internal-field">
-                    <label for="invoice-date">Tanggal invoice</label>
-                    <input id="invoice-date" name="invoice_date" type="date" value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}">
-                    @error('invoice_date')<small class="internal-field-error">{{ $message }}</small>@enderror
-                </div>
+                @if (! $invoice->exists)
+                    <div class="internal-field">
+                        <label>Tanggal tagihan</label>
+                        <input type="text" value="{{ now('Asia/Jakarta')->locale('id')->translatedFormat('d F Y') }} WIB" disabled>
+                        <small class="internal-field-help">Ditentukan otomatis saat tagihan berhasil dicatat.</small>
+                    </div>
+                @endif
                 <div class="internal-field">
                     <label for="due-date">Tanggal jatuh tempo (opsional)</label>
                     <input id="due-date" name="due_date" type="date" value="{{ old('due_date', $invoice->due_date?->format('Y-m-d')) }}">
@@ -85,46 +87,46 @@
 
             @if (! $invoice->exists)
                 <div class="internal-panel-heading internal-section-gap">
-                    <div><span class="internal-eyebrow">LANGKAH 2 · RINCIAN TAGIHAN</span><h2>Bagikan nilai invoice ke pengangkutan</h2></div>
+                    <div><span class="internal-eyebrow">LANGKAH 2 · RINCIAN TAGIHAN</span><h2>Pilih tarif dan pengangkutan</h2></div>
                 </div>
                 <div class="invoice-step-guide">
                     <strong>Kapan invoice dicatat?</strong>
                     <p>Mulai pencatatan ini setelah invoice atau surat tagihan benar-benar diterima dari vendor. Pengangkutan harus sudah selesai. Jika vendor menggabungkan beberapa pengangkutan dalam satu invoice, pilih semua transaksi terkait dari vendor yang sama.</p>
-                    <ol>
-                        <li><strong>Biaya layanan</strong> adalah biaya jasa untuk satu pengangkutan, untuk laporan dan perbandingan vendor. Jika sudah pernah dicatat, nilainya ditampilkan dan tidak perlu diisi ulang.</li>
-                        <li><strong>Porsi invoice</strong> adalah bagian dari total tagihan vendor yang dibebankan ke pengangkutan tersebut. Total invoice dihitung dengan menjumlahkan semua porsi yang diisi.</li>
-                    </ol>
-                    <p class="invoice-step-example"><strong>Contoh:</strong> invoice gabungan bernilai 300 untuk dua pengangkutan. Isi porsi 100 pada transaksi pertama dan 200 pada transaksi kedua. Total yang tercatat menjadi 300. Ini contoh angka, bukan tarif atau mata uang resmi.</p>
                     <p class="invoice-step-next">Menyimpan invoice belum berarti dibayar. Catat pembayaran secara terpisah setelah ada informasi pembayaran aktual dari proses keuangan perusahaan.</p>
+                </div>
+                <div class="internal-form-grid internal-section-gap">
+                    <div class="internal-field internal-field-full">
+                        <label for="vendor-rate-id">Tarif/total tagihan dari Master Data</label>
+                        <select id="vendor-rate-id" name="vendor_rate_id" required>
+                            <option value="">Pilih tarif yang berlaku</option>
+                            @foreach (($availableVendorRates ?? collect()) as $vendorRate)
+                                <option value="{{ $vendorRate->id }}" @selected((string) old('vendor_rate_id') === (string) $vendorRate->id)>
+                                    {{ $vendorRate->wasteType?->name ?? 'Material tidak tercatat' }} · Rp {{ number_format((float) $vendorRate->rate, 2, ',', '.') }} per ton · berlaku {{ $vendorRate->effective_from->format('d/m/Y') }}{{ $vendorRate->effective_to ? ' s.d. '.$vendorRate->effective_to->format('d/m/Y') : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                        @if (($availableVendorRates ?? collect())->isEmpty())
+                            <small class="internal-field-error">Belum ada tarif aktif yang cocok untuk vendor dan tanggal pengangkutan.</small>
+                        @else
+                            <small class="internal-field-help">Pilihan hanya berasal dari Master Data Tarif Vendor. Total dihitung dari tarif yang dipilih dan Netto pengangkutan tersimpan.</small>
+                        @endif
+                        @error('vendor_rate_id')<small class="internal-field-error">{{ $message }}</small>@enderror
+                    </div>
                 </div>
                 <div class="internal-table-wrap">
                     <table class="internal-table">
-                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Nama Barang</th><th>Biaya layanan (Rp)</th><th>Porsi invoice (Rp)</th></tr></thead>
+                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Nama Barang</th><th>Netto aktif (Kg)</th></tr></thead>
                         <tbody>
                             @forelse ($transactions as $candidate)
                                 @php($selected = in_array($candidate->id, old('transaction_ids', [$transaction->id]), true) || in_array((string) $candidate->id, old('transaction_ids', [$transaction->id]), true))
-                                @php($hasKnownCost = $knownServiceCosts->has($candidate->id))
                                 <tr>
                                     <td data-label="Pilih"><input type="checkbox" name="transaction_ids[]" value="{{ $candidate->id }}" @checked($selected) aria-label="Masukkan transaksi {{ $candidate->transaction_number }} ke invoice"></td>
                                     <td data-label="Transaksi"><strong>{{ $candidate->transaction_number }}</strong><br><small>{{ $candidate->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB · {{ $candidate->vehicle->plate_number }}</small></td>
                                     <td data-label="Nama Barang">{{ $candidate->wasteType->name }}</td>
-                                    <td data-label="Biaya layanan">
-                                        @if ($hasKnownCost)
-                                            <span>Rp {{ number_format((float) $knownServiceCosts->get($candidate->id), 2, ',', '.') }} · biaya layanan sudah tercatat</span>
-                                        @else
-                                            <label class="sr-only" for="service-cost-{{ $candidate->id }}">Biaya layanan {{ $candidate->transaction_number }}</label>
-                                            <div class="internal-money-input"><span>Rp</span><input id="service-cost-{{ $candidate->id }}" name="service_costs[{{ $candidate->id }}]" type="text" inputmode="decimal" placeholder="Contoh: 1.250.000,50" value="{{ old('service_costs.'.$candidate->id) }}"></div>
-                                        @endif
-                                        @error('service_costs.'.$candidate->id)<small class="internal-field-error">{{ $message }}</small>@enderror
-                                    </td>
-                                    <td data-label="Porsi invoice">
-                                        <label class="sr-only" for="allocation-{{ $candidate->id }}">Porsi invoice dalam Rupiah untuk {{ $candidate->transaction_number }}</label>
-                                        <div class="internal-money-input"><span>Rp</span><input id="allocation-{{ $candidate->id }}" name="allocations[{{ $candidate->id }}]" type="text" inputmode="decimal" placeholder="Contoh: 1.250.000,50" value="{{ old('allocations.'.$candidate->id) }}"></div>
-                                        @error('allocations.'.$candidate->id)<small class="internal-field-error">{{ $message }}</small>@enderror
-                                    </td>
+                                    <td data-label="Netto aktif (Kg)">{{ $candidate->currentWeighing ? \App\Support\WeightFormatter::format($candidate->currentWeighing->net_weight) : 'Belum tersedia' }}</td>
                                 </tr>
                             @empty
-                                <tr><td class="internal-table-empty" colspan="5">Tidak ada transaksi vendor yang tersedia untuk invoice baru.</td></tr>
+                                <tr><td class="internal-table-empty" colspan="4">Tidak ada transaksi vendor yang tersedia untuk invoice baru.</td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -168,9 +170,8 @@
                 <p class="invoice-step-next">Invoice ini mencatat tagihan vendor, bukan status penyelesaian pengangkutan. Tambahkan riwayat pembayaran hanya berdasarkan pembayaran yang benar-benar diproses atau dibayarkan.</p>
             @endif
 
-            <p class="internal-field-help">Masukkan nominal seperti contoh: 1250000 atau 1.250.000. Jika ada pecahan, gunakan koma, contoh 1.250.000,50.</p>
             @if (! $invoice->exists)
-                <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa kembali data dan rincian porsi invoice, lalu simpan. Total invoice dihitung dari jumlah porsi yang dimasukkan di atas.</p>
+                <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa transaksi yang dipilih, lalu simpan. Total tagihan dihitung otomatis dari tarif Master Data dan Netto yang tersimpan.</p>
             @endif
             <div class="internal-form-actions"><button class="internal-button" type="submit">{{ $invoice->exists ? 'Simpan perubahan' : 'Simpan invoice' }}</button></div>
         </form>
@@ -191,9 +192,9 @@
                             @error('invoice_number')<small class="internal-field-error">{{ $message }}</small>@enderror
                         </div>
                         <div class="internal-field">
-                            <label for="vendor-confirmed-invoice-date">Tanggal invoice resmi</label>
-                            <input id="vendor-confirmed-invoice-date" name="invoice_date" type="date" value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}" required>
-                            @error('invoice_date')<small class="internal-field-error">{{ $message }}</small>@enderror
+                            <label>Tanggal tagihan</label>
+                            <input type="text" value="{{ $invoice->invoice_date?->timezone('Asia/Jakarta')->locale('id')->translatedFormat('d F Y') ?? now('Asia/Jakarta')->locale('id')->translatedFormat('d F Y') }} WIB" disabled>
+                            <small class="internal-field-help">Tanggal dicatat otomatis dan tidak diubah saat konfirmasi.</small>
                         </div>
                         <div class="internal-field internal-field-full">
                             <label for="vendor-confirmed-invoice-document">Dokumen invoice resmi dari Vendor (wajib)</label>

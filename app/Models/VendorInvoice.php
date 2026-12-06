@@ -52,6 +52,7 @@ class VendorInvoice extends Model
             ->withPivot([
                 'id',
                 'legacy_invoice_id',
+                'vendor_rate_id',
                 'service_cost',
                 'billed_amount',
                 'tariff_rate',

@@ -15,6 +15,7 @@ use App\Models\Vehicle;
 use App\Models\Vendor;
 use App\Models\VendorBankAccount;
 use App\Models\VendorInvoice;
+use App\Models\VendorRate;
 use App\Models\WasteType;
 use App\Models\WeighingRecord;
 use App\Services\XenditPayoutGateway;
@@ -58,6 +59,51 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('name="scheduled_at"', false)
             ->assertDontSee('data-internal-modal-frame', false);
+    }
+
+    public function test_manual_invoice_creation_uses_only_active_vendor_rate_snapshot(): void
+    {
+        [$operator, , $vendor, $transaction] = $this->createFixture();
+        $rate = VendorRate::create([
+            'vendor_id' => $vendor->id,
+            'waste_type_id' => $transaction->waste_type_id,
+            'rate' => '1000000.00',
+            'effective_from' => today()->subDay()->toDateString(),
+            'effective_to' => null,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($operator, 'web')
+            ->get(route('transactions.invoices.create', $transaction))
+            ->assertOk()
+            ->assertSee('name="vendor_rate_id"', false)
+            ->assertDontSee('name="service_costs[')
+            ->assertDontSee('name="allocations[')
+            ->assertSee('Tanggal tagihan')
+            ->assertDontSee('name="invoice_date"', false);
+
+        $this->post(route('transactions.invoices.store', $transaction), [
+            'invoice_number' => 'INV-MASTER-RATE',
+            'invoice_document' => $this->invoiceDocumentUpload('invoice-master-rate.pdf'),
+            'transaction_ids' => [$transaction->id],
+            'vendor_rate_id' => $rate->id,
+        ])
+            ->assertRedirect(route('transactions.show', $transaction))
+            ->assertSessionHasNoErrors();
+
+        $invoice = VendorInvoice::query()->where('invoice_number', 'INV-MASTER-RATE')->firstOrFail();
+        $this->assertSame(today('Asia/Jakarta')->toDateString(), $invoice->invoice_date->toDateString());
+        $this->assertSame('400000.00', $invoice->total_amount);
+
+        $pivot = DB::table('vendor_invoice_transactions')
+            ->where('vendor_invoice_id', $invoice->id)
+            ->where('transport_transaction_id', $transaction->id)
+            ->first();
+        $this->assertNotNull($pivot);
+        $this->assertSame($rate->id, (int) $pivot->vendor_rate_id);
+        $this->assertSame('400.000', $pivot->net_weight);
+        $this->assertSame('400000.00', number_format((float) $pivot->billed_amount, 2, '.', ''));
+        $this->assertNull($pivot->service_cost);
     }
 
     public function test_vendor_invoice_document_is_required_and_previous_versions_remain_available(): void
