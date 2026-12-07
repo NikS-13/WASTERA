@@ -13,6 +13,7 @@ use App\Models\VendorInvoiceDocumentVersion;
 use App\Models\VendorInvoicePayment;
 use App\Models\VendorRate;
 use App\Services\AuditTrail;
+use App\Services\XenditPayoutDispatcher;
 use App\Services\XenditPayoutGateway;
 use App\Services\XenditPayoutStatusSynchronizer;
 use App\Support\VendorRateCalculator;
@@ -407,6 +408,7 @@ class VendorInvoiceController extends Controller
             'transactions' => collect(),
             'tariffCalculatedAmounts' => $tariffCalculatedAmounts,
             'xenditPayoutReady' => $xendit->isReady(),
+            'xenditConfigurationIssues' => $xendit->configurationIssues(),
             'xenditPayoutDefaultsReady' => $xendit->payoutDefaults() !== null,
             'xenditProductionMode' => $xendit->isProduction(),
             'xenditVendorReady' => $xenditVendorReadiness['ready'],
@@ -419,13 +421,14 @@ class VendorInvoiceController extends Controller
 
     public function xenditPayoutForm(VendorInvoice $invoice, XenditPayoutGateway $xendit): View
     {
-        $invoice->load(['vendor.bankAccounts', 'payments']);
+        $invoice->load(['vendor.bankAccounts', 'payments', 'transactions']);
         $vendor = $invoice->vendor;
         $xenditVendorReadiness = $this->xenditVendorReadiness($vendor, $xendit);
 
         return view('petugas_operasional.invoices.xendit-payout', [
             'invoice' => $invoice,
             'xenditPayoutReady' => $xendit->isReady(),
+            'xenditConfigurationIssues' => $xendit->configurationIssues(),
             'xenditPayoutDefaultsReady' => $xendit->payoutDefaults() !== null,
             'xenditProductionMode' => $xendit->isProduction(),
             'xenditVendorReady' => $xenditVendorReadiness['ready'],
@@ -779,25 +782,26 @@ class VendorInvoiceController extends Controller
         VendorInvoice $invoice,
         AuditTrail $auditTrail,
         XenditPayoutGateway $xendit,
+        XenditPayoutDispatcher $payoutDispatcher,
     ): RedirectResponse {
-        $this->normalizeAmountInputs($request, ['amount']);
-
         $data = $request->validate([
-            'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,0', 'max:9999999999999'],
+            'amount' => ['prohibited'],
             'bank_account_id' => [
                 'required',
                 'integer',
                 Rule::exists('vendor_bank_accounts', 'id')->where('vendor_id', $invoice->vendor_id),
             ],
             'confirm' => ['accepted'],
+            'source_of_fund' => ['prohibited'],
+            'purpose_code' => ['prohibited'],
         ], [
-            'amount.decimal' => 'Jumlah transfer dalam Rupiah harus berupa angka bulat tanpa pecahan.',
+            'amount.prohibited' => 'Nominal transfer ditentukan otomatis dari seluruh sisa tagihan.',
             'confirm.accepted' => 'Konfirmasi rekening dan nominal sebelum mengirim instruksi pembayaran.',
         ]);
 
         if (! $xendit->isReady()) {
             throw ValidationException::withMessages([
-                'xendit' => 'Fitur transfer belum siap. Hubungi administrator sistem.',
+                'xendit' => 'Fitur transfer belum siap: '.implode(' ', $xendit->configurationIssues()),
             ]);
         }
 
@@ -874,7 +878,7 @@ class VendorInvoiceController extends Controller
             ]);
         }
 
-        $payment = DB::transaction(function () use ($data, $invoice, $request, $auditTrail, $bankAccount, $payoutDefaults, $xendit): VendorInvoicePayment {
+        $payment = DB::transaction(function () use ($invoice, $request, $auditTrail, $bankAccount, $payoutDefaults, $xendit): VendorInvoicePayment {
             $lockedInvoice = VendorInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
             $lockedBankAccount = VendorBankAccount::query()
                 ->whereKey($bankAccount->id)
@@ -882,9 +886,13 @@ class VendorInvoiceController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedInvoice->status === 'cancelled' || $lockedInvoice->total_amount === null) {
+            if (
+                $lockedInvoice->status === 'cancelled'
+                || $lockedInvoice->total_amount === null
+                || ($lockedInvoice->source === 'automatic' && $lockedInvoice->vendor_confirmation_status !== 'confirmed')
+            ) {
                 throw ValidationException::withMessages([
-                    'amount' => 'Invoice yang dibatalkan atau belum memiliki total tagihan tidak dapat menerima pembayaran.',
+                    'xendit' => 'Invoice dibatalkan, belum memiliki total tagihan, atau belum dikonfirmasi vendor.',
                 ]);
             }
 
@@ -922,25 +930,29 @@ class VendorInvoiceController extends Controller
                 ]);
             }
 
-            if ($lockedInvoice->payments()
-                ->where('payment_provider', 'xendit')
-                ->where('status', 'processing')
-                ->exists()) {
+            if ($lockedInvoice->payments()->where('status', 'processing')->exists()) {
                 throw ValidationException::withMessages([
-                    'xendit' => 'Masih ada transfer yang diproses untuk invoice ini. Tunggu konfirmasi atau perbarui status sebelum membuat transfer lain.',
+                    'xendit' => 'Masih ada pembayaran yang diproses untuk invoice ini. Tunggu status akhirnya sebelum mengirim transfer lain.',
                 ]);
             }
 
-            $reservedCents = $this->sumPaymentCents($lockedInvoice, ['processing', 'paid']);
-            $amountCents = $this->amountToCents((string) $data['amount']);
             $totalCents = $this->amountToCents((string) $lockedInvoice->total_amount);
+            $paidCents = $this->sumPaymentCents($lockedInvoice, ['paid']);
+            $remainingCents = $totalCents - $paidCents;
 
-            if ($reservedCents + $amountCents > $totalCents) {
+            if ($remainingCents <= 0) {
                 throw ValidationException::withMessages([
-                    'amount' => 'Jumlah pembayaran melebihi sisa tagihan yang belum dibayar atau diproses.',
+                    'xendit' => 'Tidak ada sisa tagihan yang dapat ditransfer.',
                 ]);
             }
 
+            if ($remainingCents % 100 !== 0) {
+                throw ValidationException::withMessages([
+                    'xendit' => 'Sisa tagihan harus berupa Rupiah bulat agar dapat ditransfer penuh melalui Xendit.',
+                ]);
+            }
+
+            $amountCents = $remainingCents;
             $referenceId = 'WST-INV-'.$lockedInvoice->id.'-'.Str::uuid();
             $payment = $lockedInvoice->payments()->create([
                 'vendor_bank_account_id' => $lockedBankAccount->id,
@@ -949,12 +961,14 @@ class VendorInvoiceController extends Controller
                 'payment_reference' => $referenceId,
                 'payment_provider' => 'xendit',
                 'provider_idempotency_key' => (string) Str::uuid(),
-                'approval_status' => 'awaiting_approval',
-                'provider_status' => 'AWAITING_APPROVAL',
+                'approval_status' => 'approved',
+                'approved_at' => now(),
+                'approved_by' => $request->user()->id,
+                'provider_status' => 'REQUESTING',
                 'provider_source_of_fund' => $payoutDefaults['source_of_fund'],
                 'provider_purpose_code' => $payoutDefaults['purpose_code'],
                 'recorded_by' => $request->user()->id,
-                'administrative_note' => 'Permintaan transfer menunggu persetujuan Supervisor.',
+                'administrative_note' => 'Transfer seluruh sisa tagihan dikirim langsung ke Xendit.',
             ]);
 
             $auditTrail->record('vendor_invoice.xendit_payout_started', $payment, [
@@ -971,23 +985,13 @@ class VendorInvoiceController extends Controller
             return $payment;
         });
 
-        DB::transaction(function () use ($payment, $auditTrail, $request): void {
-            $lockedPayment = VendorInvoicePayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
-            $lockedPayment->update([
-                'approval_status' => 'awaiting_approval',
-                'provider_status' => 'AWAITING_APPROVAL',
-                'provider_source_of_fund' => $lockedPayment->provider_source_of_fund,
-            ]);
-            $auditTrail->record('vendor_invoice.xendit_payout_approval_requested', $lockedPayment, [
-                'amount' => $lockedPayment->amount,
-                'provider_status' => 'AWAITING_APPROVAL',
-                'vendor_bank_account_id' => $lockedPayment->vendor_bank_account_id,
-            ], null, $request->user());
-        });
+        $dispatchResult = $payoutDispatcher->dispatch($payment, $request->user());
 
-        return redirect()
-            ->route('transactions.invoices.edit', [$historyTransaction, $invoice])
-            ->with('status', 'Permintaan transfer dicatat dan menunggu persetujuan pembayaran dari Supervisor. Instruksi belum dikirim ke Xendit.');
+        $redirect = redirect()->route('transactions.invoices.edit', [$historyTransaction, $invoice]);
+
+        return $dispatchResult['successful']
+            ? $redirect->with('status', $dispatchResult['message'])
+            : $redirect->withErrors(['xendit' => $dispatchResult['message']]);
     }
 
     public function updatePayment(Request $request, VendorInvoice $invoice, VendorInvoicePayment $payment, AuditTrail $auditTrail): RedirectResponse

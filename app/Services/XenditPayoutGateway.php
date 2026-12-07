@@ -155,11 +155,30 @@ class XenditPayoutGateway
 
     public function isReady(): bool
     {
-        $secretKey = (string) config('services.xendit.secret_key');
-        $expectedPrefix = $this->isProduction() ? 'xnd_production_' : 'xnd_development_';
+        return $this->configurationIssues() === [];
+    }
 
-        return str_starts_with($secretKey, $expectedPrefix)
-            && filled(config('services.xendit.webhook_token'));
+    /**
+     * @return list<string>
+     */
+    public function configurationIssues(): array
+    {
+        $secretKey = config('services.xendit.secret_key');
+        $expectedPrefix = $this->isProduction() ? 'xnd_production_' : 'xnd_development_';
+        $issues = [];
+
+        if (! is_string($secretKey) || $secretKey === '') {
+            $issues[] = 'XENDIT_SECRET_KEY belum dikonfigurasi.';
+        } elseif (! str_starts_with($secretKey, $expectedPrefix)) {
+            $mode = $this->isProduction() ? 'produksi' : 'uji coba';
+            $issues[] = 'XENDIT_SECRET_KEY tidak sesuai mode '.$mode.' yang dipilih.';
+        }
+
+        if (! filled(config('services.xendit.webhook_token'))) {
+            $issues[] = 'XENDIT_WEBHOOK_TOKEN belum dikonfigurasi.';
+        }
+
+        return $issues;
     }
 
     public function createPayout(

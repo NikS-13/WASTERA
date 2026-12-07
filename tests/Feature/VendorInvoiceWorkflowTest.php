@@ -498,7 +498,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertDontSee('>Bayar</a>', false);
     }
 
-    public function test_bayar_action_opens_xendit_payout_page_with_whole_rupiah_amount(): void
+    public function test_transfer_page_shows_full_whole_rupiah_balance_without_an_amount_input(): void
     {
         config([
             'services.xendit.secret_key' => 'xnd_development_test-key',
@@ -517,12 +517,12 @@ class VendorInvoiceWorkflowTest extends TestCase
             'vendor_id' => $vendor->id,
             'invoice_number' => 'INV-MODAL-XENDIT',
             'invoice_date' => today()->toDateString(),
-            'total_amount' => '100.50',
+            'total_amount' => '100.00',
             'status' => 'received',
             'recorded_by' => $operator->id,
         ]);
         $invoice->transactions()->attach($transaction->id, [
-            'billed_amount' => '100.50',
+            'billed_amount' => '100.00',
             'service_cost' => '10.00',
         ]);
 
@@ -539,13 +539,30 @@ class VendorInvoiceWorkflowTest extends TestCase
         ]))
             ->assertOk()
             ->assertSee('Transfer ke vendor')
-            ->assertSee('name="amount" type="text" inputmode="numeric" value="100"', false)
+            ->assertSee('Seluruh sisa tagihan')
+            ->assertSee('Rp 100')
+            ->assertDontSee('name="amount"', false)
             ->assertSee('name="bank_account_id"', false)
             ->assertDontSee('name="source_of_fund"', false)
             ->assertDontSee('name="purpose_code"', false)
             ->assertSee('•••• 7890')
+            ->assertSee('Transfer sebagian tidak tersedia.')
             ->assertSee('Mode uji coba aktif. Jika payout berhasil, saldo uji coba Xendit berkurang; tidak ada uang sungguhan yang berpindah.')
             ->assertDontSee('Kelola invoice dan pembayaran');
+
+        $invoice->update(['total_amount' => '100.50']);
+        $this->get(route('vendor-invoices.xendit-payouts.create', $invoice))
+            ->assertOk()
+            ->assertSee('Sisa tagihan bukan Rupiah bulat.')
+            ->assertDontSee('name="bank_account_id"', false);
+
+        $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
+            'bank_account_id' => $invoice->vendor->bankAccounts()->firstOrFail()->id,
+            'confirm' => '1',
+        ])->assertSessionHasErrors([
+            'xendit' => 'Sisa tagihan harus berupa Rupiah bulat agar dapat ditransfer penuh melalui Xendit.',
+        ]);
+        Http::assertNothingSent();
     }
 
     public function test_transfer_link_and_form_keep_the_workspace_tab_auth_context(): void
@@ -643,7 +660,6 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertDontSee('name="purpose_code"', false);
 
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $bankAccount->id,
             'confirm' => '1',
         ])->assertSessionHasErrors('xendit');
@@ -686,10 +702,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertDontSee('name="purpose_code"', false);
 
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $bankAccount->id,
-            'source_of_fund' => 'BUSINESS_REVENUE',
-            'purpose_code' => 'SHIPMENT',
             'confirm' => '1',
         ])->assertSessionHasErrors('xendit');
 
@@ -701,12 +714,25 @@ class VendorInvoiceWorkflowTest extends TestCase
         ]);
 
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $bankAccount->id,
             'confirm' => '1',
         ])->assertSessionHasErrors('xendit');
 
         Http::assertNothingSent();
+
+        config([
+            'services.xendit.secret_key' => 'invalid-test-key-not-secret',
+            'services.xendit.webhook_token' => '',
+            'services.xendit.is_production' => false,
+            'services.xendit.payout_defaults.source_of_fund' => 'BUSINESS_REVENUE',
+            'services.xendit.payout_defaults.purpose_code' => 'SHIPMENT',
+        ]);
+
+        $this->get(route('vendor-invoices.xendit-payouts.create', $invoice))
+            ->assertOk()
+            ->assertSee('XENDIT_SECRET_KEY tidak sesuai mode uji coba yang dipilih.')
+            ->assertSee('XENDIT_WEBHOOK_TOKEN belum dikonfigurasi.')
+            ->assertDontSee('invalid-test-key-not-secret');
     }
 
     public function test_manual_payment_requires_evidence_and_offers_internal_downloadable_summary(): void
@@ -1321,10 +1347,10 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('<option value="'.$validAccount->id.'"', false)
             ->assertDontSee('<option value="'.$damagedAccount->id.'"', false)
-            ->assertSee('Ada rekening vendor yang tidak dapat dibaca');
+            ->assertSee('Ada rekening vendor yang tidak dapat dibaca')
+            ->assertSee('Perbarui rekening vendor');
 
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $damagedAccount->id,
             'confirm' => '1',
         ])->assertSessionHasErrors([
@@ -1552,28 +1578,29 @@ class VendorInvoiceWorkflowTest extends TestCase
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-XENDIT-001')->firstOrFail();
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
+            'amount' => '1',
             'bank_account_id' => $selectedBankAccount->id,
-            'source_of_fund' => 'PERSONAL_SAVINGS',
-            'purpose_code' => 'FAMILY',
+            'confirm' => '1',
+        ])->assertSessionHasErrors('amount');
+        $this->assertSame(0, $invoice->payments()->count());
+
+        $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
+            'bank_account_id' => $selectedBankAccount->id,
             'confirm' => '1',
         ])->assertRedirect(route('transactions.invoices.edit', [$transaction, $invoice]));
 
         $payment = $invoice->payments()->firstOrFail();
         $this->assertSame('xendit', $payment->payment_provider);
+        $this->assertSame('100.00', $payment->amount);
         $this->assertSame('processing', $payment->status);
-        $this->assertSame('AWAITING_APPROVAL', $payment->provider_status);
-        Http::assertNothingSent();
-
-        $this->actingAs($supervisor, 'web')
-            ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]))
-            ->assertRedirect();
-        $payment->refresh();
+        $this->assertSame('approved', $payment->approval_status);
         $this->assertSame('ACCEPTED', $payment->provider_status);
-        $this->assertSame('po_test_001', $payment->provider_reference);
+        $this->assertNotNull($payment->provider_reference);
         $this->assertSame($selectedBankAccount->id, $payment->vendor_bank_account_id);
         $this->assertSame('BUSINESS_REVENUE', $payment->provider_source_of_fund);
         $this->assertSame('SHIPMENT', $payment->provider_purpose_code);
+        $payment->refresh();
+        $this->assertSame('po_test_001', $payment->provider_reference);
         $this->assertSame('0.00', $invoice->fresh()->paid_amount);
         $this->assertNotSame('0008877665544', DB::table('vendor_bank_accounts')->where('id', $selectedBankAccount->id)->value('account_number'));
 
@@ -1590,7 +1617,7 @@ class VendorInvoiceWorkflowTest extends TestCase
 
             return $request->url() === 'https://api.xendit.co/v3/payouts'
                 && $request->hasHeader('Idempotency-key')
-                && data_get($payload, 'payout_details.destination_amount') === 25
+                && data_get($payload, 'payout_details.destination_amount') === 100
                 && data_get($payload, 'source_of_fund') === 'BUSINESS_REVENUE'
                 && data_get($payload, 'purpose_code') === 'SHIPMENT'
                 && is_array($recipientAddress)
@@ -1601,10 +1628,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         });
 
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $selectedBankAccount->id,
-            'source_of_fund' => 'PERSONAL_SAVINGS',
-            'purpose_code' => 'FAMILY',
             'confirm' => '1',
         ])->assertSessionHasErrors('xendit');
         Http::assertSentCount(2);
@@ -1630,7 +1654,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         $payment->refresh();
         $this->assertSame('paid', $payment->status);
         $this->assertSame('SUCCEEDED', $payment->provider_status);
-        $this->assertSame('25.00', $invoice->fresh()->paid_amount);
+        $this->assertSame('100.00', $invoice->fresh()->paid_amount);
         $this->assertNotNull($payment->evidence_path);
         $this->assertSame(64, strlen($payment->evidence_sha256));
         Storage::disk('transport_documents')->assertExists($payment->evidence_path);
@@ -1699,16 +1723,12 @@ class VendorInvoiceWorkflowTest extends TestCase
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-XENDIT-AUTO-001')->firstOrFail();
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $bankAccount->id,
             'confirm' => '1',
         ])->assertRedirect(route('transactions.invoices.edit', [$transaction, $invoice]));
 
         $payment = $invoice->payments()->firstOrFail();
         $this->assertSame('processing', $payment->status);
-        $this->actingAs($supervisor, 'web')
-            ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]))
-            ->assertRedirect();
         $this->actingAs($operator, 'web')
             ->get(route('transactions.invoices.edit', [$transaction, $invoice]))
             ->assertOk()
@@ -1719,7 +1739,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         $payment->refresh();
         $this->assertSame('paid', $payment->status);
         $this->assertSame('SUCCEEDED', $payment->provider_status);
-        $this->assertSame('25.00', $invoice->fresh()->paid_amount);
+        $this->assertSame('100.00', $invoice->fresh()->paid_amount);
         Storage::disk('transport_documents')->assertExists($payment->evidence_path);
         $this->assertStringStartsWith('%PDF', Storage::disk('transport_documents')->get($payment->evidence_path));
 
@@ -1769,17 +1789,13 @@ class VendorInvoiceWorkflowTest extends TestCase
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-XENDIT-REJECTED')->firstOrFail();
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $bankAccount->id,
             'confirm' => '1',
-        ])->assertRedirect();
-
-        $payment = $invoice->payments()->firstOrFail();
-        $this->actingAs($supervisor, 'web')
-            ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]))
-            ->assertRedirect()
+        ])
+            ->assertRedirect(route('transactions.invoices.edit', [$transaction, $invoice]))
             ->assertSessionHasErrors('xendit');
 
+        $payment = $invoice->payments()->firstOrFail();
         $payment->refresh();
         $this->assertSame('failed', $payment->status);
         $this->assertSame('REQUEST_FORBIDDEN_ERROR', $payment->provider_failure_code);
@@ -1832,17 +1848,12 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertRedirect();
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-XENDIT-VALIDATION')->firstOrFail();
-        $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
+        $response = $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
             'bank_account_id' => $bankAccount->id,
             'confirm' => '1',
-        ])->assertRedirect();
+        ])->assertSessionHasErrors('xendit');
 
         $payment = $invoice->payments()->firstOrFail();
-        $response = $this->actingAs($supervisor, 'web')
-            ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]));
-        $response->assertSessionHasErrors('xendit');
-
         $errorBag = session('errors');
         $this->assertNotNull($errorBag);
         $this->assertStringContainsString('recipient.address.city', $errorBag->first('xendit'));
@@ -1906,19 +1917,15 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->where('invoice_number', 'INV-XENDIT-VALIDATION-SHAPE')
             ->firstOrFail();
         $this->post(route('vendor-invoices.xendit-payouts.store', $invoice), [
-            'amount' => '25',
             'bank_account_id' => $bankAccount->id,
             'confirm' => '1',
-        ])->assertRedirect();
-
-        $payment = $invoice->payments()->firstOrFail();
-        $this->actingAs($supervisor, 'web')
-            ->post(route('vendor-invoices.payments.xendit-approve', [$invoice, $payment]))
-            ->assertRedirect()
+        ])
+            ->assertRedirect(route('transactions.invoices.edit', [$transaction, $invoice]))
             ->assertSessionHasErrors('xendit');
 
+        $payment = $invoice->payments()->firstOrFail();
         $payment->refresh();
-        $this->assertStringContainsString('tidak memuat path field', $payment->administrative_note);
+        $this->assertStringContainsString('tidak menyertakan rincian field', $payment->administrative_note);
 
         $audit = AuditLog::query()
             ->where('event', 'vendor_invoice.xendit_payout_rejected')
