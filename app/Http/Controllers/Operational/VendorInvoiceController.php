@@ -449,7 +449,7 @@ class VendorInvoiceController extends Controller
         $data = $request->validate([
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id)],
             'invoice_date' => ['nullable', 'date'],
-            'due_date' => ['nullable', 'date'],
+            'due_date' => ['nullable', 'date', 'after_or_equal:'.today('Asia/Jakarta')->toDateString()],
             'status' => ['required', 'in:received,under_review,awaiting_payment,cancelled'],
             'administrative_note' => ['nullable', 'string', 'max:2000'],
             'invoice_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
@@ -1274,7 +1274,7 @@ class VendorInvoiceController extends Controller
     {
         return $request->validate([
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')],
-            'due_date' => ['nullable', 'date'],
+            'due_date' => ['nullable', 'date', 'after_or_equal:'.today('Asia/Jakarta')->toDateString()],
             'invoice_document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
             'transaction_ids' => ['required', 'array', 'min:1'],
             'transaction_ids.*' => ['required', 'integer', 'distinct', 'exists:transport_transactions,id'],
@@ -1361,6 +1361,7 @@ class VendorInvoiceController extends Controller
             'invoice_document.file' => 'Pilih dokumen invoice yang valid.',
             'invoice_document.mimes' => 'Dokumen invoice harus berupa PDF, JPG, JPEG, PNG, atau WEBP.',
             'invoice_document.max' => 'Ukuran dokumen invoice maksimal 10 MB.',
+            'due_date.after_or_equal' => 'Tanggal jatuh tempo harus hari ini atau setelahnya.',
             'vendor_rate_ids.required' => 'Pilih tarif vendor untuk setiap transaksi terpilih.',
             'vendor_rate_ids.*.required' => 'Pilih tarif vendor untuk transaksi ini.',
         ];

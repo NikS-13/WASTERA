@@ -1584,6 +1584,18 @@ const submitAsyncInternalAction = async (form, submitter) => {
         return;
     }
 
+    const oversizedFileInput = [...form.querySelectorAll('input[type="file"][data-max-file-size]')]
+        .find((field) => field instanceof HTMLInputElement
+            && field.files?.[0]
+            && field.files[0].size > Number(field.dataset.maxFileSize));
+
+    if (oversizedFileInput instanceof HTMLInputElement) {
+        showAsyncValidationErrors(form, {
+            [oversizedFileInput.name]: 'Ukuran dokumen invoice maksimal 10 MB.',
+        });
+        return;
+    }
+
     form.dataset.asyncSubmitting = '1';
     const isTransportScheduleForm = form.matches('[data-transaction-form]');
     const isMasterDataForm = form.matches('[data-master-data-form]');
@@ -1635,6 +1647,9 @@ const submitAsyncInternalAction = async (form, submitter) => {
         const responseText = await response.text();
         const redirectedToLogin = response.url.includes('/masuk');
         const notFoundMessage = response.status === 404 ? 'Data tidak ditemukan atau sudah dihapus.' : null;
+        const requestTooLargeMessage = response.status === 413
+            ? 'Dokumen invoice atau formulir melebihi batas ukuran server (HTTP 413). Gunakan dokumen yang lebih kecil atau minta administrator menaikkan batas unggahan server.'
+            : null;
         let jsonResponse = null;
 
         if (expectsJsonResponse && response.headers.get('content-type')?.includes('application/json')) {
@@ -1678,7 +1693,7 @@ const submitAsyncInternalAction = async (form, submitter) => {
         const errorMessage = responseDocument.querySelector('.internal-alert.is-error, .internal-field-error')?.textContent?.trim();
 
         if (!response.ok || redirectedToLogin || (!successMessage && (!response.redirected || errorMessage))) {
-            throw new Error(errorMessage || notFoundMessage || `Tindakan tidak dapat diselesaikan (HTTP ${response.status}).`);
+            throw new Error(errorMessage || notFoundMessage || requestTooLargeMessage || `Tindakan tidak dapat diselesaikan (HTTP ${response.status}).`);
         }
 
         const notificationMessage = successMessage || 'Perubahan berhasil disimpan.';

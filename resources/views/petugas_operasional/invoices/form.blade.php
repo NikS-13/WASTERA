@@ -46,7 +46,7 @@
                 @endif
                 <div class="internal-field">
                     <label for="due-date">Tanggal jatuh tempo (opsional)</label>
-                    <input id="due-date" name="due_date" type="date" value="{{ old('due_date', $invoice->due_date?->format('Y-m-d')) }}">
+                    <input id="due-date" name="due_date" type="date" min="{{ today('Asia/Jakarta')->toDateString() }}" value="{{ old('due_date', $invoice->due_date?->format('Y-m-d')) }}">
                     @error('due_date')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 @if ($invoice->exists)
@@ -68,7 +68,7 @@
                 </div>
                 <div class="internal-field internal-field-full">
                     <label for="invoice-document">{{ $invoice->exists ? 'Dokumen invoice asli vendor (opsional)' : 'Dokumen invoice asli vendor (wajib)' }}</label>
-                    <input id="invoice-document" name="invoice_document" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" @required(! $invoice->exists)>
+                    <input id="invoice-document" name="invoice_document" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" data-max-file-size="10485760" @required(! $invoice->exists)>
                     <small class="internal-field-help">PDF, JPG, JPEG, PNG, atau WEBP; maksimal 10 MB. Dokumen baru menjadi versi terbaru; versi sebelumnya tetap tersimpan.</small>
                     @error('invoice_document')<small class="internal-field-error">{{ $message }}</small>@enderror
                     @if ($invoice->exists && $invoice->documentVersions->isNotEmpty())
