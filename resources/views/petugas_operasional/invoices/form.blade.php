@@ -210,7 +210,7 @@
             @if (! $invoice->exists)
                 <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa transaksi dan tarif per baris, lalu simpan invoice. Grand Total disimpan backend berdasarkan berat dan tarif yang terverifikasi; nominal browser tidak digunakan.</p>
             @endif
-            <div class="internal-form-actions"><button class="internal-button" type="submit">{{ $invoice->exists ? 'Simpan perubahan' : 'Simpan invoice' }}</button></div>
+            <div class="internal-form-actions"><button class="internal-button" type="submit">{{ $invoice->exists ? 'Simpan perubahan' : 'Simpan Tagihan' }}</button></div>
         </form>
     </section>
 

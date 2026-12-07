@@ -96,6 +96,7 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertSee('Tara (kg)')
             ->assertSee('Bruto (kg)')
             ->assertSee('Netto (kg)')
+            ->assertSee('Simpan Tagihan')
             ->assertSee('3.000 kg')
             ->assertSee('8.000 kg')
             ->assertSee('5.000 kg')
@@ -114,17 +115,25 @@ class VendorInvoiceWorkflowTest extends TestCase
         ])
             ->assertSessionHasErrors(['official_invoice_amount', 'calculated_total']);
 
-        $this->post(route('transactions.invoices.store', $transaction), [
-            'invoice_number' => 'INV-MASTER-RATE',
-            'invoice_document' => $this->invoiceDocumentUpload('invoice-master-rate.pdf'),
-            'transaction_ids' => [$transaction->id],
-            'vendor_rate_ids' => [$transaction->id => $rate->id],
-        ])
-            ->assertRedirect(route('transactions.show', $transaction))
+        $this->followingRedirects()
+            ->withHeaders([
+                'Accept' => 'text/html',
+                'X-Requested-With' => 'XMLHttpRequest',
+            ])
+            ->post(route('transactions.invoices.store', $transaction), [
+                'invoice_number' => 'INV-MASTER-RATE',
+                'invoice_document' => $this->invoiceDocumentUpload('invoice-master-rate.pdf'),
+                'due_date' => today()->addDays(10)->toDateString(),
+                'transaction_ids' => [$transaction->id],
+                'vendor_rate_ids' => [$transaction->id => $rate->id],
+            ])
+            ->assertOk()
+            ->assertSee('Invoice tagihan dan Grand Total berdasarkan tarif vendor berhasil dicatat.')
             ->assertSessionHasNoErrors();
 
         $invoice = VendorInvoice::query()->where('invoice_number', 'INV-MASTER-RATE')->firstOrFail();
         $this->assertSame(today('Asia/Jakarta')->toDateString(), $invoice->invoice_date->toDateString());
+        $this->assertSame(today()->addDays(10)->toDateString(), $invoice->due_date->toDateString());
         $this->assertSame('750000.00', $invoice->total_amount);
 
         $pivot = DB::table('vendor_invoice_transactions')
@@ -157,7 +166,8 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('Perhitungan tarif (referensi)')
             ->assertSee('Rp750.000')
-            ->assertSee('750.000,00');
+            ->assertSee('750.000,00')
+            ->assertSee('name="due_date" type="date" value="'.$invoice->due_date->toDateString().'"', false);
     }
 
     public function test_invoice_creation_rejects_rate_for_another_vendor_material_or_period(): void
