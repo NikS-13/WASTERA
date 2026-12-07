@@ -1,4 +1,5 @@
 import { initializeInternalNotifications } from './internal-notifications.js';
+import { renderQrScanResult } from './qr-scan-results.js';
 import { calculateVendorRateCents } from './vendor-rate-calculation.js';
 
 const workspaceTabAuthContext = document.querySelector('meta[name="tab-auth-context"]')?.content;
@@ -1175,47 +1176,15 @@ if (qrScannerPanel instanceof HTMLElement) {
     };
 
     const showScanResult = (data) => {
-        if (!(scanResult instanceof HTMLElement)) {
-            return;
-        }
+        const { missingSelectors } = renderQrScanResult(scanResult, data, {
+            codeValue: codeInput instanceof HTMLInputElement ? codeInput.value.trim() : '',
+            withWorkspaceContext,
+        });
 
-        scanResult.hidden = false;
-        scanResult.querySelector('[data-result-transaction]').textContent = data.transaction_number;
-        scanResult.querySelector('[data-result-iml]').textContent = data.iml_number || '—';
-        scanResult.querySelector('[data-result-vendor]').textContent = data.vendor;
-        scanResult.querySelector('[data-result-vehicle]').textContent = [data.vehicle, data.vehicle_type].filter(Boolean).join(' · ');
-        scanResult.querySelector('[data-result-waste]').textContent = data.waste_type;
-        scanResult.querySelector('[data-result-schedule]').textContent = data.scheduled_at;
-        scanResult.querySelector('[data-result-status]').textContent = data.status;
-        scanResult.querySelector('[data-date-warning]').hidden = !data.schedule_date_mismatch;
-        scanResult.querySelector('[data-completed-warning]').hidden = !['Selesai', 'Disetujui'].includes(data.status);
-        const stageMessage = scanResult.querySelector('[data-stage-message]');
-        stageMessage.textContent = data.stage_message || '';
-        stageMessage.hidden = !data.stage_message;
-
-        const detailLink = scanResult.querySelector('[data-detail-link]');
-        if (detailLink instanceof HTMLAnchorElement) {
-            detailLink.hidden = !data.detail_url;
-            detailLink.href = data.detail_url || '#';
-        }
-
-        const weighingLink = scanResult.querySelector('[data-weighing-link]');
-        if (weighingLink instanceof HTMLAnchorElement) {
-            weighingLink.hidden = !data.weighing_url;
-            weighingLink.href = data.weighing_url || '#';
-            weighingLink.textContent = data.status === 'Menunggu timbang bruto'
-                ? 'Buka penimbangan Bruto'
-                : 'Buka penimbangan Tara';
-        }
-
-        if (arrivalButton instanceof HTMLButtonElement) {
-            arrivalButton.hidden = !data.arrival_available;
-            arrivalButton.dataset.scanCode = codeInput instanceof HTMLInputElement ? codeInput.value.trim() : '';
-        }
-
-        if (arrivalStatus instanceof HTMLElement) {
-            arrivalStatus.hidden = true;
-            arrivalStatus.textContent = '';
+        if (missingSelectors.length > 0) {
+            const message = 'Tampilan hasil QR tidak lengkap. Muat ulang halaman dan coba pindai kembali.';
+            console.error(message, missingSelectors);
+            showScanError(message);
         }
     };
 
