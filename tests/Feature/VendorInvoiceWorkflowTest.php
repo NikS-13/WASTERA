@@ -91,6 +91,8 @@ class VendorInvoiceWorkflowTest extends TestCase
             ->assertDontSee('name="service_costs[', false)
             ->assertDontSee('Rincian Perhitungan Tarif')
             ->assertSee('data-grand-total', false)
+            ->assertSee('<th>Total tagihan</th>', false)
+            ->assertSee('data-transaction-total', false)
             ->assertSee('Tara (kg)')
             ->assertSee('Bruto (kg)')
             ->assertSee('Netto (kg)')

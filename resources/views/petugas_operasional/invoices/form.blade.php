@@ -96,7 +96,7 @@
                 </div>
                 <div class="internal-table-wrap vendor-invoice-entry-table-wrap">
                     <table class="internal-table vendor-invoice-entry-table">
-                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Vendor</th><th>Material</th><th>Tara (kg)</th><th>Bruto (kg)</th><th>Netto (kg)</th><th>Tarif vendor per ton</th><th>Perhitungan tarif (referensi)</th></tr></thead>
+                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Vendor</th><th>Material</th><th>Tara (kg)</th><th>Bruto (kg)</th><th>Netto (kg)</th><th>Tarif vendor per ton</th><th>Total tagihan</th></tr></thead>
                         <tbody>
                             @forelse ($transactions as $candidate)
                                 @php($selected = in_array($candidate->id, old('transaction_ids', [$transaction->id]), true) || in_array((string) $candidate->id, old('transaction_ids', [$transaction->id]), true))
@@ -135,11 +135,12 @@
                                             <span class="internal-field-help">Tarif vendor aktif yang berlaku belum tersedia untuk material dan tanggal ini.</span>
                                         @endif
                                     </td>
-                                    <td data-label="Perhitungan tarif (referensi)">
+                                    <td data-label="Total tagihan">
                                         <div class="vendor-invoice-calculation" aria-live="polite">
                                             <span data-weight-formula>Bruto − Tara = Netto</span>
                                             <span data-tonnage-formula>Netto ÷ 1.000 = tonase</span>
-                                            <strong data-rate-formula>Pilih tarif untuk menghitung</strong>
+                                            <span data-rate-formula>Pilih tarif vendor</span>
+                                            <strong data-transaction-total>—</strong>
                                         </div>
                                     </td>
                                 </tr>
