@@ -80,6 +80,17 @@ class PasswordRecoveryTest extends TestCase
         Notification::assertSentToTimes($user, PasswordRecoveryCode::class, 2);
     }
 
+    public function test_recovery_email_contains_the_six_digit_code_and_expiry_information(): void
+    {
+        $notification = new PasswordRecoveryCode('012345');
+        $mail = $notification->toMail(new User);
+
+        $this->assertSame(['mail'], $notification->via(new User));
+        $this->assertSame('Kode verifikasi reset kata sandi', $mail->subject);
+        $this->assertSame('Kode verifikasi Anda: 012345', $mail->introLines[0]);
+        $this->assertSame('Kode ini berlaku selama 10 menit dan hanya dapat digunakan satu kali.', $mail->introLines[1]);
+    }
+
     public function test_public_recovery_code_expires_and_locks_after_five_incorrect_attempts(): void
     {
         Notification::fake();

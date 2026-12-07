@@ -721,7 +721,7 @@ class VendorInvoiceWorkflowTest extends TestCase
         Http::assertNothingSent();
 
         config([
-            'services.xendit.secret_key' => 'invalid-test-key-not-secret',
+            'services.xendit.secret_key' => 'xnd_public_development_test-public-key',
             'services.xendit.webhook_token' => '',
             'services.xendit.is_production' => false,
             'services.xendit.payout_defaults.source_of_fund' => 'BUSINESS_REVENUE',
@@ -730,9 +730,9 @@ class VendorInvoiceWorkflowTest extends TestCase
 
         $this->get(route('vendor-invoices.xendit-payouts.create', $invoice))
             ->assertOk()
-            ->assertSee('XENDIT_SECRET_KEY tidak sesuai mode uji coba yang dipilih.')
+            ->assertSee('XENDIT_SECRET_KEY berisi public key.')
             ->assertSee('XENDIT_WEBHOOK_TOKEN belum dikonfigurasi.')
-            ->assertDontSee('invalid-test-key-not-secret');
+            ->assertDontSee('xnd_public_development_test-public-key');
     }
 
     public function test_manual_payment_requires_evidence_and_offers_internal_downloadable_summary(): void

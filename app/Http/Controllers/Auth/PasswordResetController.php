@@ -14,11 +14,13 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password as PasswordRule;
 use Illuminate\View\View;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class PasswordResetController extends Controller
 {
@@ -86,17 +88,30 @@ class PasswordResetController extends Controller
 
             if ($user !== null) {
                 $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                $codeHash = Hash::make($code);
 
-                PasswordVerificationCode::query()->updateOrCreate(
+                $verification = PasswordVerificationCode::query()->updateOrCreate(
                     ['email' => $email, 'area' => $isAdmin ? 'admin' : 'public'],
                     [
-                        'code_hash' => Hash::make($code),
+                        'code_hash' => $codeHash,
                         'expires_at' => now()->addMinutes(self::CODE_EXPIRY_MINUTES),
                         'attempts' => 0,
                     ],
                 );
 
-                $user->notify(new PasswordRecoveryCode($code));
+                try {
+                    $user->notify(new PasswordRecoveryCode($code));
+                } catch (TransportExceptionInterface $exception) {
+                    PasswordVerificationCode::query()
+                        ->whereKey($verification->getKey())
+                        ->where('code_hash', $codeHash)
+                        ->delete();
+
+                    Log::warning('Password recovery code email delivery failed.', [
+                        'mailer' => config('mail.default'),
+                        'exception_class' => $exception::class,
+                    ]);
+                }
             }
         }
 
@@ -104,7 +119,7 @@ class PasswordResetController extends Controller
             ->withInput(['email' => $email])
             ->with('password_recovery_email', $email)
             ->with('code_sent', true)
-            ->with('status', 'Jika email tersebut terdaftar dan aktif, kode verifikasi akan dikirim. Kode berlaku selama 10 menit.');
+            ->with('status', 'Jika email tersebut terdaftar dan aktif, kode dapat digunakan selama 10 menit setelah diterima. Periksa folder Spam atau coba kembali setelah 60 detik jika kode belum masuk.');
     }
 
     public function verifyCode(Request $request, AuditTrail $auditTrail): RedirectResponse

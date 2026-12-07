@@ -169,6 +169,8 @@ class XenditPayoutGateway
 
         if (! is_string($secretKey) || $secretKey === '') {
             $issues[] = 'XENDIT_SECRET_KEY belum dikonfigurasi.';
+        } elseif (str_starts_with($secretKey, 'xnd_public_')) {
+            $issues[] = 'XENDIT_SECRET_KEY berisi public key. Gunakan private secret key Xendit untuk payout server.';
         } elseif (! str_starts_with($secretKey, $expectedPrefix)) {
             $mode = $this->isProduction() ? 'produksi' : 'uji coba';
             $issues[] = 'XENDIT_SECRET_KEY tidak sesuai mode '.$mode.' yang dipilih.';
