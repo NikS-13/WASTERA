@@ -1196,13 +1196,15 @@ class TransportWorkflowTest extends TestCase
         $this->assertSame(0, $transaction->documents()->count());
     }
 
-    public function test_qr_scan_exposes_weighing_link_after_restoring_weighing_role_permission(): void
+    public function test_qr_scan_opens_the_correct_tare_and_gross_forms_after_regranting_permission(): void
     {
-        [, $weigher, , $transaction] = $this->createWorkflowFixture();
+        [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
         $transaction->update(['status' => TransactionStatus::AwaitingWeighing]);
         $permissionId = AccessPermission::query()
             ->where('key', 'weighing.record')
             ->value('id');
+
+        $this->assertNotNull($permissionId);
 
         DB::table('role_has_permissions')
             ->where('role_key', Role::Weighing->value)
@@ -1213,13 +1215,32 @@ class TransportWorkflowTest extends TestCase
 
         $migration = require database_path('migrations/2026_12_07_150000_restore_weighing_record_for_weighing_role.php');
         $migration->up();
-
         $weigher = $weigher->fresh();
+
         $this->assertTrue($weigher->hasPermission('weighing.record'));
 
         $this->actingAs($weigher, 'web')
             ->postJson(route('qr-scan.resolve'), ['code' => 'WASTERA:1:'.$transaction->qr_token])
             ->assertOk()
+            ->assertJsonPath('data.status', TransactionStatus::AwaitingWeighing->label())
+            ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
+
+        $this->get(route('weighing.create', $transaction))
+            ->assertOk();
+
+        $workflow = app(TransportWorkflow::class);
+        $workflow->recordTare($transaction, [
+            'tare_weight' => '100.000',
+            'tare_weighed_at' => now('Asia/Jakarta')->subMinutes(10),
+            'tare_ticket_reference' => 'TICKET-QR-REGRANT-TARA',
+            'evidence_path' => $transaction->id.'/qr-regrant-tare.pdf',
+        ], $weigher);
+        $workflow->verifyTare($transaction->fresh(), $transaction->currentWeighing()->firstOrFail(), $weigher);
+        $workflow->markLoadingComplete($transaction->fresh(), $operator);
+
+        $this->postJson(route('qr-scan.resolve'), ['code' => 'WASTERA:1:'.$transaction->qr_token])
+            ->assertOk()
+            ->assertJsonPath('data.status', TransactionStatus::AwaitingGrossWeighing->label())
             ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
 
         $this->get(route('weighing.create', $transaction))
