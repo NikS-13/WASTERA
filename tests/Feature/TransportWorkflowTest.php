@@ -1002,33 +1002,6 @@ class TransportWorkflowTest extends TestCase
             ->count());
     }
 
-    public function test_qr_scan_exposes_weighing_link_after_restoring_weighing_role_permission(): void
-    {
-        [, $weigher, , $transaction] = $this->createWorkflowFixture();
-        $transaction->update(['status' => TransactionStatus::AwaitingWeighing]);
-        $permissionId = AccessPermission::query()
-            ->where('key', 'weighing.record')
-            ->value('id');
-
-        DB::table('role_has_permissions')
-            ->where('role_key', Role::Weighing->value)
-            ->where('permission_id', $permissionId)
-            ->delete();
-
-        $this->assertFalse($weigher->fresh()->hasPermission('weighing.record'));
-
-        $migration = require database_path('migrations/2026_12_07_150000_restore_weighing_record_for_weighing_role.php');
-        $migration->up();
-
-        $weigher = $weigher->fresh();
-        $this->assertTrue($weigher->hasPermission('weighing.record'));
-
-        $this->actingAs($weigher, 'web')
-            ->postJson(route('qr-scan.resolve'), ['code' => 'WASTERA:1:'.$transaction->qr_token])
-            ->assertOk()
-            ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
-    }
-
     public function test_unknown_and_cancelled_transport_qr_codes_are_rejected(): void
     {
         [$operator, $weigher, , $transaction] = $this->createWorkflowFixture();
@@ -1221,6 +1194,36 @@ class TransportWorkflowTest extends TestCase
             ->assertRedirect();
         $this->assertSame(TransactionStatus::InTransit, $transaction->fresh()->status);
         $this->assertSame(0, $transaction->documents()->count());
+    }
+
+    public function test_qr_scan_exposes_weighing_link_after_restoring_weighing_role_permission(): void
+    {
+        [, $weigher, , $transaction] = $this->createWorkflowFixture();
+        $transaction->update(['status' => TransactionStatus::AwaitingWeighing]);
+        $permissionId = AccessPermission::query()
+            ->where('key', 'weighing.record')
+            ->value('id');
+
+        DB::table('role_has_permissions')
+            ->where('role_key', Role::Weighing->value)
+            ->where('permission_id', $permissionId)
+            ->delete();
+
+        $this->assertFalse($weigher->fresh()->hasPermission('weighing.record'));
+
+        $migration = require database_path('migrations/2026_12_07_150000_restore_weighing_record_for_weighing_role.php');
+        $migration->up();
+
+        $weigher = $weigher->fresh();
+        $this->assertTrue($weigher->hasPermission('weighing.record'));
+
+        $this->actingAs($weigher, 'web')
+            ->postJson(route('qr-scan.resolve'), ['code' => 'WASTERA:1:'.$transaction->qr_token])
+            ->assertOk()
+            ->assertJsonPath('data.weighing_url', route('weighing.create', $transaction, false));
+
+        $this->get(route('weighing.create', $transaction))
+            ->assertOk();
     }
 
     public function test_scan_resolution_is_restricted_to_the_stage_granted_by_the_users_permission(): void
