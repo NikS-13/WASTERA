@@ -51,6 +51,13 @@
                                     <div>
                                         <strong>{{ $transaction->transaction_number }}</strong>
                                         @if (isset($tariffCalculatedAmounts[$invoice->id][$transaction->id]))
+                                            @if (is_numeric($transaction->pivot->tare_weight) && is_numeric($transaction->pivot->gross_weight))
+                                                <br><small>Tara {{ \App\Support\WeightFormatter::format($transaction->pivot->tare_weight) }} kg · Bruto {{ \App\Support\WeightFormatter::format($transaction->pivot->gross_weight) }} kg · Netto {{ \App\Support\WeightFormatter::format($transaction->pivot->net_weight) }} kg</small>
+                                            @else
+                                                <br><small>Netto {{ \App\Support\WeightFormatter::format($transaction->pivot->net_weight) }} kg · data Tara/Bruto historis tidak tersedia</small>
+                                            @endif
+                                            <br><small>Tonase: {{ rtrim(rtrim(number_format((float) $transaction->pivot->net_weight / 1000, 3, ',', '.'), '0'), ',') }} ton × Rp{{ number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.') }}/ton</small>
+                                            <br><small>Tarif: Rp{{ number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.') }}/ton</small>
                                             <br><small>Perhitungan tarif (referensi): Rp{{ number_format($tariffCalculatedAmounts[$invoice->id][$transaction->id] / 100, 2, ',', '.') }}</small>
                                         @endif
                                         <br><small>Alokasi historis: {{ $transaction->pivot->billed_amount !== null ? 'Rp '.number_format((float) $transaction->pivot->billed_amount, 2, ',', '.') : 'tidak dicatat per transaksi' }}</small>
@@ -58,7 +65,7 @@
                                 @endforeach
                                 <small>Biaya layanan historis: Rp {{ number_format((float) $invoice->transactions->sum(fn ($transaction) => (float) $transaction->pivot->service_cost), 2, ',', '.') }}</small>
                             </td>
-                            <td data-label="Total tagihan">{{ $invoice->total_amount !== null ? 'Rp '.number_format((float) $invoice->total_amount, 2, ',', '.') : 'Belum tercatat' }}</td>
+                            <td data-label="Grand Total tagihan">{{ $invoice->total_amount !== null ? 'Rp '.number_format((float) $invoice->total_amount, 2, ',', '.') : 'Belum tercatat' }}</td>
                             <td data-label="Pembayaran">Dibayar Rp {{ number_format((float) $invoice->paid_amount, 2, ',', '.') }}<br>Sisa {{ $invoice->outstanding_amount !== null ? 'Rp '.number_format((float) $invoice->outstanding_amount, 2, ',', '.') : '—' }}
                                 @foreach ($invoice->payments as $payment)
                                     <br><span @class([

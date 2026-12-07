@@ -53,7 +53,7 @@
     <div class="table-wrap">
         <table>
             <thead>
-                <tr><th>Nomor transaksi</th><th>Jadwal</th><th>Nama Barang</th><th class="right">Perhitungan tarif (referensi)</th><th class="right">Biaya layanan historis</th><th class="right">Alokasi historis</th></tr>
+                <tr><th>Nomor transaksi</th><th>Jadwal</th><th>Nama Barang</th><th class="right">Tara (kg)</th><th class="right">Bruto (kg)</th><th class="right">Netto (kg)</th><th class="right">Tarif per ton</th><th class="right">Perhitungan tarif (referensi)</th><th class="right">Alokasi historis</th></tr>
             </thead>
             <tbody>
                 @foreach ($invoice->transactions as $transaction)
@@ -61,15 +61,21 @@
                         <td>{{ $transaction->transaction_number }}</td>
                         <td>{{ $transaction->scheduled_at?->timezone('Asia/Jakarta')->format('d M Y, H:i') ?: '—' }} WIB</td>
                         <td>{{ $transaction->wasteType?->name ?: '—' }}</td>
+                        <td class="right">{{ is_numeric($transaction->pivot->tare_weight) ? \App\Support\WeightFormatter::format($transaction->pivot->tare_weight) : '—' }}</td>
+                        <td class="right">{{ is_numeric($transaction->pivot->gross_weight) ? \App\Support\WeightFormatter::format($transaction->pivot->gross_weight) : '—' }}</td>
+                        <td class="right">{{ is_numeric($transaction->pivot->net_weight) ? \App\Support\WeightFormatter::format($transaction->pivot->net_weight) : '—' }}</td>
+                        <td class="right">{{ is_numeric($transaction->pivot->tariff_rate) ? 'Rp'.number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.').'/ton' : '—' }}</td>
                         <td class="right">
                             @if (isset($tariffCalculatedAmounts[$transaction->id]))
-                                Rp{{ number_format((float) $tariffCalculatedAmounts[$transaction->id], 2, ',', '.') }}
-                                <br><span class="muted">{{ \App\Support\WeightFormatter::format($transaction->pivot->net_weight) }} kg ÷ 1.000 × Rp{{ number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.') }}/ton</span>
+                                @if (is_numeric($transaction->pivot->tare_weight) && is_numeric($transaction->pivot->gross_weight))
+                                    <span class="muted">{{ \App\Support\WeightFormatter::format($transaction->pivot->gross_weight) }} − {{ \App\Support\WeightFormatter::format($transaction->pivot->tare_weight) }} = {{ \App\Support\WeightFormatter::format($transaction->pivot->net_weight) }} kg</span><br>
+                                @endif
+                                <span class="muted">{{ rtrim(rtrim(number_format((float) $transaction->pivot->net_weight / 1000, 3, ',', '.'), '0'), ',') }} ton × Rp{{ number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.') }}/ton = </span>
+                                <strong>Rp{{ number_format((float) $tariffCalculatedAmounts[$transaction->id], 2, ',', '.') }}</strong>
                             @else
                                 —
                             @endif
                         </td>
-                        <td class="right">{{ $transaction->pivot->service_cost !== null ? 'Rp '.number_format((float) $transaction->pivot->service_cost, 2, ',', '.') : '—' }}</td>
                         <td class="right">{{ $transaction->pivot->billed_amount !== null ? 'Rp '.number_format((float) $transaction->pivot->billed_amount, 2, ',', '.') : 'Tidak dialokasikan per transaksi' }}</td>
                     </tr>
                 @endforeach
@@ -79,7 +85,7 @@
 
     <h2>Ringkasan pembayaran</h2>
     <section class="totals" aria-label="Ringkasan nominal">
-        <div><span class="label">Total tagihan</span><span class="amount">{{ $invoice->total_amount !== null ? 'Rp '.number_format((float) $invoice->total_amount, 2, ',', '.') : 'Belum tercatat' }}</span></div>
+        <div><span class="label">Grand Total tagihan</span><span class="amount">{{ $invoice->total_amount !== null ? 'Rp '.number_format((float) $invoice->total_amount, 2, ',', '.') : 'Belum tercatat' }}</span></div>
         <div><span class="label">Sudah dibayar</span><span class="amount">Rp {{ number_format((float) $invoice->paid_amount, 2, ',', '.') }}</span></div>
         <div><span class="label">Sisa tagihan</span><span class="amount">{{ $invoice->outstanding_amount !== null ? 'Rp '.number_format((float) $invoice->outstanding_amount, 2, ',', '.') : '—' }}</span></div>
         <div><span class="label">Status pembayaran</span>{{ $invoice->display_status }}</div>

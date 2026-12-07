@@ -333,6 +333,27 @@
 .invoice-step-guide ol { display: grid; gap: 7px; margin: 0; padding-left: 22px; }
 .invoice-step-example { padding: 10px 12px; background: #fff; border: 1px solid #e1e9dd; border-radius: 6px; }
 .invoice-step-next { margin: 12px 0; padding: 11px 13px; color: #405846; background: #f5f8f3; border-left: 3px solid #65936a; font-size: 12px; line-height: 1.7; }
+.vendor-invoice-entry-table-wrap { overflow: visible; }
+.vendor-invoice-entry-table { table-layout: fixed; }
+.vendor-invoice-entry-table th,
+.vendor-invoice-entry-table td { min-width: 0; padding: 9px 7px; overflow-wrap: anywhere; white-space: normal; }
+.vendor-invoice-entry-table th { font-size: 8px; line-height: 1.4; }
+.vendor-invoice-entry-table th:nth-child(1) { width: 4%; }
+.vendor-invoice-entry-table th:nth-child(2) { width: 14%; }
+.vendor-invoice-entry-table th:nth-child(3) { width: 10%; }
+.vendor-invoice-entry-table th:nth-child(4) { width: 12%; }
+.vendor-invoice-entry-table th:nth-child(5),
+.vendor-invoice-entry-table th:nth-child(6),
+.vendor-invoice-entry-table th:nth-child(7) { width: 7%; }
+.vendor-invoice-entry-table th:nth-child(8) { width: 16%; }
+.vendor-invoice-entry-table th:nth-child(9) { width: 23%; }
+.vendor-invoice-entry-table td:first-child { text-align: center; }
+.vendor-invoice-entry-table td:first-child input { width: 18px; height: 18px; }
+.vendor-invoice-entry-table td select { width: 100%; min-width: 0; min-height: 40px; padding: 7px; font: inherit; font-size: 10px; }
+.vendor-invoice-calculation { display: grid; gap: 5px; line-height: 1.5; }
+.vendor-invoice-calculation strong { color: #344e3a; overflow-wrap: anywhere; }
+.vendor-invoice-grand-total { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 15px; padding: 14px 16px; color: #405846; background: #f5f8f3; border: 1px solid #dce8d7; border-radius: 7px; }
+.vendor-invoice-grand-total strong { color: #285d38; font-size: 18px; }
 .transport-progress-item.is-completed .transport-progress-marker { color: #fff; background: #3b8c56; border-color: #3b8c56; }
 .transport-progress-item.is-completed:not(:last-child)::before { background: #71b17b; }
 .transport-progress-item.is-completed .transport-progress-card { border-left-color: #3b8c56; }
@@ -379,6 +400,21 @@
     .internal-menu-toggle { display: inline-flex; }
     .internal-content { padding: 24px 17px; }
     .internal-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+    .vendor-invoice-entry-table-wrap { overflow: visible; border: 0; }
+    .vendor-invoice-entry-table,
+    .vendor-invoice-entry-table tbody,
+    .vendor-invoice-entry-table tr,
+    .vendor-invoice-entry-table td { display: block; width: 100%; }
+    .vendor-invoice-entry-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+    .vendor-invoice-entry-table tr { margin: 0 0 12px; padding: 8px 13px; background: #fff; border: 1px solid #e5ece2; border-radius: 7px; }
+    .vendor-invoice-entry-table td { display: grid; grid-template-columns: minmax(92px, 34%) minmax(0, 1fr); align-items: start; gap: 10px; padding: 10px 0; border-top: 1px solid #edf1eb; text-align: left; }
+    .vendor-invoice-entry-table td:first-child { border-top: 0; text-align: left; }
+    .vendor-invoice-entry-table td::before { content: attr(data-label); color: #728275; font-size: 10px; font-weight: 700; }
+    .vendor-invoice-entry-table td.internal-table-empty { display: block; text-align: center; }
+    .vendor-invoice-entry-table td.internal-table-empty::before { display: none; }
+    .vendor-invoice-grand-total { align-items: flex-start; flex-direction: column; gap: 5px; }
 }
 @media (max-width: 540px) {
     .internal-topbar { gap: 7px; padding: 0 12px; }
@@ -440,17 +476,17 @@
     .internal-table td.internal-table-empty::before { display: none; }
     .internal-action-group { justify-content: flex-end; }
     .internal-pagination nav { align-items: center; flex-direction: column; }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) {
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) {
         overflow-x: auto;
         border: 1px solid #e5ece2;
         overscroll-behavior-x: contain;
     }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) .internal-table {
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) .internal-table {
         display: table;
         width: max-content;
         min-width: 720px;
     }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) .internal-table thead {
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) .internal-table thead {
         position: static;
         width: auto;
         height: auto;
@@ -458,8 +494,8 @@
         overflow: visible;
         clip: auto;
     }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) .internal-table tbody { display: table-row-group; }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) .internal-table tr {
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) .internal-table tbody { display: table-row-group; }
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) .internal-table tr {
         display: table-row;
         margin: 0;
         padding: 0;
@@ -467,12 +503,12 @@
         border: 0;
         border-radius: 0;
     }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) .internal-table td {
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) .internal-table td {
         display: table-cell;
         padding: 13px;
         text-align: left;
     }
-    .internal-table-wrap:has(.internal-table thead th:nth-child(5)) .internal-table td::before { display: none; }
+    .internal-table-wrap:has(.internal-table thead th:nth-child(5)):not(:has(.vendor-invoice-entry-table)) .internal-table td::before { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
     .internal-nav a, .internal-button, .internal-sidebar { transition-duration: .01ms !important; }

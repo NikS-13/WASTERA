@@ -32,11 +32,10 @@ class InvoiceReportController extends Controller
 
         foreach ($invoices as $invoice) {
             foreach ($invoice->transactions as $transaction) {
-                if (is_numeric($transaction->pivot->tariff_rate) && is_numeric($transaction->pivot->net_weight)) {
-                    $tariffCalculatedAmounts[$invoice->id][$transaction->id] = $this->vendorRateCalculator->calculateCents(
-                        (string) $transaction->pivot->net_weight,
-                        (string) $transaction->pivot->tariff_rate,
-                    );
+                $calculatedCents = $this->tariffCalculationCents($transaction);
+
+                if ($calculatedCents !== null) {
+                    $tariffCalculatedAmounts[$invoice->id][$transaction->id] = $calculatedCents;
                 }
             }
         }
@@ -231,15 +230,53 @@ class InvoiceReportController extends Controller
 
     private function formatTariffCalculation(TransportTransaction $transaction): ?string
     {
+        $calculatedCents = $this->tariffCalculationCents($transaction);
+        if ($calculatedCents === null || ! is_numeric($transaction->pivot->net_weight)) {
+            return null;
+        }
+
+        $netWeight = \App\Support\WeightFormatter::format($transaction->pivot->net_weight);
+        $tareWeight = is_numeric($transaction->pivot->tare_weight)
+            ? \App\Support\WeightFormatter::format($transaction->pivot->tare_weight)
+            : null;
+        $grossWeight = is_numeric($transaction->pivot->gross_weight)
+            ? \App\Support\WeightFormatter::format($transaction->pivot->gross_weight)
+            : null;
+        $weightDetails = $tareWeight !== null && $grossWeight !== null
+            ? "Tara {$tareWeight} kg; Bruto {$grossWeight} kg; Netto {$netWeight} kg"
+            : "Netto {$netWeight} kg";
+        $tonnage = rtrim(rtrim(number_format((float) $transaction->pivot->net_weight / 1000, 3, ',', '.'), '0'), ',');
+        $amount = intdiv($calculatedCents, 100) === $calculatedCents / 100
+            ? 'Rp'.number_format(intdiv($calculatedCents, 100), 0, ',', '.')
+            : 'Rp'.number_format($calculatedCents / 100, 2, ',', '.');
+
+        return $transaction->transaction_number.': '.$weightDetails.'; '.$tonnage.' ton × Rp'
+            .number_format((float) $transaction->pivot->tariff_rate, 0, ',', '.')
+            .'/ton = '.$amount;
+    }
+
+    private function tariffCalculationCents(TransportTransaction $transaction): ?int
+    {
+        $snapshotAmount = $transaction->pivot->tariff_calculated_amount;
+        if (is_numeric($snapshotAmount)) {
+            $normalized = trim((string) $snapshotAmount);
+            if (preg_match('/^(\d+)(?:\.(\d{1,2}))?$/', $normalized, $matches) === 1) {
+                $whole = $matches[1];
+                if (strlen($whole) <= 15) {
+                    return (int) $whole * 100 + (int) str_pad($matches[2] ?? '', 2, '0');
+                }
+            }
+
+            return null;
+        }
+
         if (! is_numeric($transaction->pivot->tariff_rate) || ! is_numeric($transaction->pivot->net_weight)) {
             return null;
         }
 
-        $cents = $this->vendorRateCalculator->calculateCents(
+        return $this->vendorRateCalculator->calculateCents(
             (string) $transaction->pivot->net_weight,
             (string) $transaction->pivot->tariff_rate,
         );
-
-        return $transaction->transaction_number.': Rp'.number_format($cents / 100, 2, ',', '.');
     }
 }

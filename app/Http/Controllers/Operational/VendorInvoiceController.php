@@ -47,7 +47,6 @@ class VendorInvoiceController extends Controller
 
         $transactions = TransportTransaction::query()
             ->where('vendor_id', $transaction->vendor_id)
-            ->where('waste_type_id', $transaction->waste_type_id)
             ->where('status', TransactionStatus::Approved)
             ->whereDoesntHave('vendorInvoices', fn (Builder $query) => $query->whereNotIn('vendor_invoices.status', ['cancelled', 'unrecorded']))
             ->with(['vehicle', 'wasteType', 'currentWeighing'])
@@ -56,18 +55,24 @@ class VendorInvoiceController extends Controller
             ->filter(fn (TransportTransaction $candidate): bool => $candidate->isReadyForVendorInvoice())
             ->values();
 
-        $scheduledDate = $transaction->scheduled_at->timezone('Asia/Jakarta')->toDateString();
         $availableVendorRates = VendorRate::query()
             ->where('vendor_id', $transaction->vendor_id)
-            ->where('waste_type_id', $transaction->waste_type_id)
             ->where('is_active', true)
-            ->whereDate('effective_from', '<=', $scheduledDate)
+            ->whereIn('waste_type_id', $transactions->pluck('waste_type_id')->unique())
             ->with('wasteType')
-            ->orderBy('waste_type_id')
             ->orderByDesc('effective_from')
-            ->get()
-            ->filter(fn (VendorRate $rate): bool => $rate->effective_to === null || $rate->effective_to->toDateString() >= $scheduledDate)
-            ->values();
+            ->get();
+        $vendorRatesByTransaction = $transactions->mapWithKeys(function (TransportTransaction $candidate) use ($availableVendorRates): array {
+            $scheduledDate = $candidate->scheduled_at->timezone('Asia/Jakarta')->toDateString();
+
+            return [
+                $candidate->id => $availableVendorRates
+                    ->where('waste_type_id', $candidate->waste_type_id)
+                    ->filter(fn (VendorRate $rate): bool => $rate->effective_from->toDateString() <= $scheduledDate
+                        && ($rate->effective_to === null || $rate->effective_to->toDateString() >= $scheduledDate))
+                    ->values(),
+            ];
+        });
 
         return view('petugas_operasional.invoices.form', [
             'transaction' => $transaction->load('vendor'),
@@ -76,7 +81,7 @@ class VendorInvoiceController extends Controller
                 'status' => 'received',
             ]),
             'transactions' => $transactions,
-            'availableVendorRates' => $availableVendorRates,
+            'vendorRatesByTransaction' => $vendorRatesByTransaction,
         ]);
     }
 
@@ -101,81 +106,106 @@ class VendorInvoiceController extends Controller
             ]);
         }
 
-        $vendorRateId = filled($data['vendor_rate_id'] ?? null) ? (int) $data['vendor_rate_id'] : null;
-        $vendorRate = $vendorRateId !== null
-            ? VendorRate::query()
-                ->whereKey($vendorRateId)
-                ->where('vendor_id', $transaction->vendor_id)
-                ->where('is_active', true)
-                ->first()
-            : null;
+        $vendorRateIds = $data['vendor_rate_ids'];
+        $submittedRateTransactionIds = array_map('intval', array_keys($vendorRateIds));
+        sort($submittedRateTransactionIds);
+        $validatedTransactionIds = $transactionIds;
+        sort($validatedTransactionIds);
 
-        if ($vendorRateId !== null && $vendorRate === null) {
+        if ($submittedRateTransactionIds !== $validatedTransactionIds) {
             throw ValidationException::withMessages([
-                'vendor_rate_id' => 'Tarif harus aktif dan terdaftar untuk vendor transaksi ini.',
+                'vendor_rate_ids' => 'Pilih satu tarif aktif yang sesuai untuk setiap transaksi terpilih.',
             ]);
         }
 
-        $totalCents = $this->amountToCents((string) $data['official_invoice_amount']);
-
-        if ($totalCents === 0) {
-            throw ValidationException::withMessages([
-                'official_invoice_amount' => 'Total invoice resmi vendor harus lebih besar dari nol.',
-            ]);
-        }
-
+        $vendorRates = VendorRate::query()
+            ->whereIn('id', array_values($vendorRateIds))
+            ->where('vendor_id', $transaction->vendor_id)
+            ->where('is_active', true)
+            ->get()
+            ->keyBy('id');
         $rateSnapshots = [];
+        $totalCents = 0;
 
-        if ($vendorRate !== null) {
-            foreach ($transactionIds as $transactionId) {
-                $selectedTransaction = TransportTransaction::query()
-                    ->with('currentWeighing')
-                    ->findOrFail($transactionId);
-
-                if ((int) $selectedTransaction->waste_type_id !== (int) $vendorRate->waste_type_id) {
-                    throw ValidationException::withMessages([
-                        'vendor_rate_id' => 'Tarif pilihan tidak berlaku untuk seluruh pengangkutan yang dipilih.',
-                    ]);
-                }
-
-                $weighing = $selectedTransaction->currentWeighing;
-                $netWeight = $weighing?->net_weight;
-                if ($weighing === null || $weighing->gross_weight === null || $weighing->tare_weight === null || $netWeight === null) {
-                    throw ValidationException::withMessages([
-                        'vendor_rate_id' => 'Data Tara, Bruto, dan Netto terverifikasi belum lengkap untuk salah satu pengangkutan yang dipilih.',
-                    ]);
-                }
-
-                $effectiveDate = $selectedTransaction->scheduled_at->timezone('Asia/Jakarta')->toDateString();
-                if ($vendorRate->effective_from->toDateString() > $effectiveDate
-                    || ($vendorRate->effective_to !== null && $vendorRate->effective_to->toDateString() < $effectiveDate)) {
-                    throw ValidationException::withMessages([
-                        'vendor_rate_id' => 'Tarif pilihan tidak berlaku pada jadwal salah satu pengangkutan yang dipilih.',
-                    ]);
-                }
-
-                try {
-                    $calculatedCents = $this->vendorRateCalculator->calculateCents(
-                        (string) $netWeight,
-                        (string) $vendorRate->rate,
-                    );
-                } catch (OverflowException $exception) {
-                    throw ValidationException::withMessages([
-                        'vendor_rate_id' => $exception->getMessage(),
-                    ]);
-                }
-
-                $rateSnapshots[$transactionId] = [
-                    'vendor_rate_id' => $vendorRate->id,
-                    'tariff_rate' => number_format((float) $vendorRate->rate, 2, '.', ''),
-                    'tariff_effective_from' => $vendorRate->effective_from->toDateString(),
-                    'weighing_record_id' => $weighing->id,
-                    'tare_weight' => (string) $weighing->tare_weight,
-                    'gross_weight' => (string) $weighing->gross_weight,
-                    'net_weight' => (string) $netWeight,
-                    'calculated_amount' => $this->centsToAmount($calculatedCents),
-                ];
+        foreach ($transactionIds as $transactionId) {
+            $selectedTransaction = TransportTransaction::query()
+                ->with('currentWeighing')
+                ->findOrFail($transactionId);
+            if ((int) $selectedTransaction->vendor_id !== (int) $transaction->vendor_id) {
+                throw ValidationException::withMessages([
+                    'transaction_ids' => 'Semua transaksi dalam satu invoice harus berasal dari vendor yang sama.',
+                ]);
             }
+
+            $rateId = (int) ($vendorRateIds[$transactionId] ?? $vendorRateIds[(string) $transactionId] ?? 0);
+            $vendorRate = $vendorRates->get($rateId);
+
+            if ($vendorRate === null || (int) $vendorRate->waste_type_id !== (int) $selectedTransaction->waste_type_id) {
+                throw ValidationException::withMessages([
+                    "vendor_rate_ids.{$transactionId}" => 'Tarif harus aktif dan sesuai vendor serta material transaksi.',
+                ]);
+            }
+
+            $weighing = $selectedTransaction->currentWeighing;
+            $netWeight = $weighing?->net_weight;
+            if (
+                $weighing === null
+                || $weighing->tare_weight === null
+                || $weighing->gross_weight === null
+                || $netWeight === null
+                || ! $selectedTransaction->isReadyForVendorInvoice()
+                || (float) $weighing->gross_weight < (float) $weighing->tare_weight
+                || abs((float) $netWeight - ((float) $weighing->gross_weight - (float) $weighing->tare_weight)) >= 0.001
+            ) {
+                throw ValidationException::withMessages([
+                    "vendor_rate_ids.{$transactionId}" => 'Hasil timbang Tara, Bruto, dan Netto harus lengkap, konsisten, serta telah disetujui.',
+                ]);
+            }
+
+            $effectiveDate = $selectedTransaction->scheduled_at->timezone('Asia/Jakarta')->toDateString();
+            if (
+                $vendorRate->effective_from->toDateString() > $effectiveDate
+                || ($vendorRate->effective_to !== null && $vendorRate->effective_to->toDateString() < $effectiveDate)
+            ) {
+                throw ValidationException::withMessages([
+                    "vendor_rate_ids.{$transactionId}" => 'Tarif tidak berlaku pada tanggal transaksi ini.',
+                ]);
+            }
+
+            try {
+                $calculatedCents = $this->vendorRateCalculator->calculateCents(
+                    (string) $netWeight,
+                    (string) $vendorRate->rate,
+                );
+            } catch (OverflowException $exception) {
+                throw ValidationException::withMessages([
+                    "vendor_rate_ids.{$transactionId}" => $exception->getMessage(),
+                ]);
+            }
+
+            if ($calculatedCents > 999999999999999 - $totalCents) {
+                throw ValidationException::withMessages([
+                    'vendor_rate_ids' => 'Grand Total melebihi batas nilai invoice yang dapat disimpan.',
+                ]);
+            }
+            $totalCents += $calculatedCents;
+
+            $rateSnapshots[$transactionId] = [
+                'vendor_rate_id' => $vendorRate->id,
+                'tariff_rate' => (string) $vendorRate->rate,
+                'tariff_effective_from' => $vendorRate->effective_from->toDateString(),
+                'weighing_record_id' => $weighing->id,
+                'tare_weight' => (string) $weighing->tare_weight,
+                'gross_weight' => (string) $weighing->gross_weight,
+                'net_weight' => (string) $netWeight,
+                'calculated_amount' => $this->centsToAmount($calculatedCents),
+            ];
+        }
+
+        if ($totalCents <= 0) {
+            throw ValidationException::withMessages([
+                'vendor_rate_ids' => 'Grand Total harus lebih besar dari nol. Periksa tarif dan berat terpilih.',
+            ]);
         }
 
         $storedDocument = $this->storeInvoiceDocument($invoiceDocument);
@@ -189,7 +219,7 @@ class VendorInvoiceController extends Controller
                 $request,
                 $auditTrail,
                 $storedDocument,
-                $vendorRate,
+                $vendorRateIds,
                 $rateSnapshots,
             ): void {
             $lockedTransactions = TransportTransaction::query()
@@ -207,18 +237,16 @@ class VendorInvoiceController extends Controller
                 ]);
             }
 
-            $lockedVendorRate = $vendorRate === null
-                ? null
-                : VendorRate::query()->whereKey($vendorRate->id)->lockForUpdate()->first();
+            $lockedVendorRates = VendorRate::query()
+                ->whereIn('id', array_values($vendorRateIds))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
 
-            if ($vendorRate !== null && (
-                $lockedVendorRate === null
-                || ! $lockedVendorRate->is_active
-                || (int) $lockedVendorRate->vendor_id !== (int) $transaction->vendor_id
-                || (string) $lockedVendorRate->rate !== (string) $vendorRate->rate
-            )) {
+            if ($lockedVendorRates->count() !== count(array_unique(array_map('intval', array_values($vendorRateIds))))) {
                 throw ValidationException::withMessages([
-                    'vendor_rate_id' => 'Tarif berubah atau tidak lagi aktif. Muat ulang formulir sebelum menyimpan.',
+                    'vendor_rate_ids' => 'Salah satu tarif berubah atau tidak tersedia. Muat ulang formulir sebelum menyimpan.',
                 ]);
             }
 
@@ -229,26 +257,32 @@ class VendorInvoiceController extends Controller
                     ]);
                 }
 
-                if ($lockedVendorRate !== null) {
-                    $currentWeighing = $item->currentWeighing()->lockForUpdate()->first();
-                    $snapshot = $rateSnapshots[$item->id];
-                    $effectiveDate = $item->scheduled_at->timezone('Asia/Jakarta')->toDateString();
+                $snapshot = $rateSnapshots[$item->id];
+                $rateId = (int) ($vendorRateIds[$item->id] ?? $vendorRateIds[(string) $item->id] ?? 0);
+                $lockedVendorRate = $lockedVendorRates->get($rateId);
+                $currentWeighing = $item->currentWeighing()->lockForUpdate()->first();
+                $effectiveDate = $item->scheduled_at->timezone('Asia/Jakarta')->toDateString();
 
-                    if (
-                        $currentWeighing === null
-                        || (int) $currentWeighing->id !== (int) $snapshot['weighing_record_id']
-                        || (string) $currentWeighing->tare_weight !== $snapshot['tare_weight']
-                        || (string) $currentWeighing->gross_weight !== $snapshot['gross_weight']
-                        || (string) $currentWeighing->net_weight !== $snapshot['net_weight']
-                        || (int) $lockedVendorRate->waste_type_id !== (int) $item->waste_type_id
-                        || $lockedVendorRate->effective_from->toDateString() > $effectiveDate
-                        || ($lockedVendorRate->effective_to !== null
-                            && $lockedVendorRate->effective_to->toDateString() < $effectiveDate)
-                    ) {
-                        throw ValidationException::withMessages([
-                            'vendor_rate_id' => 'Tarif atau hasil timbang berubah. Muat ulang formulir dan periksa kembali sebelum menyimpan.',
-                        ]);
-                    }
+                if (
+                    $lockedVendorRate === null
+                    || ! $lockedVendorRate->is_active
+                    || (int) $lockedVendorRate->vendor_id !== (int) $item->vendor_id
+                    || (int) $lockedVendorRate->waste_type_id !== (int) $item->waste_type_id
+                    || (string) $lockedVendorRate->rate !== $snapshot['tariff_rate']
+                    || $lockedVendorRate->effective_from->toDateString() !== $snapshot['tariff_effective_from']
+                    || $lockedVendorRate->effective_from->toDateString() > $effectiveDate
+                    || ($lockedVendorRate->effective_to !== null
+                        && $lockedVendorRate->effective_to->toDateString() < $effectiveDate)
+                    || $currentWeighing === null
+                    || (int) $currentWeighing->id !== (int) $snapshot['weighing_record_id']
+                    || (string) $currentWeighing->tare_weight !== $snapshot['tare_weight']
+                    || (string) $currentWeighing->gross_weight !== $snapshot['gross_weight']
+                    || (string) $currentWeighing->net_weight !== $snapshot['net_weight']
+                    || ! $item->isReadyForVendorInvoice()
+                ) {
+                    throw ValidationException::withMessages([
+                        "vendor_rate_ids.{$item->id}" => 'Tarif atau hasil timbang berubah. Muat ulang formulir dan periksa kembali sebelum menyimpan.',
+                    ]);
                 }
             }
 
@@ -265,18 +299,19 @@ class VendorInvoiceController extends Controller
             $documentVersion = $this->recordInvoiceDocumentVersion($invoice, $storedDocument, $request, $auditTrail);
 
             foreach ($lockedTransactions as $item) {
+                $snapshot = $rateSnapshots[$item->id];
                 $pivotData = [
                     'service_cost' => null,
                     'billed_amount' => null,
+                    'weighing_record_id' => $snapshot['weighing_record_id'],
+                    'vendor_rate_id' => $snapshot['vendor_rate_id'],
+                    'tariff_rate' => $snapshot['tariff_rate'],
+                    'tariff_effective_from' => $snapshot['tariff_effective_from'],
+                    'tare_weight' => $snapshot['tare_weight'],
+                    'gross_weight' => $snapshot['gross_weight'],
+                    'net_weight' => $snapshot['net_weight'],
+                    'tariff_calculated_amount' => $snapshot['calculated_amount'],
                 ];
-
-                if ($vendorRate !== null) {
-                    $pivotData += [
-                        'tariff_rate' => $rateSnapshots[$item->id]['tariff_rate'],
-                        'tariff_effective_from' => $rateSnapshots[$item->id]['tariff_effective_from'],
-                        'net_weight' => $rateSnapshots[$item->id]['net_weight'],
-                    ];
-                }
 
                 $invoice->transactions()->attach($item->id, $pivotData);
             }
@@ -309,7 +344,7 @@ class VendorInvoiceController extends Controller
         }
 
         return redirect()->route('transactions.show', $transaction)
-            ->with('status', 'Invoice vendor dan total resminya berhasil dicatat.');
+            ->with('status', 'Invoice tagihan dan Grand Total berdasarkan tarif vendor berhasil dicatat.');
     }
 
     public function edit(
@@ -331,15 +366,7 @@ class VendorInvoiceController extends Controller
             'payments.vendorBankAccount',
             'documentVersions.uploader',
         ]);
-        $tariffCalculatedAmounts = $invoice->transactions
-            ->filter(fn (TransportTransaction $item): bool => is_numeric($item->pivot->tariff_rate)
-                && is_numeric($item->pivot->net_weight))
-            ->mapWithKeys(fn (TransportTransaction $item): array => [
-                $item->id => $this->centsToAmount($this->vendorRateCalculator->calculateCents(
-                    (string) $item->pivot->net_weight,
-                    (string) $item->pivot->tariff_rate,
-                )),
-            ]);
+        $tariffCalculatedAmounts = $this->tariffCalculatedAmounts($invoice->transactions);
         $xenditStatusSyncErrors = [];
 
         foreach ($invoice->payments as $payment) {
@@ -412,7 +439,12 @@ class VendorInvoiceController extends Controller
         abort_unless($invoice->vendor_id === $transaction->vendor_id, 404);
         abort_unless($invoice->transactions()->whereKey($transaction->id)->exists(), 404);
 
-        $this->normalizeAmountInputs($request, ['allocations', 'official_invoice_amount']);
+        $this->normalizeAmountInputs($request, ['allocations']);
+        $isTariffCalculatedInvoice = DB::table('vendor_invoice_transactions')
+            ->where('vendor_invoice_id', $invoice->id)
+            ->whereNotNull('tariff_calculated_amount')
+            ->exists();
+        $allocationRules = $isTariffCalculatedInvoice ? ['prohibited'] : ['nullable', 'array'];
 
         $data = $request->validate([
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')->ignore($invoice->id)],
@@ -421,39 +453,24 @@ class VendorInvoiceController extends Controller
             'status' => ['required', 'in:received,under_review,awaiting_payment,cancelled'],
             'administrative_note' => ['nullable', 'string', 'max:2000'],
             'invoice_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
-            'official_invoice_amount' => ['nullable', 'numeric', 'min:0.01', 'decimal:0,2', 'max:9999999999999.99'],
-            'allocations' => ['nullable', 'array'],
+            'allocations' => $allocationRules,
             'allocations.*' => ['nullable', 'numeric', 'min:0', 'decimal:0,2', 'max:9999999999999.99'],
+            'official_invoice_amount' => ['prohibited'],
+            'total_amount' => ['prohibited'],
+            'amount' => ['prohibited'],
+            'calculated_total' => ['prohibited'],
         ], $this->amountValidationMessages());
         $allocationInputs = $data['allocations'] ?? [];
-        $officialInvoiceAmount = $data['official_invoice_amount'] ?? null;
-        if ($officialInvoiceAmount !== null && $request->exists('allocations')) {
-            throw ValidationException::withMessages([
-                'official_invoice_amount' => 'Ubah total invoice atau koreksi alokasi historis, jangan keduanya sekaligus.',
-            ]);
-        }
-        if ($officialInvoiceAmount !== null && (
-            $invoice->source === 'automatic'
-            || DB::table('vendor_invoice_transactions')
-                ->where('vendor_invoice_id', $invoice->id)
-                ->whereNotNull('billed_amount')
-                ->exists()
-        )) {
-            throw ValidationException::withMessages([
-                'official_invoice_amount' => 'Total invoice tingkat induk hanya dapat diubah pada invoice manual yang belum memiliki alokasi historis.',
-            ]);
-        }
 
         $invoiceDocument = $request->file('invoice_document');
         unset($data['invoice_document']);
         unset($data['allocations']);
-        unset($data['official_invoice_amount']);
         $storedDocument = $invoiceDocument instanceof UploadedFile
             ? $this->storeInvoiceDocument($invoiceDocument)
             : null;
 
         try {
-            DB::transaction(function () use ($data, $allocationInputs, $officialInvoiceAmount, $invoice, $request, $auditTrail, $storedDocument): void {
+            DB::transaction(function () use ($data, $allocationInputs, $invoice, $request, $auditTrail, $storedDocument): void {
             $locked = VendorInvoice::query()->whereKey($invoice->id)->lockForUpdate()->firstOrFail();
 
             if (
@@ -547,18 +564,6 @@ class VendorInvoiceController extends Controller
                         ->where('vendor_invoice_id', $locked->id)
                         ->where('transport_transaction_id', $transactionId)
                         ->update(['billed_amount' => $amount]);
-                }
-
-                $data['total_amount'] = $this->centsToAmount($totalCents);
-            }
-
-            if ($officialInvoiceAmount !== null) {
-                $totalCents = $this->amountToCents((string) $officialInvoiceAmount);
-
-                if ($this->sumPaymentCents($locked, ['processing', 'paid']) > $totalCents) {
-                    throw ValidationException::withMessages([
-                        'official_invoice_amount' => 'Total invoice tidak boleh lebih kecil dari pembayaran yang sudah diproses atau dibayar.',
-                    ]);
                 }
 
                 $data['total_amount'] = $this->centsToAmount($totalCents);
@@ -1194,15 +1199,7 @@ class VendorInvoiceController extends Controller
             'transactions.wasteType',
             'payments.recorder',
         ]);
-        $tariffCalculatedAmounts = $invoice->transactions
-            ->filter(fn (TransportTransaction $item): bool => is_numeric($item->pivot->tariff_rate)
-                && is_numeric($item->pivot->net_weight))
-            ->mapWithKeys(fn (TransportTransaction $item): array => [
-                $item->id => $this->centsToAmount($this->vendorRateCalculator->calculateCents(
-                    (string) $item->pivot->net_weight,
-                    (string) $item->pivot->tariff_rate,
-                )),
-            ]);
+        $tariffCalculatedAmounts = $this->tariffCalculatedAmounts($invoice->transactions);
         $invoiceFileName = Str::slug($invoice->invoice_number ?: 'invoice-'.$invoice->id);
 
         $pdf = Pdf::loadView('petugas_operasional.invoices.summary', [
@@ -1275,16 +1272,19 @@ class VendorInvoiceController extends Controller
      */
     private function validatedInvoiceData(Request $request): array
     {
-        $this->normalizeAmountInputs($request, ['official_invoice_amount']);
-
         return $request->validate([
             'invoice_number' => ['nullable', 'string', 'max:100', Rule::unique('vendor_invoices', 'invoice_number')],
             'due_date' => ['nullable', 'date'],
             'invoice_document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:10240'],
-            'official_invoice_amount' => ['required', 'numeric', 'min:0.01', 'decimal:0,2', 'max:9999999999999.99'],
             'transaction_ids' => ['required', 'array', 'min:1'],
             'transaction_ids.*' => ['required', 'integer', 'distinct', 'exists:transport_transactions,id'],
-            'vendor_rate_id' => ['nullable', 'integer', 'exists:vendor_rates,id'],
+            'vendor_rate_ids' => ['required', 'array', 'min:1'],
+            'vendor_rate_ids.*' => ['required', 'integer', 'exists:vendor_rates,id'],
+            'official_invoice_amount' => ['prohibited'],
+            'total_amount' => ['prohibited'],
+            'amount' => ['prohibited'],
+            'vendor_rate_id' => ['prohibited'],
+            'calculated_total' => ['prohibited'],
             'allocations' => ['prohibited'],
             'service_costs' => ['prohibited'],
             'administrative_note' => ['nullable', 'string', 'max:2000'],
@@ -1361,10 +1361,8 @@ class VendorInvoiceController extends Controller
             'invoice_document.file' => 'Pilih dokumen invoice yang valid.',
             'invoice_document.mimes' => 'Dokumen invoice harus berupa PDF, JPG, JPEG, PNG, atau WEBP.',
             'invoice_document.max' => 'Ukuran dokumen invoice maksimal 10 MB.',
-            'official_invoice_amount.required' => 'Isi total invoice resmi sesuai dokumen dari vendor.',
-            'official_invoice_amount.numeric' => 'Masukkan total invoice dalam Rupiah, misalnya 1250000 atau 1.250.000.',
-            'official_invoice_amount.min' => 'Total invoice resmi vendor harus lebih besar dari nol.',
-            'official_invoice_amount.decimal' => 'Gunakan maksimal 2 angka pecahan, misalnya 1250000,50.',
+            'vendor_rate_ids.required' => 'Pilih tarif vendor untuk setiap transaksi terpilih.',
+            'vendor_rate_ids.*.required' => 'Pilih tarif vendor untuk transaksi ini.',
         ];
     }
 
@@ -1427,6 +1425,32 @@ class VendorInvoiceController extends Controller
     private function centsToAmount(int $amount): string
     {
         return intdiv($amount, 100).'.'.str_pad((string) ($amount % 100), 2, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * @param iterable<TransportTransaction> $transactions
+     * @return array<int, string>
+     */
+    private function tariffCalculatedAmounts(iterable $transactions): array
+    {
+        $amounts = [];
+
+        foreach ($transactions as $item) {
+            if (is_numeric($item->pivot->tariff_calculated_amount)) {
+                $amounts[$item->id] = (string) $item->pivot->tariff_calculated_amount;
+
+                continue;
+            }
+
+            if (is_numeric($item->pivot->tariff_rate) && is_numeric($item->pivot->net_weight)) {
+                $amounts[$item->id] = $this->centsToAmount($this->vendorRateCalculator->calculateCents(
+                    (string) $item->pivot->net_weight,
+                    (string) $item->pivot->tariff_rate,
+                ));
+            }
+        }
+
+        return $amounts;
     }
 
     /**

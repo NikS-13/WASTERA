@@ -611,8 +611,11 @@
                         <td data-label="Tanggal / jatuh tempo">{{ $invoice->invoice_date?->format('d M Y') ?: '—' }}<br><small>Jatuh tempo: {{ $invoice->due_date?->format('d M Y') ?: 'tidak dicatat' }}</small></td>
                         <td data-label="Perhitungan tarif (referensi)">
                             @if (isset($vendorInvoiceTariffCalculations[$invoice->id]))
-                                Rp{{ number_format($vendorInvoiceTariffCalculations[$invoice->id] / 100, 2, ',', '.') }}
-                                <small class="internal-field-help">{{ \App\Support\WeightFormatter::format($invoiceLine->net_weight) }} kg ÷ 1.000 × Rp{{ number_format((float) $invoiceLine->tariff_rate, 0, ',', '.') }}/ton</small>
+                                @if (is_numeric($invoiceLine->tare_weight) && is_numeric($invoiceLine->gross_weight))
+                                    <small class="internal-field-help">Tara {{ \App\Support\WeightFormatter::format($invoiceLine->tare_weight) }} kg · Bruto {{ \App\Support\WeightFormatter::format($invoiceLine->gross_weight) }} kg</small><br>
+                                @endif
+                                <small class="internal-field-help">Netto {{ \App\Support\WeightFormatter::format($invoiceLine->net_weight) }} kg ÷ 1.000 = {{ rtrim(rtrim(number_format((float) $invoiceLine->net_weight / 1000, 3, ',', '.'), '0'), ',') }} ton × Rp{{ number_format((float) $invoiceLine->tariff_rate, 0, ',', '.') }}/ton</small><br>
+                                <strong>Rp{{ preg_replace('/,00$/', '', number_format($vendorInvoiceTariffCalculations[$invoice->id] / 100, 2, ',', '.')) }}</strong>
                             @else
                                 Belum tersedia
                             @endif

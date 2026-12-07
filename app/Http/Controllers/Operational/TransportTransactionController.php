@@ -159,14 +159,26 @@ class TransportTransactionController extends Controller
             'vendorInvoices.payments.vendorBankAccount',
         ]);
         $vendorInvoiceTariffCalculations = $transaction->vendorInvoices
-            ->filter(fn (VendorInvoice $invoice): bool => is_numeric($invoice->pivot->tariff_rate)
-                && is_numeric($invoice->pivot->net_weight))
-            ->mapWithKeys(fn (VendorInvoice $invoice): array => [
-                $invoice->id => $vendorRateCalculator->calculateCents(
-                    (string) $invoice->pivot->net_weight,
-                    (string) $invoice->pivot->tariff_rate,
-                ),
-            ]);
+            ->mapWithKeys(function (VendorInvoice $invoice) use ($vendorRateCalculator): array {
+                if (is_numeric($invoice->pivot->tariff_calculated_amount)) {
+                    [$whole, $fraction] = array_pad(
+                        explode('.', (string) $invoice->pivot->tariff_calculated_amount, 2),
+                        2,
+                        '',
+                    );
+
+                    return [$invoice->id => ((int) $whole * 100) + (int) str_pad(substr($fraction, 0, 2), 2, '0')];
+                }
+
+                if (is_numeric($invoice->pivot->tariff_rate) && is_numeric($invoice->pivot->net_weight)) {
+                    return [$invoice->id => $vendorRateCalculator->calculateCents(
+                        (string) $invoice->pivot->net_weight,
+                        (string) $invoice->pivot->tariff_rate,
+                    )];
+                }
+
+                return [];
+            });
         $scheduleHistory = AuditLog::query()
             ->with('user')
             ->where('subject_type', $transaction->getMorphClass())

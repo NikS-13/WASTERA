@@ -50,14 +50,6 @@
                     @error('due_date')<small class="internal-field-error">{{ $message }}</small>@enderror
                 </div>
                 @if ($invoice->exists)
-                    @if ($invoice->source !== 'automatic' && $invoice->transactions->every(fn ($item) => $item->pivot->billed_amount === null))
-                        <div class="internal-field">
-                            <label for="official-invoice-amount">Total Invoice Resmi Vendor (Rp)</label>
-                            <div class="internal-money-input"><span>Rp</span><input id="official-invoice-amount" name="official_invoice_amount" type="text" inputmode="decimal" value="{{ old('official_invoice_amount', $invoice->total_amount) }}" required></div>
-                            <small class="internal-field-help">Perbarui sesuai nominal pada dokumen invoice vendor. Nilai ini tidak dibagi ke tiap transaksi.</small>
-                            @error('official_invoice_amount')<small class="internal-field-error">{{ $message }}</small>@enderror
-                        </div>
-                    @endif
                     <div class="internal-field">
                         <label for="invoice-status">Status administrasi</label>
                         <select id="invoice-status" name="status" required>
@@ -100,82 +92,71 @@
                 <div class="invoice-step-guide">
                     <strong>Kapan invoice dicatat?</strong>
                     <p>Mulai pencatatan ini setelah invoice atau surat tagihan benar-benar diterima dari vendor. Pengangkutan harus sudah selesai. Jika vendor menggabungkan beberapa pengangkutan dalam satu invoice, pilih semua transaksi terkait dari vendor yang sama.</p>
-                    <p class="invoice-step-next">Menyimpan invoice belum berarti dibayar. Catat pembayaran secara terpisah setelah ada informasi pembayaran aktual dari proses keuangan perusahaan.</p>
+                    <p class="invoice-step-next">Grand Total dihitung dari tarif tiap transaksi dan Netto terverifikasi. Menyimpan invoice belum berarti dibayar; pembayaran dicatat terpisah.</p>
                 </div>
-                <div class="internal-form-grid internal-section-gap">
-                    <div class="internal-field internal-field-full">
-                        <label for="official-invoice-amount">Total Invoice Resmi Vendor (Rp)</label>
-                        <div class="internal-money-input"><span>Rp</span><input id="official-invoice-amount" name="official_invoice_amount" type="text" inputmode="decimal" placeholder="Contoh: 750.000" value="{{ old('official_invoice_amount') }}" required data-official-invoice-amount></div>
-                        <small class="internal-field-help">Catat total yang tertera pada invoice resmi vendor. Nilai ini disimpan pada invoice gabungan; sistem tidak membaginya ke setiap transaksi.</small>
-                        @error('official_invoice_amount')<small class="internal-field-error">{{ $message }}</small>@enderror
-                    </div>
-                    <div class="internal-field internal-field-full">
-                        <label for="vendor-rate-id">Tarif vendor (nilai perhitungan referensi)</label>
-                        <select id="vendor-rate-id" name="vendor_rate_id">
-                            <option value="">Tarif belum dipilih</option>
-                            @foreach (($availableVendorRates ?? collect()) as $vendorRate)
-                                <option
-                                    value="{{ $vendorRate->id }}"
-                                    data-rate-value="{{ $vendorRate->rate }}"
-                                    data-waste-type-id="{{ $vendorRate->waste_type_id }}"
-                                    data-effective-from="{{ $vendorRate->effective_from->toDateString() }}"
-                                    data-effective-to="{{ $vendorRate->effective_to?->toDateString() }}"
-                                    @selected((string) old('vendor_rate_id') === (string) $vendorRate->id)
-                                >
-                                    {{ $vendorRate->wasteType?->name ?? 'Material tidak tercatat' }} · {{ $vendorRate->wasteType?->category ?? 'Klasifikasi tidak tercatat' }} · Rp{{ number_format((float) $vendorRate->rate, 0, ',', '.') }}/ton · berlaku {{ $vendorRate->effective_from->format('d/m/Y') }}{{ $vendorRate->effective_to ? ' s.d. '.$vendorRate->effective_to->format('d/m/Y') : '' }}
-                                </option>
-                            @endforeach
-                        </select>
-                        @if (($availableVendorRates ?? collect())->isEmpty())
-                            <small class="internal-field-help">Belum ada tarif aktif yang cocok untuk vendor, material, klasifikasi, dan tanggal pengangkutan. Total tarif tidak dibuat otomatis.</small>
-                        @else
-                            <small class="internal-field-help">Nilai ini hanya pembanding berdasarkan Master Data dan Netto terverifikasi. Total invoice resmi tetap dicatat sesuai dokumen vendor.</small>
-                        @endif
-                        @error('vendor_rate_id')<small class="internal-field-error">{{ $message }}</small>@enderror
-                    </div>
-                </div>
-                <section class="invoice-step-guide" data-vendor-invoice-calculation-summary aria-live="polite">
-                    <strong>Rincian Perhitungan Tarif</strong>
-                    <p data-rate-calculation-status>Tarif belum dipilih. Perhitungan tarif tidak tersedia.</p>
-                    <p>Tara: <span data-rate-tare>—</span> · Bruto: <span data-rate-gross>—</span> · Netto: <span data-rate-net>—</span></p>
-                    <p>Konversi Netto: <span data-rate-conversion>—</span></p>
-                    <p>Tarif jasa: <span data-rate-per-ton>—</span></p>
-                    <p>Perhitungan: <span data-rate-formula>—</span></p>
-                    <p>Total perhitungan tarif (referensi): <strong data-rate-total>—</strong></p>
-                    <p>Total Invoice Resmi Vendor: <strong data-official-invoice-total>Belum diisi</strong></p>
-                </section>
-                <div class="internal-table-wrap">
-                    <table class="internal-table">
-                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Vendor</th><th>Material</th><th>Tara (kg)</th><th>Bruto (kg)</th><th>Netto (kg)</th><th>Tarif vendor per ton</th><th>Perhitungan tarif (referensi)</th><th>Status tagihan</th></tr></thead>
+                <div class="internal-table-wrap vendor-invoice-entry-table-wrap">
+                    <table class="internal-table vendor-invoice-entry-table">
+                        <thead><tr><th>Pilih</th><th>Transaksi</th><th>Vendor</th><th>Material</th><th>Tara (kg)</th><th>Bruto (kg)</th><th>Netto (kg)</th><th>Tarif vendor per ton</th><th>Perhitungan tarif (referensi)</th></tr></thead>
                         <tbody>
                             @forelse ($transactions as $candidate)
                                 @php($selected = in_array($candidate->id, old('transaction_ids', [$transaction->id]), true) || in_array((string) $candidate->id, old('transaction_ids', [$transaction->id]), true))
                                 @php($weighing = $candidate->currentWeighing)
+                                @php($candidateRates = $vendorRatesByTransaction[$candidate->id] ?? collect())
+                                @php($oldRateId = old('vendor_rate_ids.'.$candidate->id))
                                 <tr
                                     data-invoice-transaction
                                     data-waste-type-id="{{ $candidate->waste_type_id }}"
                                     data-scheduled-date="{{ $candidate->scheduled_at->timezone('Asia/Jakarta')->toDateString() }}"
+                                    data-material-name="{{ $candidate->wasteType->name }}"
                                     data-tare-weight="{{ $weighing?->tare_weight ?? '' }}"
                                     data-gross-weight="{{ $weighing?->gross_weight ?? '' }}"
                                     data-net-weight="{{ $weighing?->net_weight ?? '' }}"
+                                    data-weighing-verified="{{ $candidate->isReadyForVendorInvoice() ? '1' : '0' }}"
                                 >
-                                    <td data-label="Pilih"><input type="checkbox" name="transaction_ids[]" value="{{ $candidate->id }}" @checked($selected) aria-label="Masukkan transaksi {{ $candidate->transaction_number }} ke invoice" data-invoice-transaction-toggle></td>
+                                    <td data-label="Pilih"><input type="checkbox" name="transaction_ids[]" value="{{ $candidate->id }}" @checked($selected && $candidateRates->isNotEmpty()) @disabled($candidateRates->isEmpty()) aria-label="Masukkan transaksi {{ $candidate->transaction_number }} ke invoice" data-invoice-transaction-toggle></td>
                                     <td data-label="Transaksi"><strong>{{ $candidate->transaction_number }}</strong><br><small>{{ $candidate->scheduled_at->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB · {{ $candidate->vehicle->plate_number }}</small></td>
                                     <td data-label="Vendor">{{ $candidate->vendor->name }}</td>
                                     <td data-label="Material">{{ $candidate->wasteType->name }} · {{ $candidate->wasteType->category }}</td>
-                                    <td data-label="Tara (kg)">{{ $weighing?->tare_weight !== null ? \App\Support\WeightFormatter::format($weighing->tare_weight).' kg' : 'Belum tersedia' }}</td>
-                                    <td data-label="Bruto (kg)">{{ $weighing?->gross_weight !== null ? \App\Support\WeightFormatter::format($weighing->gross_weight).' kg' : 'Belum tersedia' }}</td>
-                                    <td data-label="Netto (kg)">{{ $weighing?->net_weight !== null ? \App\Support\WeightFormatter::format($weighing->net_weight).' kg' : 'Belum tersedia' }}</td>
-                                    <td data-label="Tarif vendor per ton"><span data-transaction-rate>Tarif belum dipilih</span></td>
-                                    <td data-label="Perhitungan tarif (referensi)"><span data-transaction-calculation>Belum dihitung</span></td>
-                                    <td data-label="Status tagihan">Disetujui · siap dicatat</td>
+                                    <td data-label="Tara (kg)" data-tare-display>{{ $weighing?->tare_weight !== null ? \App\Support\WeightFormatter::format($weighing->tare_weight).' kg' : 'Belum tersedia' }}</td>
+                                    <td data-label="Bruto (kg)" data-gross-display>{{ $weighing?->gross_weight !== null ? \App\Support\WeightFormatter::format($weighing->gross_weight).' kg' : 'Belum tersedia' }}</td>
+                                    <td data-label="Netto (kg)" data-net-display>{{ $weighing?->net_weight !== null ? \App\Support\WeightFormatter::format($weighing->net_weight).' kg' : 'Belum tersedia' }}</td>
+                                    <td data-label="Tarif vendor per ton">
+                                        @if ($candidateRates->isNotEmpty())
+                                            <select name="vendor_rate_ids[{{ $candidate->id }}]" aria-label="Tarif vendor untuk {{ $candidate->transaction_number }}" data-transaction-rate-select @required($selected)>
+                                                <option value="">Pilih tarif vendor</option>
+                                                @foreach ($candidateRates as $vendorRate)
+                                                    <option value="{{ $vendorRate->id }}" data-rate-value="{{ $vendorRate->rate }}" @selected((string) $oldRateId === (string) $vendorRate->id)>
+                                                        Rp{{ number_format((float) $vendorRate->rate, 0, ',', '.') }}/ton · {{ $vendorRate->wasteType->category }} · {{ $vendorRate->effective_from->format('d/m/Y') }}{{ $vendorRate->effective_to ? '–'.$vendorRate->effective_to->format('d/m/Y') : '–aktif' }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                            <small class="internal-field-error" data-rate-error hidden></small>
+                                        @else
+                                            <span class="internal-field-help">Tarif vendor aktif yang berlaku belum tersedia untuk material dan tanggal ini.</span>
+                                        @endif
+                                    </td>
+                                    <td data-label="Perhitungan tarif (referensi)">
+                                        <div class="vendor-invoice-calculation" aria-live="polite">
+                                            <span data-weight-formula>Bruto − Tara = Netto</span>
+                                            <span data-tonnage-formula>Netto ÷ 1.000 = tonase</span>
+                                            <strong data-rate-formula>Pilih tarif untuk menghitung</strong>
+                                        </div>
+                                    </td>
                                 </tr>
                             @empty
-                                <tr><td class="internal-table-empty" colspan="10">Tidak ada transaksi vendor yang tersedia untuk invoice baru.</td></tr>
+                                <tr><td class="internal-table-empty" colspan="9">Tidak ada transaksi vendor yang tersedia untuk invoice baru.</td></tr>
                             @endforelse
                         </tbody>
                     </table>
                 </div>
+                <section class="vendor-invoice-grand-total" aria-live="polite">
+                    <span>Grand Total transaksi terpilih</span>
+                    <strong data-grand-total>Rp0</strong>
+                </section>
+                @error('vendor_rate_ids')<div class="internal-alert is-error">{{ $message }}</div>@enderror
+                @foreach ($transactions as $candidate)
+                    @error('vendor_rate_ids.'.$candidate->id)<div class="internal-alert is-error">{{ $message }}</div>@enderror
+                @endforeach
                 @error('transaction_ids')<div class="internal-alert is-error">{{ $message }}</div>@enderror
             @else
                 <div class="internal-reconciliation-note">
@@ -226,7 +207,7 @@
             @endif
 
             @if (! $invoice->exists)
-                <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa transaksi yang dipilih dan catat satu total invoice resmi dari dokumen vendor. Perhitungan tarif hanya menjadi nilai pembanding dan tidak dibagi ke tiap transaksi.</p>
+                <p class="invoice-step-next"><strong>Langkah 3:</strong> periksa transaksi dan tarif per baris, lalu simpan invoice. Grand Total disimpan backend berdasarkan berat dan tarif yang terverifikasi; nominal browser tidak digunakan.</p>
             @endif
             <div class="internal-form-actions"><button class="internal-button" type="submit">{{ $invoice->exists ? 'Simpan perubahan' : 'Simpan invoice' }}</button></div>
         </form>
